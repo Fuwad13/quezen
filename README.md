@@ -11,7 +11,7 @@ This is the backend: a Go REST API with JWT auth, PostgreSQL and an optional Red
 - [sqlc](https://sqlc.dev) for queries, [Goose](https://github.com/pressly/goose) for migrations
 - Redis via [go-redis](https://github.com/redis/go-redis) (optional)
 - [Zap](https://github.com/uber-go/zap) logging
-- JWT ([golang-jwt](https://github.com/golang-jwt/jwt)) with bcrypt password hashing
+- JWT ([golang-jwt](https://github.com/golang-jwt/jwt)) for API tokens
 - [validator](https://github.com/go-playground/validator) for request validation
 - [swag](https://github.com/swaggo/swag) for Swagger docs
 - [Air](https://github.com/air-verse/air) for live reload, Docker Compose for Postgres and Redis
@@ -45,28 +45,13 @@ curl localhost:8080/v1/health
 
 Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
 
-Try the auth flow:
-
-```sh
-curl -X POST localhost:8080/v1/sign-up -H 'Content-Type: application/json' \
-  -d '{"username":"jane","email":"jane@example.com","password":"s3cret-pass"}'
-
-TOKEN=$(curl -s -X POST localhost:8080/v1/sign-in -H 'Content-Type: application/json' \
-  -d '{"email":"jane@example.com","password":"s3cret-pass"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
-
-curl localhost:8080/v1/users/me -H "Authorization: Bearer $TOKEN"
-```
-
 ### Endpoints
 
 | Method | Path            | Auth | Description                                                                            |
 | ------ | --------------- | ---- | -------------------------------------------------------------------------------------- |
 | `GET`  | `/v1/health`    | –    | Liveness: the process is up                                                            |
 | `GET`  | `/v1/ready`     | –    | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
-| `POST` | `/v1/sign-up`   | –    | Create an account; returns the user and a token                                        |
-| `POST` | `/v1/sign-in`   | –    | Sign in with email and password; returns the user and a token                          |
 | `GET`  | `/v1/users/me`  | JWT  | The current user                                                                       |
-| `GET`  | `/v1/users`     | JWT  | Paginated users (`limit` default 20, max 100; `offset`)                                |
 | `GET`  | `/v1/swagger/*` | –    | Swagger UI                                                                             |
 
 ### Make targets
@@ -89,8 +74,8 @@ curl localhost:8080/v1/users/me -H "Authorization: Bearer $TOKEN"
 ```
 cmd/api/                       entry point: config, wiring, routes, server
 internal/
-  auth/                        sign-up, sign-in, JWT issuing and validation
-  users/                       current user and user listing
+  auth/                        JWT issuing and validation, the signed-in user
+  users/                       current user
   config/                      typed config loaded and validated from the environment
   db/
     postgresql/
@@ -135,7 +120,7 @@ This walks through how `users` was built. Follow the same steps for a new featur
 
    ```sql
    -- name: GetUserByID :one
-   SELECT id, username, email, created_at, updated_at FROM "user" WHERE id = $1 LIMIT 1;
+   SELECT id, email, display_name FROM app_user WHERE id = $1;
    ```
 
 4. **Generate code.**
