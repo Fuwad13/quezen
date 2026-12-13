@@ -11,12 +11,12 @@ import (
 )
 
 type Querier interface {
-	CountUsers(ctx context.Context) (int64, error)
-	CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error)
-	GetUserByID(ctx context.Context, id uuid.UUID) (GetUserByIDRow, error)
-	// Includes password_hash. Use only in the auth flow.
-	GetUserForLoginByEmail(ctx context.Context, email string) (User, error)
-	ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error)
+	CreateIdentity(ctx context.Context, arg CreateIdentityParams) (UserIdentity, error)
+	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
+	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
+	GetUserByEmail(ctx context.Context, lower string) (AppUser, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
+	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 }
 
 var _ Querier = (*Queries)(nil)

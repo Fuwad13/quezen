@@ -8,7 +8,7 @@ import (
 )
 
 type Store interface {
-	GetUserByID(ctx context.Context, id uuid.UUID) (repo.GetUserByIDRow, error)
+	GetUserByID(ctx context.Context, id uuid.UUID) (repo.AppUser, error)
 }
 
 type UserRepository struct {
@@ -19,6 +19,6 @@ func NewUserRepository(q repo.Querier) *UserRepository {
 	return &UserRepository{q: q}
 }
 
-func (r *UserRepository) GetUserByID(ctx context.Context, id uuid.UUID) (repo.GetUserByIDRow, error) {
+func (r *UserRepository) GetUserByID(ctx context.Context, id uuid.UUID) (repo.AppUser, error) {
 	return r.q.GetUserByID(ctx, id)
 }

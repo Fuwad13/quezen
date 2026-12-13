@@ -18,13 +18,13 @@ func NewUserService(store Store) *UserService {
 	return &UserService{store: store}
 }
 
-func (s *UserService) GetUser(ctx context.Context, id uuid.UUID) (repo.GetUserByIDRow, error) {
+func (s *UserService) GetUser(ctx context.Context, id uuid.UUID) (repo.AppUser, error) {
 	user, err := s.store.GetUserByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return repo.GetUserByIDRow{}, ErrUserNotFound
+		return repo.AppUser{}, ErrUserNotFound
 	}
 	if err != nil {
-		return repo.GetUserByIDRow{}, fmt.Errorf("get user %s: %w", id, err)
+		return repo.AppUser{}, fmt.Errorf("get user %s: %w", id, err)
 	}
 	return user, nil
 }

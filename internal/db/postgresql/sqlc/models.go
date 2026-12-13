@@ -11,20 +11,211 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type User struct {
-	ID           uuid.UUID   `json:"id"`
-	Username     string      `json:"username"`
-	Email        string      `json:"email"`
-	PasswordHash pgtype.Text `json:"password_hash"`
+type AppUser struct {
+	ID          uuid.UUID   `json:"id"`
+	Email       string      `json:"email"`
+	DisplayName string      `json:"display_name"`
+	AvatarUrl   pgtype.Text `json:"avatar_url"`
+	Status      string      `json:"status"`
+	LastLoginAt *time.Time  `json:"last_login_at"`
+	CreatedAt   time.Time   `json:"created_at"`
+	UpdatedAt   time.Time   `json:"updated_at"`
+}
+
+type AuthSession struct {
+	ID           int64       `json:"id"`
+	UserID       uuid.UUID   `json:"user_id"`
+	UserAgent    pgtype.Text `json:"user_agent"`
 	CreatedAt    time.Time   `json:"created_at"`
-	UpdatedAt    time.Time   `json:"updated_at"`
+	LastUsedAt   time.Time   `json:"last_used_at"`
+	ExpiresAt    time.Time   `json:"expires_at"`
+	RevokedAt    *time.Time  `json:"revoked_at"`
+	RevokeReason pgtype.Text `json:"revoke_reason"`
+}
+
+type ChannelSetting struct {
+	ID             int64       `json:"id"`
+	QueueID        int64       `json:"queue_id"`
+	Channel        string      `json:"channel"`
+	Enabled        bool        `json:"enabled"`
+	Provider       pgtype.Text `json:"provider"`
+	Config         []byte      `json:"config"`
+	CredentialsEnc []byte      `json:"credentials_enc"`
+	CredentialsKey pgtype.Int4 `json:"credentials_key"`
+	VerifiedAt     *time.Time  `json:"verified_at"`
+	Health         string      `json:"health"`
+	UpdatedBy      *uuid.UUID  `json:"updated_by"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+type IdempotencyRecord struct {
+	ID             int64     `json:"id"`
+	Scope          string    `json:"scope"`
+	Key            uuid.UUID `json:"key"`
+	RequestHash    []byte    `json:"request_hash"`
+	ResponseStatus int32     `json:"response_status"`
+	ResponseBody   []byte    `json:"response_body"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type NotificationAttempt struct {
+	ID             int64       `json:"id"`
+	JobID          int64       `json:"job_id"`
+	Attempt        int32       `json:"attempt"`
+	Outcome        string      `json:"outcome"`
+	ErrorCode      pgtype.Text `json:"error_code"`
+	ProviderStatus pgtype.Int4 `json:"provider_status"`
+	At             time.Time   `json:"at"`
+}
+
+type NotificationJob struct {
+	ID            int64       `json:"id"`
+	TicketID      int64       `json:"ticket_id"`
+	EventID       int64       `json:"event_id"`
+	Trigger       string      `json:"trigger"`
+	Channel       string      `json:"channel"`
+	Params        []byte      `json:"params"`
+	IdemKey       string      `json:"idem_key"`
+	Status        string      `json:"status"`
+	Attempts      int32       `json:"attempts"`
+	MaxAttempts   int32       `json:"max_attempts"`
+	RunAt         time.Time   `json:"run_at"`
+	LeaseUntil    *time.Time  `json:"lease_until"`
+	LastErrorCode pgtype.Text `json:"last_error_code"`
+	CreatedAt     time.Time   `json:"created_at"`
+	FinishedAt    *time.Time  `json:"finished_at"`
+}
+
+type Permission struct {
+	Key         string `json:"key"`
+	Scope       string `json:"scope"`
+	Description string `json:"description"`
+}
+
+type PushSubscription struct {
+	ID        int64     `json:"id"`
+	TicketID  int64     `json:"ticket_id"`
+	Endpoint  string    `json:"endpoint"`
+	P256dh    []byte    `json:"p256dh"`
+	Auth      []byte    `json:"auth"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Queue struct {
+	ID                 int64       `json:"id"`
+	Slug               string      `json:"slug"`
+	Name               string      `json:"name"`
+	Description        pgtype.Text `json:"description"`
+	State              string      `json:"state"`
+	Cap                pgtype.Int4 `json:"cap"`
+	NearFrontThreshold int32       `json:"near_front_threshold"`
+	DefaultServiceMin  int32       `json:"default_service_min"`
+	TimeZone           string      `json:"time_zone"`
+	ShowFullPhone      bool        `json:"show_full_phone"`
+	NumberEpoch        int32       `json:"number_epoch"`
+	NextNumber         int32       `json:"next_number"`
+	Version            int64       `json:"version"`
+	CreatedBy          *uuid.UUID  `json:"created_by"`
+	CreatedAt          time.Time   `json:"created_at"`
+	UpdatedAt          time.Time   `json:"updated_at"`
+	DeletedAt          *time.Time  `json:"deleted_at"`
+}
+
+type QueueEvent struct {
+	ID          int64       `json:"id"`
+	QueueID     int64       `json:"queue_id"`
+	Version     int64       `json:"version"`
+	Type        string      `json:"type"`
+	ActorType   string      `json:"actor_type"`
+	ActorUserID *uuid.UUID  `json:"actor_user_id"`
+	TicketID    pgtype.Int8 `json:"ticket_id"`
+	Payload     []byte      `json:"payload"`
+	At          time.Time   `json:"at"`
+}
+
+type QueueInvitation struct {
+	ID          int64      `json:"id"`
+	QueueID     int64      `json:"queue_id"`
+	Email       string     `json:"email"`
+	Role        string     `json:"role"`
+	Scope       string     `json:"scope"`
+	Status      string     `json:"status"`
+	InvitedBy   *uuid.UUID `json:"invited_by"`
+	AcceptedBy  *uuid.UUID `json:"accepted_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	RespondedAt *time.Time `json:"responded_at"`
+}
+
+type QueueMember struct {
+	QueueID   int64      `json:"queue_id"`
+	UserID    uuid.UUID  `json:"user_id"`
+	Role      string     `json:"role"`
+	Scope     string     `json:"scope"`
+	AddedBy   *uuid.UUID `json:"added_by"`
+	CreatedAt time.Time  `json:"created_at"`
+}
+
+type RefreshToken struct {
+	ID        int64      `json:"id"`
+	SessionID int64      `json:"session_id"`
+	TokenHash []byte     `json:"token_hash"`
+	IssuedAt  time.Time  `json:"issued_at"`
+	ExpiresAt time.Time  `json:"expires_at"`
+	UsedAt    *time.Time `json:"used_at"`
+}
+
+type Role struct {
+	Key         string `json:"key"`
+	Scope       string `json:"scope"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type RolePermission struct {
+	Role       string `json:"role"`
+	Permission string `json:"permission"`
+	Scope      string `json:"scope"`
+}
+
+type Ticket struct {
+	ID                 int64       `json:"id"`
+	QueueID            int64       `json:"queue_id"`
+	NumberEpoch        int32       `json:"number_epoch"`
+	Number             int32       `json:"number"`
+	DisplayName        string      `json:"display_name"`
+	Phone              pgtype.Text `json:"phone"`
+	TokenHash          []byte      `json:"token_hash"`
+	LinkTokenHash      []byte      `json:"link_token_hash"`
+	State              string      `json:"state"`
+	OrderKey           int64       `json:"order_key"`
+	NearFrontArmed     bool        `json:"near_front_armed"`
+	NearFrontCrossings int32       `json:"near_front_crossings"`
+	NotificationsOn    bool        `json:"notifications_on"`
+	SmsSent            int32       `json:"sms_sent"`
+	LastDeliveryStatus pgtype.Text `json:"last_delivery_status"`
+	LastDeliveryAt     *time.Time  `json:"last_delivery_at"`
+	AddedBy            *uuid.UUID  `json:"added_by"`
+	UserID             *uuid.UUID  `json:"user_id"`
+	JoinedAt           time.Time   `json:"joined_at"`
+	CalledAt           *time.Time  `json:"called_at"`
+	EndedAt            *time.Time  `json:"ended_at"`
 }
 
 type UserIdentity struct {
-	ID             int64       `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	Provider       string      `json:"provider"`
-	ProviderUserID string      `json:"provider_user_id"`
-	ProviderEmail  pgtype.Text `json:"provider_email"`
-	CreatedAt      time.Time   `json:"created_at"`
+	ID              int64       `json:"id"`
+	UserID          uuid.UUID   `json:"user_id"`
+	Provider        string      `json:"provider"`
+	ProviderSubject string      `json:"provider_subject"`
+	ProviderEmail   pgtype.Text `json:"provider_email"`
+	CreatedAt       time.Time   `json:"created_at"`
+	LastUsedAt      time.Time   `json:"last_used_at"`
+}
+
+type UserPlatformRole struct {
+	UserID    uuid.UUID  `json:"user_id"`
+	Role      string     `json:"role"`
+	Scope     string     `json:"scope"`
+	GrantedAt time.Time  `json:"granted_at"`
+	GrantedBy *uuid.UUID `json:"granted_by"`
 }

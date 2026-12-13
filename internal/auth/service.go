@@ -38,8 +38,8 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, token string) (Auth
 	}
 
 	return AuthenticatedUser{
-		ID:       user.ID,
-		Username: user.Username,
-		Email:    user.Email,
+		ID:          user.ID,
+		Email:       user.Email,
+		DisplayName: user.DisplayName,
 	}, nil
 }

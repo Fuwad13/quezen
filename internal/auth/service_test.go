@@ -19,10 +19,10 @@ const (
 )
 
 type fakeStore struct {
-	getUserByID func(uuid.UUID) (repo.GetUserByIDRow, error)
+	getUserByID func(uuid.UUID) (repo.AppUser, error)
 }
 
-func (f *fakeStore) GetUserByID(_ context.Context, id uuid.UUID) (repo.GetUserByIDRow, error) {
+func (f *fakeStore) GetUserByID(_ context.Context, id uuid.UUID) (repo.AppUser, error) {
 	return f.getUserByID(id)
 }
 
@@ -42,11 +42,11 @@ func signToken(t *testing.T, method jwt.SigningMethod, claims jwt.RegisteredClai
 func TestAuthenticateToken(t *testing.T) {
 	userID := uuid.Must(uuid.NewV7())
 	svc := newTestService(&fakeStore{
-		getUserByID: func(id uuid.UUID) (repo.GetUserByIDRow, error) {
+		getUserByID: func(id uuid.UUID) (repo.AppUser, error) {
 			if id != userID {
-				return repo.GetUserByIDRow{}, pgx.ErrNoRows
+				return repo.AppUser{}, pgx.ErrNoRows
 			}
-			return repo.GetUserByIDRow{ID: id, Username: "jane", Email: "jane@example.com"}, nil
+			return repo.AppUser{ID: id, Email: "jane@example.com", DisplayName: "Jane"}, nil
 		},
 	})
 
@@ -103,7 +103,7 @@ func TestAuthenticateToken(t *testing.T) {
 				if err != nil {
 					t.Fatalf("error = %v", err)
 				}
-				if user.ID != userID || user.Username != "jane" {
+				if user.ID != userID || user.DisplayName != "Jane" || user.Email != "jane@example.com" {
 					t.Fatalf("user = %+v", user)
 				}
 				return

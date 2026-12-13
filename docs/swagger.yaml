@@ -23,15 +23,17 @@ definitions:
     type: object
   users.UserResponse:
     properties:
+      avatar_url:
+        type: string
       created_at:
+        type: string
+      display_name:
         type: string
       email:
         type: string
       id:
         type: string
       updated_at:
-        type: string
-      username:
         type: string
     type: object
 info:

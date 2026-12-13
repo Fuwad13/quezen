@@ -11,17 +11,17 @@ import (
 )
 
 type fakeStore struct {
-	user    repo.GetUserByIDRow
+	user    repo.AppUser
 	userErr error
 }
 
-func (f *fakeStore) GetUserByID(_ context.Context, _ uuid.UUID) (repo.GetUserByIDRow, error) {
+func (f *fakeStore) GetUserByID(_ context.Context, _ uuid.UUID) (repo.AppUser, error) {
 	return f.user, f.userErr
 }
 
 func TestGetUser(t *testing.T) {
 	id := uuid.Must(uuid.NewV7())
-	svc := NewUserService(&fakeStore{user: repo.GetUserByIDRow{ID: id}})
+	svc := NewUserService(&fakeStore{user: repo.AppUser{ID: id}})
 	got, err := svc.GetUser(context.Background(), id)
 	if err != nil || got.ID != id {
 		t.Fatalf("GetUser() = %v, %v", got.ID, err)

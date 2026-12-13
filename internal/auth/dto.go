@@ -5,7 +5,7 @@ import (
 )
 
 type AuthenticatedUser struct {
-	ID       uuid.UUID
-	Username string
-	Email    string
+	ID          uuid.UUID
+	Email       string
+	DisplayName string
 }

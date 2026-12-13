@@ -1,59 +1,61 @@
--- name: CreateUser :one
-INSERT INTO
-  "user" (id, username, email, password_hash)
-VALUES
-  ($1, $2, $3, $4)
-RETURNING
-  id,
-  username,
-  email,
-  created_at,
-  updated_at;
-
 -- name: GetUserByID :one
 SELECT
-  id,
-  username,
-  email,
-  created_at,
-  updated_at
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
 FROM
-  "user"
+    app_user
 WHERE
-  id = $1
-LIMIT
-  1;
+    id = $1;
 
--- name: GetUserForLoginByEmail :one
--- Includes password_hash. Use only in the auth flow.
+-- name: GetUserByEmail :one
 SELECT
-  *
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
 FROM
-  "user"
+    app_user
 WHERE
-  email = $1
-LIMIT
-  1;
+    lower(email) = lower($1);
 
--- name: ListUsers :many
-SELECT
-  id,
-  username,
-  email,
-  created_at,
-  updated_at
-FROM
-  "user"
-ORDER BY
-  created_at DESC,
-  id DESC
-LIMIT
-  $1
-OFFSET
-  $2;
+-- name: CreateUser :one
+INSERT INTO
+    app_user (id, email, display_name, avatar_url)
+VALUES
+    ($1, $2, $3, $4)
+RETURNING
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at;
 
--- name: CountUsers :one
-SELECT
-  count(*)
-FROM
-  "user";
+-- name: UpdateUserDisplayName :one
+UPDATE app_user
+SET
+    display_name = $2,
+    updated_at = now()
+WHERE
+    id = $1
+RETURNING
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at;
