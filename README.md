@@ -1,0 +1,225 @@
+# Go backend template
+
+A starting point for REST APIs in Go. It gives you a layered project (handler → service → repository), type-safe SQL with sqlc, Goose migrations, JWT sign-up and sign-in, request validation with readable errors, structured logging, rate limiting, an optional Redis cache, health and readiness checks, and Swagger docs. Unit tests cover the shared packages and the auth flow.
+
+**Stack**
+
+- [chi](https://github.com/go-chi/chi) router and [go-chi/cors](https://github.com/go-chi/cors)
+- PostgreSQL 18 with [pgx](https://github.com/jackc/pgx) (pgxpool)
+- [sqlc](https://sqlc.dev) for queries, [Goose](https://github.com/pressly/goose) for migrations
+- Redis via [go-redis](https://github.com/redis/go-redis) (optional)
+- [Zap](https://github.com/uber-go/zap) logging
+- JWT ([golang-jwt](https://github.com/golang-jwt/jwt)) with bcrypt password hashing
+- [validator](https://github.com/go-playground/validator) for request validation
+- [swag](https://github.com/swaggo/swag) for Swagger docs
+- [Air](https://github.com/air-verse/air) for live reload, Docker Compose for Postgres and Redis
+
+## Using this template
+
+1. On GitHub, click **Use this template** and create your repository, then clone it.
+2. Rename the module and the project:
+
+   ```sh
+   ./scripts/rename.sh github.com/you/project project-name
+   ```
+
+   This rewrites the module path in `go.mod` and every `.go` file, replaces the placeholder name `app` in `docker-compose.yml`, `.env.example` and the JWT audience/issuer defaults, then runs `go mod tidy`, `make gen-sql` and `make gen-docs`. Afterwards, update this README and the Swagger title in `cmd/api/main.go`.
+
+You need Go, Docker, and these tools on your `PATH`:
+
+```sh
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+go install github.com/pressly/goose/v3/cmd/goose@latest
+go install github.com/swaggo/swag/cmd/swag@latest
+go install github.com/air-verse/air@latest   # only for `make dev`
+```
+
+The Makefile needs a POSIX shell. On Windows, use Git Bash or WSL.
+
+## Quick start
+
+```sh
+cp .env.example .env    # then set JWT_SECRET to a random string of 32+ characters
+make db-up              # start Postgres and Redis
+make migrate-up         # apply migrations
+make run                # start the API on :8080
+```
+
+Check that it is up:
+
+```sh
+curl localhost:8080/v1/health
+# {"status":"ok"}
+```
+
+Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
+
+Try the auth flow:
+
+```sh
+curl -X POST localhost:8080/v1/sign-up -H 'Content-Type: application/json' \
+  -d '{"username":"jane","email":"jane@example.com","password":"s3cret-pass"}'
+
+TOKEN=$(curl -s -X POST localhost:8080/v1/sign-in -H 'Content-Type: application/json' \
+  -d '{"email":"jane@example.com","password":"s3cret-pass"}' | sed -E 's/.*"token":"([^"]+)".*/\1/')
+
+curl localhost:8080/v1/users/me -H "Authorization: Bearer $TOKEN"
+```
+
+### Endpoints
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/v1/health` | – | Liveness: the process is up |
+| `GET` | `/v1/ready` | – | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
+| `POST` | `/v1/sign-up` | – | Create an account; returns the user and a token |
+| `POST` | `/v1/sign-in` | – | Sign in with email and password; returns the user and a token |
+| `GET` | `/v1/users/me` | JWT | The current user |
+| `GET` | `/v1/users` | JWT | Paginated users (`limit` default 20, max 100; `offset`) |
+| `GET` | `/v1/swagger/*` | – | Swagger UI |
+
+### Make targets
+
+| Target | What it does |
+| --- | --- |
+| `make run` | Run the API |
+| `make dev` | Run with live reload (Air), regenerating Swagger docs on each rebuild |
+| `make build` | Build `bin/api` |
+| `make test` | Run unit tests with the race detector |
+| `make tidy` | `go mod tidy` |
+| `make gen-sql` | Generate Go code from SQL with sqlc |
+| `make gen-docs` | Generate Swagger docs with swag |
+| `make db-up` / `make db-down` | Start / stop Postgres and Redis |
+| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env` |
+| `make migrate-create name=x` | Create a new SQL migration |
+
+## Project structure
+
+```
+cmd/api/                       entry point: config, wiring, routes, server
+internal/
+  auth/                        sign-up, sign-in, JWT issuing and validation
+  users/                       current user and user listing
+  config/                      typed config loaded and validated from the environment
+  db/
+    postgresql/
+      postgres.go              connection pool setup
+      migrations/              Goose SQL migrations
+      queries/                 SQL queries that sqlc compiles
+      sqlc/                    generated query code (do not edit)
+    cache/                     cache interface, Redis client, no-op fallback
+  httpx/                       middleware: JWT auth, rate limiting, request logging
+  jsonx/                       JSON responses, request decoding and validation errors
+  ratelimiter/                 rate limiter interface and in-memory fixed window
+docs/                          generated Swagger docs (do not edit)
+scripts/                       rename.sh for new projects
+```
+
+Each feature package follows the same layout:
+
+- `dto.go`: request and response types and the mapping from database rows.
+- `errors.go`: sentinel errors the service returns.
+- `repository.go`: a `Store` interface and a repository that implements it with sqlc queries.
+- `service.go`: business logic. It depends on the `Store` interface, so tests use a fake.
+- `handler.go`: HTTP handlers with swag annotations and a `handleError` that maps errors to status codes.
+
+## Adding a feature
+
+This walks through how `users` was built. Follow the same steps for a new feature, say `projects`.
+
+1. **Migration.** Create a migration and write the schema:
+
+   ```sh
+   make migrate-create name=create_projects
+   ```
+
+   Edit the new file in `internal/db/postgresql/migrations/` with `-- +goose Up` and `-- +goose Down` sections.
+
+2. **Apply it.**
+
+   ```sh
+   make migrate-up
+   ```
+
+3. **Queries.** Add `internal/db/postgresql/queries/projects.sql`. Each query has a name and a kind, for example:
+
+   ```sql
+   -- name: GetUserByID :one
+   SELECT id, username, email, created_at, updated_at FROM "user" WHERE id = $1 LIMIT 1;
+   ```
+
+4. **Generate code.**
+
+   ```sh
+   make gen-sql
+   ```
+
+   This writes the methods and row types to `internal/db/postgresql/sqlc/` (package `repo`).
+
+5. **Repository.** In `internal/projects/repository.go`, define the `Store` interface the service needs and a repository that implements it by calling the generated queries. See `internal/users/repository.go`.
+
+6. **Service.** In `service.go`, write the logic against `Store`. Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake `Store`, as in `internal/users/service_test.go`.
+
+7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/users/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
+
+8. **Route.** Wire the repository, service and handler in `mount()` in `cmd/api/api.go`, and add the routes. Put routes that need a signed-in user behind `requireAuth`:
+
+   ```go
+   r.Route("/projects", func(r chi.Router) {
+       r.Use(requireAuth)
+       r.Get("/", projectHandler.ListProjects)
+   })
+   ```
+
+9. **Docs.**
+
+   ```sh
+   make gen-docs
+   ```
+
+Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with your change. Never edit them by hand; change the SQL or the annotations and regenerate.
+
+## Configuration
+
+The API reads environment variables and loads `.env` if it exists. Variables already set in the environment take precedence over `.env`. The server exits with an error message at startup if a value is invalid.
+
+| Variable | Default | Required | Description |
+| --- | --- | --- | --- |
+| `ENV` | `dev` | no | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger. |
+| `ADDR` | `:8080` | no | Address the server listens on. |
+| `API_VERSION` | `1.0.0` | no | Version shown in Swagger. |
+| `EXTERNAL_URL` | `localhost:8080` | no | Host shown in Swagger. |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | no | Comma-separated list of allowed origins. |
+| `GOOSE_DRIVER` | – | for the goose CLI | Always `postgres`. Read by the goose CLI only. |
+| `GOOSE_DBSTRING` | – | **yes** | PostgreSQL connection string. Used by the API and the goose CLI. |
+| `GOOSE_MIGRATION_DIR` | – | for the goose CLI | Migration folder. Read by the goose CLI only. |
+| `DB_MAX_CONNS` | `25` | no | Maximum pool connections. |
+| `DB_MIN_CONNS` | `5` | no | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`. |
+| `JWT_SECRET` | – | **yes** | HMAC secret for signing tokens. At least 32 bytes. |
+| `JWT_AUDIENCE` | `app` | no | Token audience (`aud`). |
+| `JWT_ISSUER` | `app` | no | Token issuer (`iss`). |
+| `JWT_EXPIRY` | `48h` | no | Token lifetime, as a Go duration. |
+| `RATELIMITER_ENABLED` | `true` | no | Enable the per-IP rate limiter. |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100` | no | Requests allowed per IP in each window. |
+| `RATELIMITER_TIMEFRAME` | `1m` | no | Window length, as a Go duration. |
+| `REDIS_ENABLED` | `false` | no | Connect to Redis. If it is unreachable at startup, the API logs a warning and runs without a cache. |
+| `REDIS_DSN` | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`. |
+
+The rate limiter keeps its counts in memory, so each instance limits on its own. It trusts `X-Forwarded-For` only from `127.0.0.1` and `::1`; if you deploy behind a proxy, change the trusted prefixes passed to `middleware.ClientIPFromXFF` in `mount()`.
+
+## Migrations
+
+Migrations are plain SQL files in `internal/db/postgresql/migrations/`.
+
+**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_DBSTRING` and `GOOSE_MIGRATION_DIR` from `.env`:
+
+```sh
+make migrate-create name=add_projects
+make migrate-up
+make migrate-status
+make migrate-down       # roll back the last migration
+```
+
+## License
+
+[MIT](LICENSE)

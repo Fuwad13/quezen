@@ -1,0 +1,62 @@
+# Requires a POSIX shell. On Windows use Git Bash or WSL.
+
+# Load .env for the goose targets. Values in .env are quoted for godotenv, so
+# strip the quotes before exporting them to goose.
+-include .env
+unquote = $(strip $(subst ",,$(1)))
+export GOOSE_DRIVER := $(call unquote,$(GOOSE_DRIVER))
+export GOOSE_DBSTRING := $(call unquote,$(GOOSE_DBSTRING))
+export GOOSE_MIGRATION_DIR := $(call unquote,$(GOOSE_MIGRATION_DIR))
+
+.PHONY: run
+run:
+	go run ./cmd/api
+
+.PHONY: dev
+dev:
+	air
+
+.PHONY: build
+build:
+	go build -trimpath -ldflags="-s -w" -o bin/api ./cmd/api
+
+.PHONY: test
+test:
+	go test -race ./...
+
+.PHONY: tidy
+tidy:
+	go mod tidy
+
+.PHONY: gen-sql
+gen-sql:
+	@sqlc generate
+
+.PHONY: gen-docs
+gen-docs:
+	@swag init -g cmd/api/main.go -d . && swag fmt
+
+.PHONY: db-up
+db-up:
+	docker compose up -d
+
+.PHONY: db-down
+db-down:
+	docker compose down
+
+.PHONY: migrate-up
+migrate-up:
+	goose up
+
+.PHONY: migrate-down
+migrate-down:
+	goose down
+
+.PHONY: migrate-status
+migrate-status:
+	goose status
+
+.PHONY: migrate-create
+migrate-create:
+	@if [ -z "$(name)" ]; then echo "Usage: make migrate-create name=<migration_name>"; exit 1; fi
+	goose create $(name) sql

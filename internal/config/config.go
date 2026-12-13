@@ -1,0 +1,126 @@
+// Package config reads the application's configuration from environment
+// variables. It is the only package that reads the environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"time"
+)
+
+const minJWTSecretLen = 32
+
+type Config struct {
+	App         AppConfig
+	DB          DBConfig
+	JWT         JWTConfig
+	RateLimiter RateLimiterConfig
+	Redis       RedisConfig
+}
+
+type AppConfig struct {
+	Env                string // dev | prod
+	Addr               string
+	APIVersion         string
+	ExternalURL        string // host shown in Swagger
+	CORSAllowedOrigins []string
+}
+
+type DBConfig struct {
+	DSN      string
+	MaxConns int
+	MinConns int
+}
+
+type JWTConfig struct {
+	Secret   string
+	Audience string
+	Issuer   string
+	Expiry   time.Duration
+}
+
+type RateLimiterConfig struct {
+	Enabled             bool
+	RequestPerTimeFrame int
+	TimeFrame           time.Duration
+}
+
+type RedisConfig struct {
+	Enabled bool
+	DSN     string
+}
+
+// Load reads the configuration from the environment and validates it.
+func Load() (*Config, error) {
+	cfg := &Config{
+		App: AppConfig{
+			Env:                GetString("ENV", "dev"),
+			Addr:               GetString("ADDR", ":8080"),
+			APIVersion:         GetString("API_VERSION", "1.0.0"),
+			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
+			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
+		},
+		DB: DBConfig{
+			DSN:      GetString("GOOSE_DBSTRING", ""),
+			MaxConns: GetInt("DB_MAX_CONNS", 25),
+			MinConns: GetInt("DB_MIN_CONNS", 5),
+		},
+		JWT: JWTConfig{
+			Secret:   GetString("JWT_SECRET", ""),
+			Audience: GetString("JWT_AUDIENCE", "app"),
+			Issuer:   GetString("JWT_ISSUER", "app"),
+			Expiry:   GetDuration("JWT_EXPIRY", 48*time.Hour),
+		},
+		RateLimiter: RateLimiterConfig{
+			Enabled:             GetBool("RATELIMITER_ENABLED", true),
+			RequestPerTimeFrame: GetInt("RATELIMITER_REQUESTS_PER_TIME_FRAME", 100),
+			TimeFrame:           GetDuration("RATELIMITER_TIMEFRAME", time.Minute),
+		},
+		Redis: RedisConfig{
+			Enabled: GetBool("REDIS_ENABLED", false),
+			DSN:     GetString("REDIS_DSN", "redis://default:pass@localhost:6379/0?protocol=3"),
+		},
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// Validate reports every invalid setting at once.
+func (c *Config) Validate() error {
+	var errs []error
+
+	if c.App.Env != "dev" && c.App.Env != "prod" {
+		errs = append(errs, fmt.Errorf("ENV must be \"dev\" or \"prod\", got %q", c.App.Env))
+	}
+	if c.DB.DSN == "" {
+		errs = append(errs, errors.New("GOOSE_DBSTRING is required"))
+	}
+	if c.DB.MaxConns < 1 {
+		errs = append(errs, errors.New("DB_MAX_CONNS must be at least 1"))
+	}
+	if c.DB.MinConns < 0 || c.DB.MinConns > c.DB.MaxConns {
+		errs = append(errs, errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS"))
+	}
+	if len(c.JWT.Secret) < minJWTSecretLen {
+		errs = append(errs, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretLen))
+	}
+	if c.JWT.Expiry <= 0 {
+		errs = append(errs, errors.New("JWT_EXPIRY must be a positive duration"))
+	}
+	if c.RateLimiter.Enabled {
+		if c.RateLimiter.RequestPerTimeFrame < 1 {
+			errs = append(errs, errors.New("RATELIMITER_REQUESTS_PER_TIME_FRAME must be at least 1"))
+		}
+		if c.RateLimiter.TimeFrame <= 0 {
+			errs = append(errs, errors.New("RATELIMITER_TIMEFRAME must be a positive duration"))
+		}
+	}
+	if c.Redis.Enabled && c.Redis.DSN == "" {
+		errs = append(errs, errors.New("REDIS_DSN is required when REDIS_ENABLED is true"))
+	}
+
+	return errors.Join(errs...)
+}
