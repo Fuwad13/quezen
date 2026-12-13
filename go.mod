@@ -1,4 +1,4 @@
-module github.com/Fuwad13/go-backend-template
+module github.com/Fuwad13/quezen
 
 go 1.27.3
 

@@ -67,8 +67,8 @@ func Load() (*Config, error) {
 		},
 		JWT: JWTConfig{
 			Secret:   GetString("JWT_SECRET", ""),
-			Audience: GetString("JWT_AUDIENCE", "app"),
-			Issuer:   GetString("JWT_ISSUER", "app"),
+			Audience: GetString("JWT_AUDIENCE", "quezen"),
+			Issuer:   GetString("JWT_ISSUER", "quezen"),
 			Expiry:   GetDuration("JWT_EXPIRY", 48*time.Hour),
 		},
 		RateLimiter: RateLimiterConfig{

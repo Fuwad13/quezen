@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	repo "github.com/Fuwad13/go-backend-template/internal/db/postgresql/sqlc"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"

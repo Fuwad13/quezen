@@ -4,7 +4,7 @@ package httpx
 import (
 	"context"
 
-	"github.com/Fuwad13/go-backend-template/internal/auth"
+	"github.com/Fuwad13/quezen/internal/auth"
 )
 
 type contextKey string

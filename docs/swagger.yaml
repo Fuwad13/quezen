@@ -103,12 +103,12 @@ definitions:
     type: object
 info:
   contact: {}
-  description: REST API built from the Go backend template (chi, sqlc, Goose, PostgreSQL,
-    Redis).
+  description: 'Open-source queue management API: owners create queues and share a
+    public link, and joiners track their place and expected wait in real time.'
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
-  title: Go Backend Template API
+  title: Quezen API
 paths:
   /health:
     get:

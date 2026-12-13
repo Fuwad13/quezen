@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	repo "github.com/Fuwad13/go-backend-template/internal/db/postgresql/sqlc"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )

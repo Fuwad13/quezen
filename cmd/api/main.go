@@ -4,18 +4,18 @@ import (
 	"context"
 	"os"
 
-	"github.com/Fuwad13/go-backend-template/internal/auth"
-	"github.com/Fuwad13/go-backend-template/internal/config"
-	"github.com/Fuwad13/go-backend-template/internal/db/cache"
-	"github.com/Fuwad13/go-backend-template/internal/db/postgresql"
-	"github.com/Fuwad13/go-backend-template/internal/jsonx"
-	"github.com/Fuwad13/go-backend-template/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/config"
+	"github.com/Fuwad13/quezen/internal/db/cache"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 )
 
-//	@title			Go Backend Template API
-//	@description	REST API built from the Go backend template (chi, sqlc, Goose, PostgreSQL, Redis).
+//	@title			Quezen API
+//	@description	Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.
 
 //	@license.name	MIT
 //	@license.url	https://opensource.org/licenses/MIT
