@@ -84,7 +84,6 @@ func (app *application) mount() {
 	queries := repo.New(app.db)
 
 	authService := auth.NewAuthService(auth.NewAuthRepository(queries), app.jwtAuth)
-	authHandler := auth.NewAuthHandler(authService, app.validate, app.logger)
 
 	userService := users.NewUserService(users.NewUserRepository(queries))
 	userHandler := users.NewUserHandler(userService, app.logger)
@@ -95,9 +94,6 @@ func (app *application) mount() {
 		r.Get("/health", app.healthHandler)
 		r.Get("/ready", app.readyHandler)
 		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
-
-		r.Post("/sign-up", authHandler.SignUpUser)
-		r.Post("/sign-in", authHandler.SignInUser)
 
 		r.Route("/users", func(r chi.Router) {
 			r.Use(requireAuth)

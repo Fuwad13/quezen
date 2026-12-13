@@ -10,9 +10,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgtype"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -22,143 +19,15 @@ const (
 )
 
 type fakeStore struct {
-	createUser     func(repo.CreateUserParams) (repo.CreateUserRow, error)
-	getUserByID    func(uuid.UUID) (repo.GetUserByIDRow, error)
-	getUserByEmail func(string) (repo.User, error)
-}
-
-func (f *fakeStore) CreateUser(_ context.Context, arg repo.CreateUserParams) (repo.CreateUserRow, error) {
-	return f.createUser(arg)
+	getUserByID func(uuid.UUID) (repo.GetUserByIDRow, error)
 }
 
 func (f *fakeStore) GetUserByID(_ context.Context, id uuid.UUID) (repo.GetUserByIDRow, error) {
 	return f.getUserByID(id)
 }
 
-func (f *fakeStore) GetUserForLoginByEmail(_ context.Context, email string) (repo.User, error) {
-	return f.getUserByEmail(email)
-}
-
 func newTestService(store Store) *AuthService {
 	return NewAuthService(store, NewJWTAuthenticator(testSecret, testAudience, testIssuer, time.Hour))
-}
-
-func TestSignUpHashesPassword(t *testing.T) {
-	var stored repo.CreateUserParams
-	svc := newTestService(&fakeStore{
-		createUser: func(arg repo.CreateUserParams) (repo.CreateUserRow, error) {
-			stored = arg
-			return repo.CreateUserRow{ID: arg.ID, Username: arg.Username, Email: arg.Email}, nil
-		},
-	})
-
-	req := signUpUserPayload{Username: "jane", Email: "jane@example.com", Password: "s3cret-pass"}
-	user, token, err := svc.SignUpUser(context.Background(), req)
-	if err != nil {
-		t.Fatalf("SignUpUser() error = %v", err)
-	}
-
-	if !stored.PasswordHash.Valid || stored.PasswordHash.String == req.Password {
-		t.Fatal("password stored in plaintext or not at all")
-	}
-	if err := bcrypt.CompareHashAndPassword([]byte(stored.PasswordHash.String), []byte(req.Password)); err != nil {
-		t.Fatalf("stored hash does not match password: %v", err)
-	}
-	if stored.ID.Version() != 7 {
-		t.Fatalf("user id version = %d, want 7", stored.ID.Version())
-	}
-	if token == "" || user.ID != stored.ID {
-		t.Fatalf("got user %+v token %q", user, token)
-	}
-}
-
-func TestSignUpDuplicateUser(t *testing.T) {
-	svc := newTestService(&fakeStore{
-		createUser: func(repo.CreateUserParams) (repo.CreateUserRow, error) {
-			return repo.CreateUserRow{}, &pgconn.PgError{Code: "23505"}
-		},
-	})
-
-	_, _, err := svc.SignUpUser(context.Background(), signUpUserPayload{Username: "jane", Email: "jane@example.com", Password: "s3cret-pass"})
-	if !errors.Is(err, ErrDuplicateUser) {
-		t.Fatalf("error = %v, want ErrDuplicateUser", err)
-	}
-}
-
-func TestSignUpOtherDatabaseError(t *testing.T) {
-	dbErr := &pgconn.PgError{Code: "23503"}
-	svc := newTestService(&fakeStore{
-		createUser: func(repo.CreateUserParams) (repo.CreateUserRow, error) {
-			return repo.CreateUserRow{}, dbErr
-		},
-	})
-
-	_, _, err := svc.SignUpUser(context.Background(), signUpUserPayload{Username: "jane", Email: "jane@example.com", Password: "s3cret-pass"})
-	if errors.Is(err, ErrDuplicateUser) || !errors.Is(err, dbErr) {
-		t.Fatalf("error = %v, want wrapped database error", err)
-	}
-}
-
-func TestSignIn(t *testing.T) {
-	hash, err := bcrypt.GenerateFromPassword([]byte("s3cret-pass"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user := repo.User{
-		ID:           uuid.Must(uuid.NewV7()),
-		Email:        "jane@example.com",
-		PasswordHash: pgtype.Text{String: string(hash), Valid: true},
-	}
-	dbErr := errors.New("connection refused")
-
-	tests := []struct {
-		name     string
-		email    string
-		password string
-		wantErr  error
-	}{
-		{"valid credentials", "jane@example.com", "s3cret-pass", nil},
-		{"unknown email", "nobody@example.com", "s3cret-pass", ErrInvalidCredentials},
-		{"wrong password", "jane@example.com", "wrong-pass", ErrInvalidCredentials},
-		{"database error", "broken@example.com", "s3cret-pass", dbErr},
-		{"no password set", "oauth@example.com", "s3cret-pass", ErrNoPasswordSet},
-	}
-
-	svc := newTestService(&fakeStore{
-		getUserByEmail: func(email string) (repo.User, error) {
-			switch email {
-			case user.Email:
-				return user, nil
-			case "broken@example.com":
-				return repo.User{}, dbErr
-			case "oauth@example.com":
-				return repo.User{ID: uuid.Must(uuid.NewV7()), Email: email}, nil
-			default:
-				return repo.User{}, pgx.ErrNoRows
-			}
-		},
-	})
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, token, err := svc.SignInUser(context.Background(), signInUserPayload{Email: tt.email, Password: tt.password})
-			if tt.wantErr == nil {
-				if err != nil {
-					t.Fatalf("error = %v", err)
-				}
-				if got.ID != user.ID || token == "" {
-					t.Fatalf("got user %v token %q", got.ID, token)
-				}
-				return
-			}
-			if !errors.Is(err, tt.wantErr) {
-				t.Fatalf("error = %v, want %v", err, tt.wantErr)
-			}
-			if tt.wantErr == dbErr && errors.Is(err, ErrInvalidCredentials) {
-				t.Fatal("database error hidden as invalid credentials")
-			}
-		})
-	}
 }
 
 func signToken(t *testing.T, method jwt.SigningMethod, claims jwt.RegisteredClaims) string {
