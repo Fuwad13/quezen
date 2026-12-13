@@ -28,18 +28,3 @@ func (s *UserService) GetUser(ctx context.Context, id uuid.UUID) (repo.GetUserBy
 	}
 	return user, nil
 }
-
-// ListUsers returns one page of users, newest first, and the total count.
-func (s *UserService) ListUsers(ctx context.Context, limit, offset int32) ([]repo.ListUsersRow, int64, error) {
-	items, err := s.store.ListUsers(ctx, repo.ListUsersParams{Limit: limit, Offset: offset})
-	if err != nil {
-		return nil, 0, fmt.Errorf("list users: %w", err)
-	}
-
-	total, err := s.store.CountUsers(ctx)
-	if err != nil {
-		return nil, 0, fmt.Errorf("count users: %w", err)
-	}
-
-	return items, total, nil
-}

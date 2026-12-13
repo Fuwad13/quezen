@@ -3,7 +3,6 @@ package users
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/jsonx"
@@ -22,12 +21,6 @@ func NewUserHandler(service *UserService, logger *zap.SugaredLogger) *UserHandle
 		logger:  logger,
 	}
 }
-
-const (
-	defaultUsersLimit  int32 = 20
-	maxUsersLimit      int32 = 100
-	defaultUsersOffset int32 = 0
-)
 
 // GetMe godoc
 //
@@ -57,59 +50,6 @@ func (h *UserHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	if err := jsonx.Write(w, http.StatusOK, toUserResponse(user)); err != nil {
 		h.logger.Errorw("failed to write user response", "error", err, "request_id", middleware.GetReqID(r.Context()))
-	}
-}
-
-// ListUsers godoc
-//
-//	@Summary		List users
-//	@Description	Get a paginated list of users, newest first
-//	@Tags			users
-//	@Produce		json
-//	@Param			limit	query	int	false	"Maximum number of users to return (default 20, max 100)"
-//	@Param			offset	query	int	false	"Number of users to skip (default 0)"
-//	@Security		BearerAuth
-//	@Success		200	{object}	PaginatedUsersResponse
-//	@Failure		400	{object}	jsonx.ErrorResponse
-//	@Failure		401	{object}	jsonx.ErrorResponse
-//	@Failure		429	{object}	jsonx.ErrorResponse
-//	@Failure		500	{object}	jsonx.ErrorResponse
-//	@Router			/users [get]
-func (h *UserHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
-	limit := defaultUsersLimit
-	if v := r.URL.Query().Get("limit"); v != "" {
-		parsed, err := strconv.ParseInt(v, 10, 32)
-		if err != nil || parsed <= 0 {
-			_ = jsonx.WriteError(w, http.StatusBadRequest, "invalid limit query parameter")
-			return
-		}
-		limit = min(int32(parsed), maxUsersLimit)
-	}
-
-	offset := defaultUsersOffset
-	if v := r.URL.Query().Get("offset"); v != "" {
-		parsed, err := strconv.ParseInt(v, 10, 32)
-		if err != nil || parsed < 0 {
-			_ = jsonx.WriteError(w, http.StatusBadRequest, "invalid offset query parameter")
-			return
-		}
-		offset = int32(parsed)
-	}
-
-	items, total, err := h.service.ListUsers(r.Context(), limit, offset)
-	if err != nil {
-		h.handleError(w, r, err)
-		return
-	}
-
-	resp := PaginatedUsersResponse{
-		Items:  toUserResponses(items),
-		Total:  total,
-		Limit:  limit,
-		Offset: offset,
-	}
-	if err := jsonx.Write(w, http.StatusOK, resp); err != nil {
-		h.logger.Errorw("failed to write users response", "error", err, "request_id", middleware.GetReqID(r.Context()))
 	}
 }
 

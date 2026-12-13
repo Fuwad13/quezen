@@ -97,7 +97,6 @@ func (app *application) mount() {
 
 		r.Route("/users", func(r chi.Router) {
 			r.Use(requireAuth)
-			r.Get("/", userHandler.ListUsers)
 			r.Get("/me", userHandler.GetMe)
 		})
 	})

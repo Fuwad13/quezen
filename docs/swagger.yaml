@@ -21,19 +21,6 @@ definitions:
         example: ok
         type: string
     type: object
-  users.PaginatedUsersResponse:
-    properties:
-      items:
-        items:
-          $ref: '#/definitions/users.UserResponse'
-        type: array
-      limit:
-        type: integer
-      offset:
-        type: integer
-      total:
-        type: integer
-    type: object
   users.UserResponse:
     properties:
       created_at:
@@ -87,46 +74,6 @@ paths:
       summary: Readiness check
       tags:
       - health
-  /users:
-    get:
-      description: Get a paginated list of users, newest first
-      parameters:
-      - description: Maximum number of users to return (default 20, max 100)
-        in: query
-        name: limit
-        type: integer
-      - description: Number of users to skip (default 0)
-        in: query
-        name: offset
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/users.PaginatedUsersResponse'
-        "400":
-          description: Bad Request
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "429":
-          description: Too Many Requests
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: List users
-      tags:
-      - users
   /users/me:
     get:
       description: Get the user that owns the bearer token
