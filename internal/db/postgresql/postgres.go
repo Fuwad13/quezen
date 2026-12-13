@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Fuwad13/go-backend-template/internal/config"
+	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 

@@ -3,7 +3,7 @@ package users
 import (
 	"time"
 
-	repo "github.com/Fuwad13/go-backend-template/internal/db/postgresql/sqlc"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
 )
 

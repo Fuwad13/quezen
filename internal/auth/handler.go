@@ -4,7 +4,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/Fuwad13/go-backend-template/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/jsonx"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 	"go.uber.org/zap"

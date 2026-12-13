@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/Fuwad13/go-backend-template/internal/httpx"
-	"github.com/Fuwad13/go-backend-template/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/jsonx"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 )

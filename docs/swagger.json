@@ -1,8 +1,8 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "REST API built from the Go backend template (chi, sqlc, Goose, PostgreSQL, Redis).",
-        "title": "Go Backend Template API",
+        "description": "Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.",
+        "title": "Quezen API",
         "contact": {},
         "license": {
             "name": "MIT",

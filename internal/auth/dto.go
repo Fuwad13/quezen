@@ -3,7 +3,7 @@ package auth
 import (
 	"github.com/google/uuid"
 
-	repo "github.com/Fuwad13/go-backend-template/internal/db/postgresql/sqlc"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 )
 
 // AuthenticatedUser is the user resolved from a valid JWT.

@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Fuwad13/go-backend-template/internal/auth"
-	"github.com/Fuwad13/go-backend-template/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )

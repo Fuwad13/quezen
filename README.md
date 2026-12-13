@@ -1,6 +1,8 @@
-# Go backend template
+# Quezen
 
-A starting point for REST APIs in Go. It gives you a layered project (handler → service → repository), type-safe SQL with sqlc, Goose migrations, JWT sign-up and sign-in, request validation with readable errors, structured logging, rate limiting, an optional Redis cache, health and readiness checks, and Swagger docs. Unit tests cover the shared packages and the auth flow.
+Quezen is an open-source queue management API. Owners create queues and share a public link; joiners use it to take a place in line and track their position and expected wait in real time.
+
+This is the backend: a Go REST API with JWT auth, PostgreSQL and an optional Redis cache. It is in early development.
 
 **Stack**
 
@@ -14,16 +16,7 @@ A starting point for REST APIs in Go. It gives you a layered project (handler �
 - [swag](https://github.com/swaggo/swag) for Swagger docs
 - [Air](https://github.com/air-verse/air) for live reload, Docker Compose for Postgres and Redis
 
-## Using this template
-
-1. On GitHub, click **Use this template** and create your repository, then clone it.
-2. Rename the module and the project:
-
-   ```sh
-   ./scripts/rename.sh github.com/you/project project-name
-   ```
-
-   This rewrites the module path in `go.mod` and every `.go` file, replaces the placeholder name `app` in `docker-compose.yml`, `.env.example` and the JWT audience/issuer defaults, then runs `go mod tidy`, `make gen-sql` and `make gen-docs`. Afterwards, update this README and the Swagger title in `cmd/api/main.go`.
+## Quick start
 
 You need Go, Docker, and these tools on your `PATH`:
 
@@ -35,8 +28,6 @@ go install github.com/air-verse/air@latest   # only for `make dev`
 ```
 
 The Makefile needs a POSIX shell. On Windows, use Git Bash or WSL.
-
-## Quick start
 
 ```sh
 cp .env.example .env    # then set JWT_SECRET to a random string of 32+ characters
@@ -112,7 +103,6 @@ internal/
   jsonx/                       JSON responses, request decoding and validation errors
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)
-scripts/                       rename.sh for new projects
 ```
 
 Each feature package follows the same layout:
@@ -196,8 +186,8 @@ The API reads environment variables and loads `.env` if it exists. Variables alr
 | `DB_MAX_CONNS` | `25` | no | Maximum pool connections. |
 | `DB_MIN_CONNS` | `5` | no | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`. |
 | `JWT_SECRET` | – | **yes** | HMAC secret for signing tokens. At least 32 bytes. |
-| `JWT_AUDIENCE` | `app` | no | Token audience (`aud`). |
-| `JWT_ISSUER` | `app` | no | Token issuer (`iss`). |
+| `JWT_AUDIENCE` | `quezen` | no | Token audience (`aud`). |
+| `JWT_ISSUER` | `quezen` | no | Token issuer (`iss`). |
 | `JWT_EXPIRY` | `48h` | no | Token lifetime, as a Go duration. |
 | `RATELIMITER_ENABLED` | `true` | no | Enable the per-IP rate limiter. |
 | `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100` | no | Requests allowed per IP in each window. |

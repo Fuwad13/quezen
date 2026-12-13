@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Fuwad13/go-backend-template/internal/auth"
-	"github.com/Fuwad13/go-backend-template/internal/jsonx"
-	"github.com/Fuwad13/go-backend-template/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 )
