@@ -59,30 +59,30 @@ curl localhost:8080/v1/users/me -H "Authorization: Bearer $TOKEN"
 
 ### Endpoints
 
-| Method | Path | Auth | Description |
-| --- | --- | --- | --- |
-| `GET` | `/v1/health` | – | Liveness: the process is up |
-| `GET` | `/v1/ready` | – | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
-| `POST` | `/v1/sign-up` | – | Create an account; returns the user and a token |
-| `POST` | `/v1/sign-in` | – | Sign in with email and password; returns the user and a token |
-| `GET` | `/v1/users/me` | JWT | The current user |
-| `GET` | `/v1/users` | JWT | Paginated users (`limit` default 20, max 100; `offset`) |
-| `GET` | `/v1/swagger/*` | – | Swagger UI |
+| Method | Path            | Auth | Description                                                                            |
+| ------ | --------------- | ---- | -------------------------------------------------------------------------------------- |
+| `GET`  | `/v1/health`    | –    | Liveness: the process is up                                                            |
+| `GET`  | `/v1/ready`     | –    | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
+| `POST` | `/v1/sign-up`   | –    | Create an account; returns the user and a token                                        |
+| `POST` | `/v1/sign-in`   | –    | Sign in with email and password; returns the user and a token                          |
+| `GET`  | `/v1/users/me`  | JWT  | The current user                                                                       |
+| `GET`  | `/v1/users`     | JWT  | Paginated users (`limit` default 20, max 100; `offset`)                                |
+| `GET`  | `/v1/swagger/*` | –    | Swagger UI                                                                             |
 
 ### Make targets
 
-| Target | What it does |
-| --- | --- |
-| `make run` | Run the API |
-| `make dev` | Run with live reload (Air), regenerating Swagger docs on each rebuild |
-| `make build` | Build `bin/api` |
-| `make test` | Run unit tests with the race detector |
-| `make tidy` | `go mod tidy` |
-| `make gen-sql` | Generate Go code from SQL with sqlc |
-| `make gen-docs` | Generate Swagger docs with swag |
-| `make db-up` / `make db-down` | Start / stop Postgres and Redis |
-| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env` |
-| `make migrate-create name=x` | Create a new SQL migration |
+| Target                                                | What it does                                                          |
+| ----------------------------------------------------- | --------------------------------------------------------------------- |
+| `make run`                                            | Run the API                                                           |
+| `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild |
+| `make build`                                          | Build `bin/api`                                                       |
+| `make test`                                           | Run unit tests with the race detector                                 |
+| `make tidy`                                           | `go mod tidy`                                                         |
+| `make gen-sql`                                        | Generate Go code from SQL with sqlc                                   |
+| `make gen-docs`                                       | Generate Swagger docs with swag                                       |
+| `make db-up` / `make db-down`                         | Start / stop Postgres and Redis                                       |
+| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`                              |
+| `make migrate-create name=x`                          | Create a new SQL migration                                            |
 
 ## Project structure
 
@@ -173,27 +173,27 @@ Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with yo
 
 The API reads environment variables and loads `.env` if it exists. Variables already set in the environment take precedence over `.env`. The server exits with an error message at startup if a value is invalid.
 
-| Variable | Default | Required | Description |
-| --- | --- | --- | --- |
-| `ENV` | `dev` | no | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger. |
-| `ADDR` | `:8080` | no | Address the server listens on. |
-| `API_VERSION` | `1.0.0` | no | Version shown in Swagger. |
-| `EXTERNAL_URL` | `localhost:8080` | no | Host shown in Swagger. |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | no | Comma-separated list of allowed origins. |
-| `GOOSE_DRIVER` | – | for the goose CLI | Always `postgres`. Read by the goose CLI only. |
-| `GOOSE_DBSTRING` | – | **yes** | PostgreSQL connection string. Used by the API and the goose CLI. |
-| `GOOSE_MIGRATION_DIR` | – | for the goose CLI | Migration folder. Read by the goose CLI only. |
-| `DB_MAX_CONNS` | `25` | no | Maximum pool connections. |
-| `DB_MIN_CONNS` | `5` | no | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`. |
-| `JWT_SECRET` | – | **yes** | HMAC secret for signing tokens. At least 32 bytes. |
-| `JWT_AUDIENCE` | `quezen` | no | Token audience (`aud`). |
-| `JWT_ISSUER` | `quezen` | no | Token issuer (`iss`). |
-| `JWT_EXPIRY` | `48h` | no | Token lifetime, as a Go duration. |
-| `RATELIMITER_ENABLED` | `true` | no | Enable the per-IP rate limiter. |
-| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100` | no | Requests allowed per IP in each window. |
-| `RATELIMITER_TIMEFRAME` | `1m` | no | Window length, as a Go duration. |
-| `REDIS_ENABLED` | `false` | no | Connect to Redis. If it is unreachable at startup, the API logs a warning and runs without a cache. |
-| `REDIS_DSN` | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`. |
+| Variable                              | Default                                            | Required              | Description                                                                                         |
+| ------------------------------------- | -------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------- |
+| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                |
+| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                      |
+| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                           |
+| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                              |
+| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                            |
+| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                      |
+| `GOOSE_DBSTRING`                      | –                                                  | **yes**               | PostgreSQL connection string. Used by the API and the goose CLI.                                    |
+| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                       |
+| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                           |
+| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                      |
+| `JWT_SECRET`                          | –                                                  | **yes**               | HMAC secret for signing tokens. At least 32 bytes.                                                  |
+| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Token audience (`aud`).                                                                             |
+| `JWT_ISSUER`                          | `quezen`                                           | no                    | Token issuer (`iss`).                                                                               |
+| `JWT_EXPIRY`                          | `48h`                                              | no                    | Token lifetime, as a Go duration.                                                                   |
+| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                     |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                             |
+| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                    |
+| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API logs a warning and runs without a cache. |
+| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                |
 
 The rate limiter keeps its counts in memory, so each instance limits on its own. It trusts `X-Forwarded-For` only from `127.0.0.1` and `::1`; if you deploy behind a proxy, change the trusted prefixes passed to `middleware.ClientIPFromXFF` in `mount()`.
 
