@@ -1,4 +1,3 @@
-// Package postgresql builds the PostgreSQL connection pool.
 package postgresql
 
 import (
@@ -12,8 +11,6 @@ import (
 
 const pingTimeout = 5 * time.Second
 
-// NewPool creates a connection pool and pings the database. The pool is closed
-// if the ping fails, so the caller only owns it when err is nil.
 func NewPool(ctx context.Context, cfg config.DBConfig) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(cfg.DSN)
 	if err != nil {

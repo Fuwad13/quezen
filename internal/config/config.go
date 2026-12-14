@@ -1,5 +1,3 @@
-// Package config reads the application's configuration from environment
-// variables. It is the only package that reads the environment.
 package config
 
 import (
@@ -24,10 +22,10 @@ type Config struct {
 }
 
 type AppConfig struct {
-	Env                string // dev | prod
+	Env                string
 	Addr               string
 	APIVersion         string
-	ExternalURL        string // host shown in Swagger
+	ExternalURL        string
 	AppURL             string
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
@@ -73,7 +71,6 @@ func read[T any](errs *[]error, key string, fallback T, get func(string, T) (T, 
 	return v
 }
 
-// Load reads the configuration from the environment and validates it.
 func Load() (*Config, error) {
 	var errs []error
 
@@ -122,7 +119,6 @@ func Load() (*Config, error) {
 	return cfg, nil
 }
 
-// Validate reports every invalid setting at once.
 func (c *Config) Validate() error {
 	var errs []error
 

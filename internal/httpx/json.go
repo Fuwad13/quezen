@@ -13,7 +13,7 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-const maxBodyBytes = 1_048_576 // 1MB (1024 * 1024)
+const maxBodyBytes = 1 << 20
 
 func NewValidator() *validator.Validate {
 	v := validator.New(validator.WithRequiredStructEnabled())
@@ -91,7 +91,6 @@ func WriteValidationErrors(w http.ResponseWriter, err error) error {
 	})
 }
 
-// Read decodes a single JSON object from the request body with a 1MB limit.
 func Read(w http.ResponseWriter, r *http.Request, data any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 
@@ -102,7 +101,6 @@ func Read(w http.ResponseWriter, r *http.Request, data any) error {
 		return err
 	}
 
-	// Ensure there isn't a second JSON object trailing in the body
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return errors.New("body must contain only a single JSON object")
 	}
@@ -110,8 +108,6 @@ func Read(w http.ResponseWriter, r *http.Request, data any) error {
 	return nil
 }
 
-// ReadAndValidate decodes and validates the request body, automatically writing
-// a 400 or 422 JSON error response if decoding or validation fails.
 func ReadAndValidate[T any](w http.ResponseWriter, r *http.Request, v *validator.Validate, dst *T) bool {
 	if err := Read(w, r, dst); err != nil {
 		_ = WriteError(w, http.StatusBadRequest, decodeErrorMessage(err))

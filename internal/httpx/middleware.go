@@ -1,4 +1,3 @@
-// Package httpx holds HTTP middleware shared by all routes.
 package httpx
 
 import (
@@ -13,8 +12,6 @@ import (
 	"go.uber.org/zap"
 )
 
-// RateLimiterMiddleware limits requests per client IP. A nil limiter allows
-// everything.
 func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if rl == nil {
@@ -38,8 +35,6 @@ func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger
 	}
 }
 
-// RequestLogger logs one line per request with its method, path, status,
-// size, duration, request ID and client IP.
 func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,8 +69,6 @@ func ClientIP(trustedProxies []string) func(http.Handler) http.Handler {
 	return middleware.ClientIPFromXFF(trustedProxies...)
 }
 
-// clientIP prefers the IP set by middleware.ClientIPFromXFF and falls back to
-// the host part of the connection's remote address.
 func clientIP(r *http.Request) string {
 	if ip := middleware.GetClientIP(r.Context()); ip != "" {
 		return ip
