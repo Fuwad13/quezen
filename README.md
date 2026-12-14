@@ -219,6 +219,8 @@ The API reads environment variables and loads `.env` if it exists. Variables alr
 
 The rate limiter keeps its counts in memory, so each instance limits on its own. `/api/v1/health` and `/api/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
 
+The web app proxies `/api/*` to this API through Next.js rewrites, so in that setup every request comes from the Next.js server, and with `TRUSTED_PROXIES` empty all users share one rate-limit bucket. Next.js forwards the `X-Forwarded-For` header it receives without adding the client's address, so a client can set it to anything. List the Next.js server in `TRUSTED_PROXIES` only when a proxy in front of Next.js, such as a load balancer or CDN, appends the real client IP to `X-Forwarded-For`.
+
 ## Migrations
 
 Migrations are plain SQL files in `internal/db/postgresql/migrations/`.
