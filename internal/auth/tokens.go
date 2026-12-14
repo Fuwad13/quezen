@@ -55,14 +55,12 @@ func NewSigner(key ed25519.PrivateKey, keyID, issuer, audience string) *Signer {
 func (s *Signer) issue(userID uuid.UUID, sessionID int64, now time.Time) (string, time.Time, error) {
 	exp := now.Add(AccessTokenTTL)
 	claims := accessClaims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    s.issuer,
-			Audience:  jwt.ClaimStrings{s.audience},
-			Subject:   userID.String(),
-			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(exp),
-			ID:        uuid.NewString(),
-		},
+		Issuer:    s.issuer,
+		Audience:  jwt.ClaimStrings{s.audience},
+		Subject:   userID.String(),
+		IssuedAt:  jwt.NewNumericDate(now),
+		ExpiresAt: jwt.NewNumericDate(exp),
+		ID:        uuid.NewString(),
 		SessionID: strconv.FormatInt(sessionID, 10),
 	}
 	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
