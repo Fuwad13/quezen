@@ -97,8 +97,8 @@ func TestOptionalJWTAuthMiddlewareWithoutHeader(t *testing.T) {
 }
 
 func TestRateLimiterMiddlewareRetryAfter(t *testing.T) {
-	rl := ratelimiter.NewFixedWindowRateLimiter(1, time.Minute)
-	h := RateLimiterMiddleware(rl)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	rl := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute)
+	h := RateLimiterMiddleware(rl, zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
@@ -163,5 +163,25 @@ func TestClientIP(t *testing.T) {
 				t.Fatalf("client IP = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+type failingLimiter struct{}
+
+func (failingLimiter) Allow(context.Context, string) (bool, time.Duration, error) {
+	return true, 0, errors.New("redis down")
+}
+
+func TestRateLimiterMiddlewareFailsOpen(t *testing.T) {
+	called := false
+	h := RateLimiterMiddleware(failingLimiter{}, zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		called = true
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if !called || rec.Code != http.StatusOK {
+		t.Fatalf("called = %v, status = %d; want request allowed", called, rec.Code)
 	}
 }

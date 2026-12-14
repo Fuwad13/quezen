@@ -86,7 +86,7 @@ internal/
   health/                      liveness and readiness routes
   httpx/                       middleware: JWT auth, rate limiting, request logging
   jsonx/                       JSON responses, request decoding and validation errors
-  ratelimiter/                 rate limiter interface and in-memory fixed window
+  ratelimiter/                 rate limiter interface and fixed window in Redis or memory
 docs/                          generated Swagger docs (do not edit)
 ```
 
@@ -194,7 +194,7 @@ The API reads environment variables and loads `.env` if it exists. Variables alr
 | `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API exits; if a ping fails later, `/v1/ready` returns `503`.              |
 | `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                                             |
 
-The rate limiter keeps its counts in memory, so each instance limits on its own. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
+When Redis is enabled, the rate limiter keeps its counts in Redis, so all instances share one limit; otherwise it keeps them in memory and each instance limits on its own. If Redis returns an error, the request is allowed and the error is logged. `/v1/health` and `/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
 
 ## Migrations
 

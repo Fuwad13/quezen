@@ -103,13 +103,20 @@ func writeAuthError(w http.ResponseWriter, r *http.Request, logger *zap.SugaredL
 
 // RateLimiterMiddleware limits requests per client IP. A nil limiter allows
 // everything.
-func RateLimiterMiddleware(rl ratelimiter.RateLimiter) func(http.Handler) http.Handler {
+func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if rl == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if allow, retryAfter := rl.Allow(clientIP(r)); !allow {
+			allow, retryAfter, err := rl.Allow(r.Context(), clientIP(r))
+			if err != nil {
+				logger.Warnw("rate limiter failed, allowing request",
+					"error", err,
+					"request_id", middleware.GetReqID(r.Context()),
+				)
+			}
+			if !allow {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
 				_ = jsonx.WriteError(w, http.StatusTooManyRequests, "Too many requests")
 				return

@@ -22,7 +22,7 @@ func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
 
 func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, ratelimiter.NewFixedWindowRateLimiter(1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	var rec *httptest.ResponseRecorder
@@ -79,5 +79,19 @@ func TestServeCancelsRequestContextsOnShutdown(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("serve() did not return after the context was cancelled")
+	}
+}
+
+func TestHealthIsNotRateLimited(t *testing.T) {
+	cfg := &config.Config{}
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app.mount()
+
+	for i := range 3 {
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/health", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d status = %d, want 200", i+1, rec.Code)
+		}
 	}
 }

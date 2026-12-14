@@ -54,8 +54,9 @@ func main() {
 	logger.Infow("connected to database")
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
+	var redisClient *cache.RedisClient
 	if cfg.Redis.Enabled {
-		redisClient, err := cache.NewRedisClient(cfg.Redis.DSN)
+		redisClient, err = cache.NewRedisClient(cfg.Redis.DSN)
 		if err != nil {
 			pool.Close()
 			logger.Fatalw("unable to connect to redis", "error", err)
@@ -69,7 +70,11 @@ func main() {
 
 	var rateLimiter ratelimiter.RateLimiter
 	if cfg.RateLimiter.Enabled {
-		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		if redisClient != nil {
+			rateLimiter = ratelimiter.NewRedisFixedWindowRateLimiter(redisClient.Client(), cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		} else {
+			rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		}
 	}
 
 	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), jwtAuth, rateLimiter)

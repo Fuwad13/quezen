@@ -77,7 +77,6 @@ func (app *application) mount() {
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
-	r.Use(httpx.RateLimiterMiddleware(app.rateLimiter))
 
 	var redis health.Pinger
 	if app.cfg.Redis.Enabled {
@@ -87,10 +86,14 @@ func (app *application) mount() {
 
 	r.Route("/v1", func(r chi.Router) {
 		healthHandler.Routes(r)
-		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 
 		r.Group(func(r chi.Router) {
-			r.Use(middleware.Timeout(requestTimeout))
+			r.Use(httpx.RateLimiterMiddleware(app.rateLimiter, app.logger))
+			r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
+
+			r.Group(func(r chi.Router) {
+				r.Use(middleware.Timeout(requestTimeout))
+			})
 		})
 	})
 
