@@ -86,7 +86,7 @@ func TestClientIP(t *testing.T) {
 type failingLimiter struct{}
 
 func (failingLimiter) Allow(context.Context, string) (bool, time.Duration, error) {
-	return true, 0, errors.New("redis down")
+	return true, 0, errors.New("limiter down")
 }
 
 func TestRateLimiterMiddlewareFailsOpen(t *testing.T) {
