@@ -17,7 +17,7 @@ const (
 	googleHTTPTimeout = 10 * time.Second
 )
 
-type GoogleConfig struct {
+type GoogleOIDCConfig struct {
 	Issuer       string
 	ClientID     string
 	ClientSecret string
@@ -25,7 +25,7 @@ type GoogleConfig struct {
 	HTTPClient   *http.Client
 }
 
-type Google struct {
+type GoogleOIDC struct {
 	oauth    *oauth2.Config
 	verifier *oidc.IDTokenVerifier
 	client   *http.Client
@@ -38,7 +38,7 @@ type googleProfile struct {
 	Picture string
 }
 
-func NewGoogle(ctx context.Context, cfg GoogleConfig) (*Google, error) {
+func NewGoogleOIDC(ctx context.Context, cfg GoogleOIDCConfig) (*GoogleOIDC, error) {
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: googleHTTPTimeout}
@@ -47,7 +47,7 @@ func NewGoogle(ctx context.Context, cfg GoogleConfig) (*Google, error) {
 	if err != nil {
 		return nil, fmt.Errorf("discover google openid configuration: %w", err)
 	}
-	return &Google{
+	return &GoogleOIDC{
 		oauth: &oauth2.Config{
 			ClientID:     cfg.ClientID,
 			ClientSecret: cfg.ClientSecret,
@@ -60,11 +60,11 @@ func NewGoogle(ctx context.Context, cfg GoogleConfig) (*Google, error) {
 	}, nil
 }
 
-func (g *Google) authCodeURL(state, nonce, verifier string) string {
+func (g *GoogleOIDC) authCodeURL(state, nonce, verifier string) string {
 	return g.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
 }
 
-func (g *Google) exchange(ctx context.Context, code, verifier, nonce string) (googleProfile, error) {
+func (g *GoogleOIDC) exchange(ctx context.Context, code, verifier, nonce string) (googleProfile, error) {
 	ctx = oidc.ClientContext(ctx, g.client)
 
 	token, err := g.oauth.Exchange(ctx, code, oauth2.VerifierOption(verifier))

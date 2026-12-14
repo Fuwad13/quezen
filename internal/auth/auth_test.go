@@ -58,7 +58,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	c := &clock{t: time.Now()}
 	idp := newFakeIDP(t)
-	google, err := NewGoogle(t.Context(), GoogleConfig{
+	google, err := NewGoogleOIDC(t.Context(), GoogleOIDCConfig{
 		Issuer:       idp.srv.URL,
 		ClientID:     idp.clientID,
 		ClientSecret: idp.secret,

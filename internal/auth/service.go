@@ -60,13 +60,13 @@ type signInFlow struct {
 
 type Service struct {
 	store  Store
-	google *Google
+	google *GoogleOIDC
 	signer *Signer
 	sealer *sealer
 	now    func() time.Time
 }
 
-func NewService(store Store, google *Google, signer *Signer, signInCookieKey []byte) (*Service, error) {
+func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey []byte) (*Service, error) {
 	s, err := newSealer(signInCookieKey)
 	if err != nil {
 		return nil, err

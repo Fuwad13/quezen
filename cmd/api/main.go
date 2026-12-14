@@ -64,7 +64,7 @@ func main() {
 	}
 	defer func() { _ = cacheClient.Close() }()
 
-	google, err := auth.NewGoogle(ctx, auth.GoogleConfig{
+	google, err := auth.NewGoogleOIDC(ctx, auth.GoogleOIDCConfig{
 		ClientID:     cfg.Google.ClientID,
 		ClientSecret: cfg.Google.ClientSecret,
 		RedirectURL:  cfg.Google.RedirectURL,
