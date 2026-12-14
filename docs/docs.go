@@ -21,7 +21,10 @@ const docTemplate = `{
     "paths": {
         "/auth/google/callback": {
             "get": {
-                "description": "Checks state, exchanges the code with the PKCE verifier, verifies the ID token, then signs the user in and redirects into the app. Errors redirect to /sign-in?error={code}.",
+                "description": "Google's redirect target, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the ` + "`" + `__Host-qa_at` + "`" + ` access cookie and the ` + "`" + `__Secure-qa_rt` + "`" + ` refresh cookie and redirects to ` + "`" + `{APP_URL}{return_to}` + "`" + `. On failure it redirects to ` + "`" + `{APP_URL}/sign-in?error={code}` + "`" + `, where code is one of ` + "`" + `access_denied` + "`" + `, ` + "`" + `provider_error` + "`" + `, ` + "`" + `invalid_state` + "`" + `, ` + "`" + `invalid_request` + "`" + `, ` + "`" + `exchange_failed` + "`" + `, ` + "`" + `invalid_id_token` + "`" + `, ` + "`" + `email_not_verified` + "`" + `, ` + "`" + `account_disabled` + "`" + `, ` + "`" + `account_conflict` + "`" + ` or ` + "`" + `internal_error` + "`" + `.",
+                "produces": [
+                    "application/json"
+                ],
                 "tags": [
                     "auth"
                 ],
@@ -48,14 +51,39 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "302": {
-                        "description": "Found"
+                        "description": "Found",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "The app page to land on, or its sign-in page with ?error={code}"
+                            },
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "On success, __Host-qa_at and __Secure-qa_rt"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
                     }
                 }
             }
         },
         "/auth/google/start": {
             "get": {
-                "description": "Sets an encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google.",
+                "description": "Open as a browser navigation, not with fetch. Sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. If sign-in cannot start, redirects to ` + "`" + `{APP_URL}/sign-in?error=internal_error` + "`" + ` instead.",
+                "produces": [
+                    "application/json"
+                ],
                 "tags": [
                     "auth"
                 ],
@@ -63,14 +91,32 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Same-origin path to land on after sign-in",
+                        "description": "Same-origin path to land on after sign-in, such as /queues",
                         "name": "return_to",
                         "in": "query"
                     }
                 ],
                 "responses": {
                     "302": {
-                        "description": "Found"
+                        "description": "Found",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "Google's authorization URL, or the app's sign-in page on error"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
                     }
                 }
             }
@@ -82,25 +128,58 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revokes the session named by the access token, or by the refresh-token cookie when the access token has expired, and clears both cookies.",
+                "description": "Revokes the session named by the access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie), or by the ` + "`" + `__Secure-qa_rt` + "`" + ` cookie when the access token has expired, and clears both cookies. Works with no credentials too. Requests that rely on cookies must come from the app's origin.",
+                "produces": [
+                    "application/json"
+                ],
                 "tags": [
                     "auth"
                 ],
                 "summary": "Sign out this device",
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "No Content",
+                        "headers": {
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "Clears __Host-qa_at and __Secure-qa_rt"
+                            }
+                        }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "unauthenticated",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
                         }
                     },
                     "403": {
-                        "description": "Forbidden",
+                        "description": "origin_mismatch",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -113,25 +192,58 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revokes all of the user's sessions and clears this device's cookies.",
+                "description": "Revokes all of the user's sessions and clears this device's cookies. Needs an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie); with the cookie, the request must come from the app's origin.",
+                "produces": [
+                    "application/json"
+                ],
                 "tags": [
                     "auth"
                 ],
                 "summary": "Sign out every device",
                 "responses": {
                     "204": {
-                        "description": "No Content"
+                        "description": "No Content",
+                        "headers": {
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "Clears __Host-qa_at and __Secure-qa_rt"
+                            }
+                        }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "unauthenticated, token_expired or account_disabled",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
                         }
                     },
                     "403": {
-                        "description": "Forbidden",
+                        "description": "origin_mismatch",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -139,7 +251,7 @@ const docTemplate = `{
         },
         "/auth/refresh": {
             "post": {
-                "description": "Swaps the refresh-token cookie for new access and refresh cookies. Reusing an old refresh token ends the session.",
+                "description": "Swaps the ` + "`" + `__Secure-qa_rt` + "`" + ` refresh cookie for new access and refresh cookies. Send it with credentials from the app's origin: the Origin header must match APP_URL. Each refresh token works once; reusing an old one ends the session.",
                 "produces": [
                     "application/json"
                 ],
@@ -151,19 +263,49 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/auth.tokenRefreshResponse"
+                            "$ref": "#/definitions/TokenRefresh"
+                        },
+                        "headers": {
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "New __Host-qa_at and __Secure-qa_rt"
+                            }
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "refresh_invalid or account_disabled; both cookies are cleared",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
                         }
                     },
                     "403": {
-                        "description": "Forbidden",
+                        "description": "origin_mismatch",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -183,7 +325,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/health.healthResponse"
+                            "$ref": "#/definitions/Health"
                         }
                     }
                 }
@@ -196,6 +338,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
+                "description": "Needs an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie). On ` + "`" + `token_expired` + "`" + `, call /auth/refresh and retry.",
                 "produces": [
                     "application/json"
                 ],
@@ -207,13 +350,37 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/auth.userResponse"
+                            "$ref": "#/definitions/User"
                         }
                     },
                     "401": {
-                        "description": "Unauthorized",
+                        "description": "unauthenticated, token_expired or account_disabled",
                         "schema": {
-                            "$ref": "#/definitions/httpx.Problem"
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -221,7 +388,7 @@ const docTemplate = `{
         },
         "/ready": {
             "get": {
-                "description": "Pings PostgreSQL, and Redis when enabled. Returns 503 naming the failing dependency.",
+                "description": "Pings PostgreSQL, and Redis when enabled. Each check is ` + "`" + `ok` + "`" + ` or ` + "`" + `unavailable` + "`" + `; any ` + "`" + `unavailable` + "`" + ` check makes the status ` + "`" + `unavailable` + "`" + ` with a 503.",
                 "produces": [
                     "application/json"
                 ],
@@ -233,13 +400,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/health.readyResponse"
+                            "$ref": "#/definitions/Ready"
                         }
                     },
                     "503": {
                         "description": "Service Unavailable",
                         "schema": {
-                            "$ref": "#/definitions/health.readyResponse"
+                            "$ref": "#/definitions/Ready"
                         }
                     }
                 }
@@ -247,72 +414,80 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "auth.tokenRefreshResponse": {
+        "FieldError": {
             "type": "object",
-            "properties": {
-                "access_expires_at": {
-                    "type": "string"
-                },
-                "session_expires_at": {
-                    "type": "string"
-                }
-            }
-        },
-        "auth.userResponse": {
-            "type": "object",
-            "properties": {
-                "avatar_url": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "display_name": {
-                    "type": "string"
-                },
-                "email": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "string"
-                },
-                "platform_roles": {
-                    "type": "array",
-                    "items": {
-                        "type": "string"
-                    }
-                }
-            }
-        },
-        "health.healthResponse": {
-            "type": "object",
-            "properties": {
-                "status": {
-                    "type": "string",
-                    "example": "ok"
-                }
-            }
-        },
-        "health.readyResponse": {
-            "type": "object",
-            "properties": {
-                "checks": {
-                    "type": "object",
-                    "additionalProperties": {
-                        "type": "string"
-                    }
-                },
-                "status": {
-                    "type": "string",
-                    "example": "ok"
-                }
-            }
-        },
-        "httpx.Problem": {
-            "type": "object",
+            "required": [
+                "code",
+                "pointer"
+            ],
             "properties": {
                 "code": {
+                    "type": "string",
+                    "enum": [
+                        "required",
+                        "too_short",
+                        "too_long",
+                        "out_of_range",
+                        "invalid_format",
+                        "unknown_field",
+                        "not_allowed"
+                    ]
+                },
+                "message": {
                     "type": "string"
+                },
+                "pointer": {
+                    "type": "string",
+                    "example": "/name"
+                }
+            }
+        },
+        "Health": {
+            "type": "object",
+            "required": [
+                "status"
+            ],
+            "properties": {
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ok"
+                    ]
+                }
+            }
+        },
+        "Problem": {
+            "type": "object",
+            "required": [
+                "code",
+                "status",
+                "title",
+                "type"
+            ],
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "enum": [
+                        "malformed_request",
+                        "validation_failed",
+                        "unauthenticated",
+                        "token_expired",
+                        "refresh_invalid",
+                        "account_disabled",
+                        "origin_mismatch",
+                        "rate_limited",
+                        "timeout",
+                        "internal_error"
+                    ]
+                },
+                "detail": {
+                    "type": "string"
+                },
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/FieldError"
+                    }
                 },
                 "request_id": {
                     "type": "string"
@@ -324,7 +499,90 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
+                    "type": "string",
+                    "example": "about:blank"
+                }
+            }
+        },
+        "Ready": {
+            "type": "object",
+            "required": [
+                "checks",
+                "status"
+            ],
+            "properties": {
+                "checks": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    },
+                    "example": {
+                        "postgres": "ok",
+                        "redis": "ok"
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "unavailable"
+                    ]
+                }
+            }
+        },
+        "TokenRefresh": {
+            "type": "object",
+            "required": [
+                "access_expires_at",
+                "session_expires_at"
+            ],
+            "properties": {
+                "access_expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "session_expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "User": {
+            "type": "object",
+            "required": [
+                "avatar_url",
+                "created_at",
+                "display_name",
+                "email",
+                "id",
+                "platform_roles"
+            ],
+            "properties": {
+                "avatar_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "display_name": {
                     "type": "string"
+                },
+                "email": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "platform_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         }
@@ -346,7 +604,7 @@ var SwaggerInfo = &swag.Spec{
 	BasePath:         "/api/v1",
 	Schemes:          []string{},
 	Title:            "Quezen API",
-	Description:      "Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.",
+	Description:      "Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.\n\nThe web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer <token>`.\n\nEvery error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.",
 	InfoInstanceName: "swagger",
 	SwaggerTemplate:  docTemplate,
 	LeftDelim:        "{{",

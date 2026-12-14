@@ -18,6 +18,10 @@ import (
 
 //	@title			Quezen API
 //	@description	Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.
+//	@description
+//	@description	The web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer <token>`.
+//	@description
+//	@description	Every error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.
 
 //	@license.name	MIT
 //	@license.url	https://opensource.org/licenses/MIT

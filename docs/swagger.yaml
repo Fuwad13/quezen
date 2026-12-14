@@ -1,49 +1,56 @@
 basePath: /api/v1
 definitions:
-  auth.tokenRefreshResponse:
-    properties:
-      access_expires_at:
-        type: string
-      session_expires_at:
-        type: string
-    type: object
-  auth.userResponse:
-    properties:
-      avatar_url:
-        type: string
-      created_at:
-        type: string
-      display_name:
-        type: string
-      email:
-        type: string
-      id:
-        type: string
-      platform_roles:
-        items:
-          type: string
-        type: array
-    type: object
-  health.healthResponse:
-    properties:
-      status:
-        example: ok
-        type: string
-    type: object
-  health.readyResponse:
-    properties:
-      checks:
-        additionalProperties:
-          type: string
-        type: object
-      status:
-        example: ok
-        type: string
-    type: object
-  httpx.Problem:
+  FieldError:
     properties:
       code:
+        enum:
+        - required
+        - too_short
+        - too_long
+        - out_of_range
+        - invalid_format
+        - unknown_field
+        - not_allowed
         type: string
+      message:
+        type: string
+      pointer:
+        example: /name
+        type: string
+    required:
+    - code
+    - pointer
+    type: object
+  Health:
+    properties:
+      status:
+        enum:
+        - ok
+        type: string
+    required:
+    - status
+    type: object
+  Problem:
+    properties:
+      code:
+        enum:
+        - malformed_request
+        - validation_failed
+        - unauthenticated
+        - token_expired
+        - refresh_invalid
+        - account_disabled
+        - origin_mismatch
+        - rate_limited
+        - timeout
+        - internal_error
+        type: string
+      detail:
+        type: string
+      errors:
+        items:
+          $ref: '#/definitions/FieldError'
+        type: array
       request_id:
         type: string
       status:
@@ -51,12 +58,81 @@ definitions:
       title:
         type: string
       type:
+        example: about:blank
         type: string
+    required:
+    - code
+    - status
+    - title
+    - type
+    type: object
+  Ready:
+    properties:
+      checks:
+        additionalProperties:
+          type: string
+        example:
+          postgres: ok
+          redis: ok
+        type: object
+      status:
+        enum:
+        - ok
+        - unavailable
+        type: string
+    required:
+    - checks
+    - status
+    type: object
+  TokenRefresh:
+    properties:
+      access_expires_at:
+        format: date-time
+        type: string
+      session_expires_at:
+        format: date-time
+        type: string
+    required:
+    - access_expires_at
+    - session_expires_at
+    type: object
+  User:
+    properties:
+      avatar_url:
+        format: uri
+        type: string
+        x-nullable: true
+      created_at:
+        format: date-time
+        type: string
+      display_name:
+        type: string
+      email:
+        format: email
+        type: string
+      id:
+        format: uuid
+        type: string
+      platform_roles:
+        items:
+          type: string
+        type: array
+    required:
+    - avatar_url
+    - created_at
+    - display_name
+    - email
+    - id
+    - platform_roles
     type: object
 info:
   contact: {}
-  description: 'Open-source queue management API: owners create queues and share a
-    public link, and joiners track their place and expected wait in real time.'
+  description: |-
+    Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.
+
+    The web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer <token>`.
+
+    Every error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -64,9 +140,13 @@ info:
 paths:
   /auth/google/callback:
     get:
-      description: Checks state, exchanges the code with the PKCE verifier, verifies
-        the ID token, then signs the user in and redirects into the app. Errors redirect
-        to /sign-in?error={code}.
+      description: Google's redirect target, not called by the app. Checks state,
+        exchanges the code with the PKCE verifier and verifies the ID token. On success
+        it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh
+        cookie and redirects to `{APP_URL}{return_to}`. On failure it redirects to
+        `{APP_URL}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`,
+        `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`,
+        `email_not_verified`, `account_disabled`, `account_conflict` or `internal_error`.
       parameters:
       - description: Authorization code
         in: query
@@ -80,42 +160,100 @@ paths:
         in: query
         name: error
         type: string
+      produces:
+      - application/json
       responses:
         "302":
           description: Found
+          headers:
+            Location:
+              description: The app page to land on, or its sign-in page with ?error={code}
+              type: string
+            Set-Cookie:
+              description: On success, __Host-qa_at and __Secure-qa_rt
+              type: string
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
       summary: Google sign-in callback
       tags:
       - auth
   /auth/google/start:
     get:
-      description: Sets an encrypted sign-in cookie holding state, nonce and the PKCE
-        verifier, then redirects to Google.
+      description: Open as a browser navigation, not with fetch. Sets a short-lived
+        encrypted sign-in cookie holding state, nonce and the PKCE verifier, then
+        redirects to Google. If sign-in cannot start, redirects to `{APP_URL}/sign-in?error=internal_error`
+        instead.
       parameters:
-      - description: Same-origin path to land on after sign-in
+      - description: Same-origin path to land on after sign-in, such as /queues
         in: query
         name: return_to
         type: string
+      produces:
+      - application/json
       responses:
         "302":
           description: Found
+          headers:
+            Location:
+              description: Google's authorization URL, or the app's sign-in page on
+                error
+              type: string
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
       summary: Start Google sign-in
       tags:
       - auth
   /auth/logout:
     post:
-      description: Revokes the session named by the access token, or by the refresh-token
-        cookie when the access token has expired, and clears both cookies.
+      description: Revokes the session named by the access token (Authorization header
+        or `__Host-qa_at` cookie), or by the `__Secure-qa_rt` cookie when the access
+        token has expired, and clears both cookies. Works with no credentials too.
+        Requests that rely on cookies must come from the app's origin.
+      produces:
+      - application/json
       responses:
         "204":
           description: No Content
+          headers:
+            Set-Cookie:
+              description: Clears __Host-qa_at and __Secure-qa_rt
+              type: string
         "401":
-          description: Unauthorized
+          description: unauthenticated
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
         "403":
-          description: Forbidden
+          description: origin_mismatch
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
       security:
       - BearerAuth: []
       summary: Sign out this device
@@ -124,17 +262,41 @@ paths:
   /auth/logout-all:
     post:
       description: Revokes all of the user's sessions and clears this device's cookies.
+        Needs an access token (Authorization header or `__Host-qa_at` cookie); with
+        the cookie, the request must come from the app's origin.
+      produces:
+      - application/json
       responses:
         "204":
           description: No Content
+          headers:
+            Set-Cookie:
+              description: Clears __Host-qa_at and __Secure-qa_rt
+              type: string
         "401":
-          description: Unauthorized
+          description: unauthenticated, token_expired or account_disabled
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
         "403":
-          description: Forbidden
+          description: origin_mismatch
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
       security:
       - BearerAuth: []
       summary: Sign out every device
@@ -142,23 +304,45 @@ paths:
       - auth
   /auth/refresh:
     post:
-      description: Swaps the refresh-token cookie for new access and refresh cookies.
-        Reusing an old refresh token ends the session.
+      description: 'Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh
+        cookies. Send it with credentials from the app''s origin: the Origin header
+        must match APP_URL. Each refresh token works once; reusing an old one ends
+        the session.'
       produces:
       - application/json
       responses:
         "200":
           description: OK
+          headers:
+            Set-Cookie:
+              description: New __Host-qa_at and __Secure-qa_rt
+              type: string
           schema:
-            $ref: '#/definitions/auth.tokenRefreshResponse'
+            $ref: '#/definitions/TokenRefresh'
         "401":
-          description: Unauthorized
+          description: refresh_invalid or account_disabled; both cookies are cleared
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
         "403":
-          description: Forbidden
+          description: origin_mismatch
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
       summary: Refresh tokens
       tags:
       - auth
@@ -171,23 +355,41 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/health.healthResponse'
+            $ref: '#/definitions/Health'
       summary: Liveness check
       tags:
       - health
   /me:
     get:
+      description: Needs an access token (Authorization header or `__Host-qa_at` cookie).
+        On `token_expired`, call /auth/refresh and retry.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/auth.userResponse'
+            $ref: '#/definitions/User'
         "401":
-          description: Unauthorized
+          description: unauthenticated, token_expired or account_disabled
           schema:
-            $ref: '#/definitions/httpx.Problem'
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
       security:
       - BearerAuth: []
       summary: The signed-in user
@@ -195,19 +397,20 @@ paths:
       - account
   /ready:
     get:
-      description: Pings PostgreSQL, and Redis when enabled. Returns 503 naming the
-        failing dependency.
+      description: Pings PostgreSQL, and Redis when enabled. Each check is `ok` or
+        `unavailable`; any `unavailable` check makes the status `unavailable` with
+        a 503.
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/health.readyResponse'
+            $ref: '#/definitions/Ready'
         "503":
           description: Service Unavailable
           schema:
-            $ref: '#/definitions/health.readyResponse'
+            $ref: '#/definitions/Ready'
       summary: Readiness check
       tags:
       - health
