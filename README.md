@@ -30,7 +30,7 @@ go install github.com/air-verse/air@latest   # only for `make dev`
 The Makefile needs a POSIX shell. On Windows, use Git Bash or WSL.
 
 ```sh
-cp .env.example .env    # then set JWT_SECRET to a random string of 32+ characters
+cp .env.example .env    # then set the Google client and the keys (see Configuration)
 make db-up              # start Postgres and Redis
 make migrate-up         # apply migrations
 make run                # start the API on :8080
@@ -39,19 +39,25 @@ make run                # start the API on :8080
 Check that it is up:
 
 ```sh
-curl localhost:8080/v1/health
+curl localhost:8080/api/v1/health
 # {"status":"ok"}
 ```
 
-Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
+Open the Swagger UI at <http://localhost:8080/api/v1/swagger/>.
 
 ### Endpoints
 
-| Method | Path            | Auth | Description                                                                            |
-| ------ | --------------- | ---- | -------------------------------------------------------------------------------------- |
-| `GET`  | `/v1/health`    | –    | Liveness: the process is up                                                            |
-| `GET`  | `/v1/ready`     | –    | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
-| `GET`  | `/v1/swagger/*` | –    | Swagger UI                                                                             |
+| Method | Path                           | Auth              | Description                                                                                              |
+| ------ | ------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/v1/health`               | –                 | Liveness: the process is up                                                                              |
+| `GET`  | `/api/v1/ready`                | –                 | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency                   |
+| `GET`  | `/api/v1/swagger/*`            | –                 | Swagger UI                                                                                               |
+| `GET`  | `/api/v1/auth/google/start`    | –                 | Redirect to Google sign-in (PKCE, state, nonce); `return_to` is a same-origin path                       |
+| `GET`  | `/api/v1/auth/google/callback` | –                 | Google redirect target; sets the token cookies and redirects into the app, or to `/sign-in?error={code}` |
+| `POST` | `/api/v1/auth/refresh`         | refresh cookie    | Rotate the refresh token and issue a new access token; a reused token ends the session                   |
+| `POST` | `/api/v1/auth/logout`          | access or refresh | Sign out this device (`204`)                                                                             |
+| `POST` | `/api/v1/auth/logout-all`      | access            | Sign out every device (`204`)                                                                            |
+| `GET`  | `/api/v1/me`                   | access            | The signed-in user                                                                                       |
 
 ### Make targets
 
@@ -170,31 +176,36 @@ Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with yo
 
 The API reads environment variables and loads `.env` if it exists. Variables already set in the environment take precedence over `.env`. The server exits with an error message at startup if a value is invalid.
 
-| Variable                              | Default                                            | Required              | Description                                                                                                                      |
-| ------------------------------------- | -------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                                             |
-| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                                                   |
-| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                                                        |
-| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                                                           |
-| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                                                         |
-| `TRUSTED_PROXIES`                     | –                                                  | no                    | Comma-separated CIDRs of proxies trusted to set `X-Forwarded-For`. Empty means the client IP is the connection's remote address. |
-| `SHUTDOWN_TIMEOUT`                    | `10s`                                              | no                    | On `SIGINT`/`SIGTERM`, request contexts are cancelled and the server waits this long for in-flight requests to finish.           |
-| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                                                   |
-| `DATABASE_URL`                        | –                                                  | **yes**               | PostgreSQL connection URL. Used by the API, and passed to the goose CLI as `GOOSE_DBSTRING` by the Makefile.                     |
-| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                                                    |
-| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                                                        |
-| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                                                   |
-| `JWT_SECRET`                          | –                                                  | **yes**               | HMAC secret for signing tokens. At least 32 bytes.                                                                               |
-| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Token audience (`aud`).                                                                                                          |
-| `JWT_ISSUER`                          | `quezen`                                           | no                    | Token issuer (`iss`).                                                                                                            |
-| `JWT_EXPIRY`                          | `48h`                                              | no                    | Token lifetime, as a Go duration.                                                                                                |
-| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                                                  |
-| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                                                          |
-| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                                                 |
-| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API exits; if a ping fails later, `/v1/ready` returns `503`.              |
-| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                                             |
+| Variable                              | Default                                            | Required              | Description                                                                                                                                              |
+| ------------------------------------- | -------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                                                                     |
+| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                                                                           |
+| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                                                                                |
+| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                                                                                   |
+| `APP_URL`                             | `http://localhost:3000`                            | no                    | Origin of the web app. Sign-in redirects go here, and cookie requests that change data must come from it.                                                |
+| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                                                                                 |
+| `TRUSTED_PROXIES`                     | –                                                  | no                    | Comma-separated CIDRs of proxies trusted to set `X-Forwarded-For`. Empty means the client IP is the connection's remote address.                         |
+| `SHUTDOWN_TIMEOUT`                    | `10s`                                              | no                    | On `SIGINT`/`SIGTERM`, request contexts are cancelled and the server waits this long for in-flight requests to finish.                                   |
+| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                                                                           |
+| `DATABASE_URL`                        | –                                                  | **yes**               | PostgreSQL connection URL. Used by the API, and passed to the goose CLI as `GOOSE_DBSTRING` by the Makefile.                                             |
+| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                                                                            |
+| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                                                                                |
+| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                                                                           |
+| `GOOGLE_CLIENT_ID`                    | –                                                  | **yes**               | OAuth client ID of a Google "Web application" client.                                                                                                    |
+| `GOOGLE_CLIENT_SECRET`                | –                                                  | **yes**               | Its client secret.                                                                                                                                       |
+| `GOOGLE_REDIRECT_URL`                 | –                                                  | **yes**               | Absolute callback URL, registered in the Google client as an authorized redirect URI.                                                                    |
+| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Access token audience (`aud`).                                                                                                                           |
+| `JWT_ISSUER`                          | `quezen`                                           | no                    | Access token issuer (`iss`).                                                                                                                             |
+| `JWT_KEY_ID`                          | –                                                  | **yes**               | Key ID sent in the access token's `kid` header.                                                                                                          |
+| `JWT_PRIVATE_KEY`                     | –                                                  | **yes**               | Ed25519 signing key, base64: a 32-byte seed (`openssl rand -base64 32`) or PKCS#8 DER (`openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0`). |
+| `SIGNIN_COOKIE_KEY`                   | –                                                  | **yes**               | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts the short-lived sign-in cookie.                                                            |
+| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                                                                          |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                                                                                  |
+| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                                                                         |
+| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API exits; if a ping fails later, `/api/v1/ready` returns `503`.                                  |
+| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                                                                     |
 
-When Redis is enabled, the rate limiter keeps its counts in Redis, so all instances share one limit; otherwise it keeps them in memory and each instance limits on its own. If Redis returns an error, the request is allowed and the error is logged. `/v1/health` and `/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
+When Redis is enabled, the rate limiter keeps its counts in Redis, so all instances share one limit; otherwise it keeps them in memory and each instance limits on its own. If Redis returns an error, the request is allowed and the error is logged. `/api/v1/health` and `/api/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
 
 ## Migrations
 
