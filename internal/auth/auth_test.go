@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -174,7 +174,7 @@ func problemCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
 		t.Fatalf("content type = %q, body = %s", ct, rec.Body)
 	}
-	var p jsonx.Problem
+	var p httpx.Problem
 	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
 		t.Fatal(err)
 	}

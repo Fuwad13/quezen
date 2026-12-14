@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -119,8 +119,8 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 // @Tags			auth
 // @Produce		json
 // @Success		200	{object}	tokenRefreshResponse
-// @Failure		401	{object}	jsonx.Problem
-// @Failure		403	{object}	jsonx.Problem
+// @Failure		401	{object}	httpx.Problem
+// @Failure		403	{object}	httpx.Problem
 // @Router			/auth/refresh [post]
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	if !h.sameOrigin(r) {
@@ -151,7 +151,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 
 	h.setTokenCookies(w, tokens)
 	w.Header().Set("Cache-Control", "no-store")
-	_ = jsonx.Write(w, http.StatusOK, tokenRefreshResponse{
+	_ = httpx.Write(w, http.StatusOK, tokenRefreshResponse{
 		AccessExpiresAt:  tokens.AccessExpiresAt.UTC(),
 		SessionExpiresAt: tokens.SessionExpiresAt.UTC(),
 	})
@@ -162,8 +162,8 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 // @Tags			auth
 // @Security		BearerAuth
 // @Success		204
-// @Failure		401	{object}	jsonx.Problem
-// @Failure		403	{object}	jsonx.Problem
+// @Failure		401	{object}	httpx.Problem
+// @Failure		403	{object}	httpx.Problem
 // @Router			/auth/logout [post]
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	access, fromCookie, ok := accessTokenFrom(r)
@@ -199,8 +199,8 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 // @Tags			auth
 // @Security		BearerAuth
 // @Success		204
-// @Failure		401	{object}	jsonx.Problem
-// @Failure		403	{object}	jsonx.Problem
+// @Failure		401	{object}	httpx.Problem
+// @Failure		403	{object}	httpx.Problem
 // @Router			/auth/logout-all [post]
 func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
@@ -217,7 +217,7 @@ func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 // @Security	BearerAuth
 // @Produce	json
 // @Success	200	{object}	userResponse
-// @Failure	401	{object}	jsonx.Problem
+// @Failure	401	{object}	httpx.Problem
 // @Router		/me [get]
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
@@ -231,7 +231,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		avatar = &p.User.AvatarUrl.String
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	_ = jsonx.Write(w, http.StatusOK, userResponse{
+	_ = httpx.Write(w, http.StatusOK, userResponse{
 		ID:            p.User.ID,
 		Email:         p.User.Email,
 		DisplayName:   p.User.DisplayName,
@@ -326,7 +326,7 @@ func (h *Handler) internalError(w http.ResponseWriter, r *http.Request, op strin
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, status int, code, title string) {
-	_ = jsonx.WriteProblem(w, r, status, code, title)
+	_ = httpx.WriteProblem(w, r, status, code, title)
 }
 
 func maxAge(d time.Duration) int {

@@ -90,8 +90,7 @@ internal/
       sqlc/                    generated query code (do not edit)
     cache/                     cache interface, Redis client, no-op fallback
   health/                      liveness and readiness routes
-  httpx/                       middleware: JWT auth, rate limiting, request logging
-  jsonx/                       JSON responses, request decoding and validation errors
+  httpx/                       middleware, JSON responses, request decoding and validation errors
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)
 ```
@@ -140,7 +139,7 @@ Follow these steps for a new feature, say `projects`.
 
 6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/service_test.go`.
 
-7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
+7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
 
 8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
 

@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/jsonx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
@@ -31,7 +30,7 @@ func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger
 			}
 			if !allow {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
-				_ = jsonx.WriteError(w, http.StatusTooManyRequests, "Too many requests")
+				_ = WriteError(w, http.StatusTooManyRequests, "Too many requests")
 				return
 			}
 			next.ServeHTTP(w, r)

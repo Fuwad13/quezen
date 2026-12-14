@@ -10,7 +10,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
-	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
@@ -87,7 +87,7 @@ func main() {
 		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
 	}
 
-	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), authHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, httpx.NewValidator(), authHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

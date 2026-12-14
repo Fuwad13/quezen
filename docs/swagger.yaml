@@ -40,7 +40,7 @@ definitions:
         example: ok
         type: string
     type: object
-  jsonx.Problem:
+  httpx.Problem:
     properties:
       code:
         type: string
@@ -111,11 +111,11 @@ paths:
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
       security:
       - BearerAuth: []
       summary: Sign out this device
@@ -130,11 +130,11 @@ paths:
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
       security:
       - BearerAuth: []
       summary: Sign out every device
@@ -154,11 +154,11 @@ paths:
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
         "403":
           description: Forbidden
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
       summary: Refresh tokens
       tags:
       - auth
@@ -187,7 +187,7 @@ paths:
         "401":
           description: Unauthorized
           schema:
-            $ref: '#/definitions/jsonx.Problem'
+            $ref: '#/definitions/httpx.Problem'
       security:
       - BearerAuth: []
       summary: The signed-in user

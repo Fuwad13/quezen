@@ -94,13 +94,13 @@ const docTemplate = `{
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     }
                 }
@@ -125,13 +125,13 @@ const docTemplate = `{
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     }
                 }
@@ -157,13 +157,13 @@ const docTemplate = `{
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     }
                 }
@@ -213,7 +213,7 @@ const docTemplate = `{
                     "401": {
                         "description": "Unauthorized",
                         "schema": {
-                            "$ref": "#/definitions/jsonx.Problem"
+                            "$ref": "#/definitions/httpx.Problem"
                         }
                     }
                 }
@@ -308,7 +308,7 @@ const docTemplate = `{
                 }
             }
         },
-        "jsonx.Problem": {
+        "httpx.Problem": {
             "type": "object",
             "properties": {
                 "code": {
