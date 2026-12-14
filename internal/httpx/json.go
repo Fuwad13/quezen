@@ -47,7 +47,7 @@ type Problem struct {
 	Status    int          `json:"status"`
 	Detail    string       `json:"detail,omitempty"`
 	Code      string       `json:"code" enums:"malformed_request,validation_failed,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,rate_limited,timeout,internal_error"`
-	RequestID string       `json:"request_id,omitempty"`
+	RequestID string       `json:"request_id"`
 	Errors    []FieldError `json:"errors,omitempty"`
 } //@name Problem
 

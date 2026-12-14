@@ -8,7 +8,7 @@ The spec is generated from swag annotations into `docs/` and served at `/api/v1/
 
 For every new or changed handler:
 
-- Annotate it with `@Summary`, `@Description`, `@Tags`, `@Produce json`, `@Router` and, for routes behind `RequireUser`, `@Security BearerAuth`. Say in the description which credentials it accepts and anything the client must send, such as the Origin check for cookie requests.
+- Annotate it with `@Summary`, `@Description`, `@Tags`, `@Produce json,application/problem+json` (errors are sent as problem+json), `@Router` and, for routes behind `RequireUser`, `@Security BearerAuth`. Say in the description which credentials it accepts and anything the client must send, such as the Origin check for cookie requests.
 - Add `@Param` for every path, query and header parameter, and `@Param body body <type> true "..."` for request bodies.
 - Add `@Success` with the response type, and a `@Failure <status> {object} httpx.Problem "<codes>"` line for every error status the route can return. The description lists the `code` values for that status. Include what the middleware adds: 429 `rate_limited` with `@Header 429 {integer} Retry-After` on rate-limited routes, 503 `timeout` and 500 `internal_error` on routes in the request-timeout group, and 400 `malformed_request` and 422 `validation_failed` on routes that read a body.
 - Document response headers the client relies on with `@Header`, for example `Set-Cookie`, `Location` and `Retry-After`.
