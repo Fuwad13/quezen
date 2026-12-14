@@ -72,8 +72,8 @@ WHERE
     lower(email) = lower($1)
 `
 
-func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (AppUser, error) {
-	row := q.db.QueryRow(ctx, getUserByEmail, lower)
+func (q *Queries) GetUserByEmail(ctx context.Context, email string) (AppUser, error) {
+	row := q.db.QueryRow(ctx, getUserByEmail, email)
 	var i AppUser
 	err := row.Scan(
 		&i.ID,
