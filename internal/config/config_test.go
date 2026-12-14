@@ -1,18 +1,35 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
 	"strings"
 	"testing"
 	"time"
 )
 
 func validConfig() *Config {
+	_, pk, _ := ed25519.GenerateKey(rand.Reader)
 	return &Config{
-		App:         AppConfig{Env: "dev", ShutdownTimeout: 10 * time.Second},
+		App:         AppConfig{Env: "dev", ShutdownTimeout: 10 * time.Second, AppURL: "http://localhost:3000"},
 		DB:          DBConfig{DSN: "host=localhost", MaxConns: 25, MinConns: 5},
-		JWT:         JWTConfig{Secret: strings.Repeat("x", 32), Expiry: time.Hour},
+		Google:      GoogleConfig{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://localhost:3000/api/v1/auth/google/callback"},
+		JWT:         JWTConfig{Issuer: "quezen", Audience: "quezen", KeyID: "k1", PrivateKey: pk, SignInCookieKey: make([]byte, 32)},
 		RateLimiter: RateLimiterConfig{Enabled: true, RequestPerTimeFrame: 100, TimeFrame: time.Minute},
 	}
+}
+
+func setAuthEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "postgres://localhost/quezen")
+	t.Setenv("GOOGLE_CLIENT_ID", "id")
+	t.Setenv("GOOGLE_CLIENT_SECRET", "secret")
+	t.Setenv("GOOGLE_REDIRECT_URL", "http://localhost:3000/api/v1/auth/google/callback")
+	t.Setenv("JWT_KEY_ID", "k1")
+	t.Setenv("JWT_PRIVATE_KEY", base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize)))
+	t.Setenv("SIGNIN_COOKIE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 }
 
 func TestValidate(t *testing.T) {
@@ -23,7 +40,13 @@ func TestValidate(t *testing.T) {
 	}{
 		{"valid", func(*Config) {}, ""},
 		{"empty dsn", func(c *Config) { c.DB.DSN = "" }, "DATABASE_URL"},
-		{"short secret", func(c *Config) { c.JWT.Secret = "short" }, "JWT_SECRET"},
+		{"missing key", func(c *Config) { c.JWT.PrivateKey = nil }, "JWT_PRIVATE_KEY"},
+		{"missing kid", func(c *Config) { c.JWT.KeyID = "" }, "JWT_KEY_ID"},
+		{"short cookie key", func(c *Config) { c.JWT.SignInCookieKey = make([]byte, 16) }, "SIGNIN_COOKIE_KEY"},
+		{"missing google client", func(c *Config) { c.Google.ClientID = "" }, "GOOGLE_CLIENT_ID"},
+		{"relative redirect", func(c *Config) { c.Google.RedirectURL = "/callback" }, "GOOGLE_REDIRECT_URL"},
+		{"app url with path", func(c *Config) { c.App.AppURL = "http://localhost:3000/app" }, "APP_URL"},
+		{"app url not http", func(c *Config) { c.App.AppURL = "ftp://localhost" }, "APP_URL"},
 		{"bad env", func(c *Config) { c.App.Env = "staging" }, "ENV"},
 		{"min over max conns", func(c *Config) { c.DB.MinConns = 30 }, "DB_MIN_CONNS"},
 		{"trusted proxies", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.0/8", "::1/128"} }, ""},
@@ -58,8 +81,7 @@ func TestGetStringArrayTrims(t *testing.T) {
 }
 
 func TestLoadReportsParseErrors(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://localhost/quezen")
-	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	setAuthEnv(t)
 	t.Setenv("DB_MAX_CONNS", "many")
 	t.Setenv("RATELIMITER_TIMEFRAME", "soon")
 	t.Setenv("REDIS_ENABLED", "maybe")
@@ -76,8 +98,7 @@ func TestLoadReportsParseErrors(t *testing.T) {
 }
 
 func TestLoadDefaults(t *testing.T) {
-	t.Setenv("DATABASE_URL", "postgres://localhost/quezen")
-	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	setAuthEnv(t)
 
 	cfg, err := Load()
 	if err != nil {
@@ -85,6 +106,46 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute || cfg.App.ShutdownTimeout != 10*time.Second {
 		t.Fatalf("Load() = %+v", cfg)
+	}
+	if len(cfg.JWT.PrivateKey) != ed25519.PrivateKeySize || cfg.App.AppURL != "http://localhost:3000" {
+		t.Fatalf("Load() JWT = %+v, AppURL = %q", cfg.JWT, cfg.App.AppURL)
+	}
+}
+
+func TestLoadAcceptsPKCS8Key(t *testing.T) {
+	setAuthEnv(t)
+	_, pk, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JWT_PRIVATE_KEY", base64.StdEncoding.EncodeToString(der))
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.JWT.PrivateKey.Equal(pk) {
+		t.Fatal("Load() did not decode the PKCS#8 key")
+	}
+}
+
+func TestLoadRejectsBadKeys(t *testing.T) {
+	setAuthEnv(t)
+	t.Setenv("JWT_PRIVATE_KEY", base64.StdEncoding.EncodeToString([]byte("not a key")))
+	t.Setenv("SIGNIN_COOKIE_KEY", "%%%")
+
+	_, err := Load()
+	if err == nil {
+		t.Fatal("Load() error = nil")
+	}
+	for _, key := range []string{"JWT_PRIVATE_KEY", "SIGNIN_COOKIE_KEY"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Errorf("Load() error = %v, want mention of %s", err, key)
+		}
 	}
 }
 

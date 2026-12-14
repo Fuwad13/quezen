@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 )
 
@@ -51,6 +52,26 @@ type ValidationErrorResponse struct {
 
 func WriteError(w http.ResponseWriter, status int, message string) error {
 	return Write(w, status, &ErrorResponse{Error: message})
+}
+
+type Problem struct {
+	Type      string `json:"type"`
+	Title     string `json:"title"`
+	Status    int    `json:"status"`
+	Code      string `json:"code"`
+	RequestID string `json:"request_id,omitempty"`
+}
+
+func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, title string) error {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	return json.NewEncoder(w).Encode(&Problem{
+		Type:      "about:blank",
+		Title:     title,
+		Status:    status,
+		Code:      code,
+		RequestID: middleware.GetReqID(r.Context()),
+	})
 }
 
 func WriteValidationErrors(w http.ResponseWriter, err error) error {

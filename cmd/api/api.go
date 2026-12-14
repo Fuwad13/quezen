@@ -29,6 +29,7 @@ const (
 	writeTimeout      = 30 * time.Second
 	idleTimeout       = time.Minute
 	requestTimeout    = 25 * time.Second
+	apiBasePath       = "/api/v1"
 )
 
 type application struct {
@@ -38,7 +39,7 @@ type application struct {
 	db          *pgxpool.Pool
 	cache       cache.CacheClient
 	validate    *validator.Validate
-	jwtAuth     *auth.JWTAuthenticator
+	auth        *auth.Handler
 	rateLimiter ratelimiter.RateLimiter
 }
 
@@ -48,7 +49,7 @@ func newApplication(
 	db *pgxpool.Pool,
 	cacheClient cache.CacheClient,
 	validate *validator.Validate,
-	jwtAuth *auth.JWTAuthenticator,
+	authHandler *auth.Handler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -57,7 +58,7 @@ func newApplication(
 		db:          db,
 		cache:       cacheClient,
 		validate:    validate,
-		jwtAuth:     jwtAuth,
+		auth:        authHandler,
 		rateLimiter: rateLimiter,
 	}
 }
@@ -84,7 +85,7 @@ func (app *application) mount() {
 	}
 	healthHandler := health.NewHandler(app.db, redis, app.logger)
 
-	r.Route("/v1", func(r chi.Router) {
+	r.Route(apiBasePath, func(r chi.Router) {
 		healthHandler.Routes(r)
 
 		r.Group(func(r chi.Router) {
@@ -93,6 +94,9 @@ func (app *application) mount() {
 
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.Timeout(requestTimeout))
+				if app.auth != nil {
+					app.auth.Routes(r)
+				}
 			})
 		})
 	})
@@ -113,7 +117,7 @@ func (app *application) serve(ctx context.Context, ln net.Listener) error {
 
 	docs.SwaggerInfo.Version = cfg.APIVersion
 	docs.SwaggerInfo.Host = cfg.ExternalURL
-	docs.SwaggerInfo.BasePath = "/v1"
+	docs.SwaggerInfo.BasePath = apiBasePath
 
 	srv := &http.Server{
 		Handler:           app.mux,

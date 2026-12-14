@@ -3,17 +3,21 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
 	"time"
 )
 
-const minJWTSecretLen = 32
+const signInCookieKeyLen = 32
 
 type Config struct {
 	App         AppConfig
 	DB          DBConfig
+	Google      GoogleConfig
 	JWT         JWTConfig
 	RateLimiter RateLimiterConfig
 	Redis       RedisConfig
@@ -24,6 +28,7 @@ type AppConfig struct {
 	Addr               string
 	APIVersion         string
 	ExternalURL        string // host shown in Swagger
+	AppURL             string
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
 	ShutdownTimeout    time.Duration
@@ -35,11 +40,18 @@ type DBConfig struct {
 	MinConns int
 }
 
+type GoogleConfig struct {
+	ClientID     string
+	ClientSecret string
+	RedirectURL  string
+}
+
 type JWTConfig struct {
-	Secret   string
-	Audience string
-	Issuer   string
-	Expiry   time.Duration
+	Audience        string
+	Issuer          string
+	KeyID           string
+	PrivateKey      ed25519.PrivateKey
+	SignInCookieKey []byte
 }
 
 type RateLimiterConfig struct {
@@ -71,6 +83,7 @@ func Load() (*Config, error) {
 			Addr:               GetString("ADDR", ":8080"),
 			APIVersion:         GetString("API_VERSION", "1.0.0"),
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
+			AppURL:             GetString("APP_URL", "http://localhost:3000"),
 			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
 			TrustedProxies:     GetStringArray("TRUSTED_PROXIES", nil),
 			ShutdownTimeout:    read(&errs, "SHUTDOWN_TIMEOUT", 10*time.Second, GetDuration),
@@ -80,11 +93,17 @@ func Load() (*Config, error) {
 			MaxConns: read(&errs, "DB_MAX_CONNS", 25, GetInt),
 			MinConns: read(&errs, "DB_MIN_CONNS", 5, GetInt),
 		},
+		Google: GoogleConfig{
+			ClientID:     GetString("GOOGLE_CLIENT_ID", ""),
+			ClientSecret: GetString("GOOGLE_CLIENT_SECRET", ""),
+			RedirectURL:  GetString("GOOGLE_REDIRECT_URL", ""),
+		},
 		JWT: JWTConfig{
-			Secret:   GetString("JWT_SECRET", ""),
-			Audience: GetString("JWT_AUDIENCE", "quezen"),
-			Issuer:   GetString("JWT_ISSUER", "quezen"),
-			Expiry:   read(&errs, "JWT_EXPIRY", 48*time.Hour, GetDuration),
+			Audience:        GetString("JWT_AUDIENCE", "quezen"),
+			Issuer:          GetString("JWT_ISSUER", "quezen"),
+			KeyID:           GetString("JWT_KEY_ID", ""),
+			PrivateKey:      read(&errs, "JWT_PRIVATE_KEY", nil, getEd25519Key),
+			SignInCookieKey: read(&errs, "SIGNIN_COOKIE_KEY", nil, GetBase64),
 		},
 		RateLimiter: RateLimiterConfig{
 			Enabled:             read(&errs, "RATELIMITER_ENABLED", true, GetBool),
@@ -127,11 +146,29 @@ func (c *Config) Validate() error {
 	if c.DB.MinConns < 0 || c.DB.MinConns > c.DB.MaxConns {
 		errs = append(errs, errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS"))
 	}
-	if len(c.JWT.Secret) < minJWTSecretLen {
-		errs = append(errs, fmt.Errorf("JWT_SECRET must be at least %d bytes", minJWTSecretLen))
+	if err := validateOrigin(c.App.AppURL); err != nil {
+		errs = append(errs, fmt.Errorf("APP_URL %w", err))
 	}
-	if c.JWT.Expiry <= 0 {
-		errs = append(errs, errors.New("JWT_EXPIRY must be a positive duration"))
+	if c.Google.ClientID == "" {
+		errs = append(errs, errors.New("GOOGLE_CLIENT_ID is required"))
+	}
+	if c.Google.ClientSecret == "" {
+		errs = append(errs, errors.New("GOOGLE_CLIENT_SECRET is required"))
+	}
+	if u, err := url.Parse(c.Google.RedirectURL); err != nil || !u.IsAbs() || u.Host == "" {
+		errs = append(errs, errors.New("GOOGLE_REDIRECT_URL must be an absolute URL"))
+	}
+	if c.JWT.Issuer == "" || c.JWT.Audience == "" {
+		errs = append(errs, errors.New("JWT_ISSUER and JWT_AUDIENCE are required"))
+	}
+	if c.JWT.KeyID == "" {
+		errs = append(errs, errors.New("JWT_KEY_ID is required"))
+	}
+	if len(c.JWT.PrivateKey) != ed25519.PrivateKeySize {
+		errs = append(errs, errors.New("JWT_PRIVATE_KEY must be a base64 Ed25519 key (32-byte seed or PKCS#8 DER)"))
+	}
+	if len(c.JWT.SignInCookieKey) != signInCookieKeyLen {
+		errs = append(errs, fmt.Errorf("SIGNIN_COOKIE_KEY must be %d bytes, base64 encoded", signInCookieKeyLen))
 	}
 	if c.RateLimiter.Enabled {
 		if c.RateLimiter.RequestPerTimeFrame < 1 {
@@ -146,4 +183,34 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func validateOrigin(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an http or https origin")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("must be an origin with no path, query or fragment")
+	}
+	return nil
+}
+
+func getEd25519Key(key string, fallback ed25519.PrivateKey) (ed25519.PrivateKey, error) {
+	raw, err := GetBase64(key, nil)
+	if err != nil || raw == nil {
+		return fallback, err
+	}
+	if len(raw) == ed25519.SeedSize {
+		return ed25519.NewKeyFromSeed(raw), nil
+	}
+	parsed, err := x509.ParsePKCS8PrivateKey(raw)
+	if err != nil {
+		return fallback, err
+	}
+	pk, ok := parsed.(ed25519.PrivateKey)
+	if !ok {
+		return fallback, errors.New("not an Ed25519 key")
+	}
+	return pk, nil
 }

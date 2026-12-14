@@ -1,11 +1,14 @@
 package jsonx
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5/middleware"
 )
 
 type payload struct {
@@ -110,5 +113,27 @@ func TestReadAndValidateSuccess(t *testing.T) {
 	}
 	if dst.Name != "jane" || dst.Email != "jane@example.com" {
 		t.Fatalf("decoded %+v", dst)
+	}
+}
+
+func TestWriteProblem(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req = req.WithContext(context.WithValue(req.Context(), middleware.RequestIDKey, "req-1"))
+
+	if err := WriteProblem(rec, req, http.StatusUnauthorized, "token_expired", "Access token expired"); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec.Code != http.StatusUnauthorized || rec.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("status = %d, content type = %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+	var p Problem
+	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	want := Problem{Type: "about:blank", Title: "Access token expired", Status: 401, Code: "token_expired", RequestID: "req-1"}
+	if p != want {
+		t.Fatalf("problem = %+v, want %+v", p, want)
 	}
 }

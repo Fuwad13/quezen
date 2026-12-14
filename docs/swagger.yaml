@@ -1,5 +1,29 @@
-basePath: /v1
+basePath: /api/v1
 definitions:
+  auth.tokenRefreshResponse:
+    properties:
+      access_expires_at:
+        type: string
+      session_expires_at:
+        type: string
+    type: object
+  auth.userResponse:
+    properties:
+      avatar_url:
+        type: string
+      created_at:
+        type: string
+      display_name:
+        type: string
+      email:
+        type: string
+      id:
+        type: string
+      platform_roles:
+        items:
+          type: string
+        type: array
+    type: object
   health.healthResponse:
     properties:
       status:
@@ -16,6 +40,19 @@ definitions:
         example: ok
         type: string
     type: object
+  jsonx.Problem:
+    properties:
+      code:
+        type: string
+      request_id:
+        type: string
+      status:
+        type: integer
+      title:
+        type: string
+      type:
+        type: string
+    type: object
 info:
   contact: {}
   description: 'Open-source queue management API: owners create queues and share a
@@ -25,6 +62,106 @@ info:
     url: https://opensource.org/licenses/MIT
   title: Quezen API
 paths:
+  /auth/google/callback:
+    get:
+      description: Checks state, exchanges the code with the PKCE verifier, verifies
+        the ID token, then signs the user in and redirects into the app. Errors redirect
+        to /sign-in?error={code}.
+      parameters:
+      - description: Authorization code
+        in: query
+        name: code
+        type: string
+      - description: State
+        in: query
+        name: state
+        type: string
+      - description: Error from Google
+        in: query
+        name: error
+        type: string
+      responses:
+        "302":
+          description: Found
+      summary: Google sign-in callback
+      tags:
+      - auth
+  /auth/google/start:
+    get:
+      description: Sets an encrypted sign-in cookie holding state, nonce and the PKCE
+        verifier, then redirects to Google.
+      parameters:
+      - description: Same-origin path to land on after sign-in
+        in: query
+        name: return_to
+        type: string
+      responses:
+        "302":
+          description: Found
+      summary: Start Google sign-in
+      tags:
+      - auth
+  /auth/logout:
+    post:
+      description: Revokes the session named by the access token, or by the refresh-token
+        cookie when the access token has expired, and clears both cookies.
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+      security:
+      - BearerAuth: []
+      summary: Sign out this device
+      tags:
+      - auth
+  /auth/logout-all:
+    post:
+      description: Revokes all of the user's sessions and clears this device's cookies.
+      responses:
+        "204":
+          description: No Content
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+      security:
+      - BearerAuth: []
+      summary: Sign out every device
+      tags:
+      - auth
+  /auth/refresh:
+    post:
+      description: Swaps the refresh-token cookie for new access and refresh cookies.
+        Reusing an old refresh token ends the session.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.tokenRefreshResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+      summary: Refresh tokens
+      tags:
+      - auth
   /health:
     get:
       description: Reports that the process is up. Does not check dependencies.
@@ -38,6 +175,24 @@ paths:
       summary: Liveness check
       tags:
       - health
+  /me:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/auth.userResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/jsonx.Problem'
+      security:
+      - BearerAuth: []
+      summary: The signed-in user
+      tags:
+      - account
   /ready:
     get:
       description: Pings PostgreSQL, and Redis when enabled. Returns 503 naming the

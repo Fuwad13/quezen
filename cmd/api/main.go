@@ -22,7 +22,7 @@ import (
 //	@license.name	MIT
 //	@license.url	https://opensource.org/licenses/MIT
 
-//	@BasePath	/v1
+//	@BasePath	/api/v1
 
 // @securityDefinitions.apikey	BearerAuth
 // @in							header
@@ -66,7 +66,23 @@ func main() {
 	}
 	defer func() { _ = cacheClient.Close() }()
 
-	jwtAuth := auth.NewJWTAuthenticator(cfg.JWT.Secret, cfg.JWT.Audience, cfg.JWT.Issuer, cfg.JWT.Expiry)
+	google, err := auth.NewGoogle(ctx, auth.GoogleConfig{
+		ClientID:     cfg.Google.ClientID,
+		ClientSecret: cfg.Google.ClientSecret,
+		RedirectURL:  cfg.Google.RedirectURL,
+	})
+	if err != nil {
+		logger.Fatalw("unable to set up google sign-in", "error", err)
+	}
+	signer := auth.NewSigner(cfg.JWT.PrivateKey, cfg.JWT.KeyID, cfg.JWT.Issuer, cfg.JWT.Audience)
+	authService, err := auth.NewService(auth.NewStore(pool), google, signer, cfg.JWT.SignInCookieKey)
+	if err != nil {
+		logger.Fatalw("unable to set up auth", "error", err)
+	}
+	authHandler, err := auth.NewHandler(authService, cfg.App.AppURL, logger)
+	if err != nil {
+		logger.Fatalw("unable to set up auth", "error", err)
+	}
 
 	var rateLimiter ratelimiter.RateLimiter
 	if cfg.RateLimiter.Enabled {
@@ -77,7 +93,7 @@ func main() {
 		}
 	}
 
-	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), jwtAuth, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), authHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {
