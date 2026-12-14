@@ -69,7 +69,7 @@ func (app *application) mount() {
 	r.Use(middleware.RequestID)
 	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies))
 	r.Use(httpx.RequestLogger(app.logger))
-	r.Use(middleware.Recoverer)
+	r.Use(httpx.Recoverer(app.logger))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -90,10 +90,11 @@ func (app *application) mount() {
 
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.RateLimiterMiddleware(app.rateLimiter, app.logger))
-			r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
+			r.Get("/docs", http.RedirectHandler(apiBasePath+"/docs/index.html", http.StatusMovedPermanently).ServeHTTP)
+			r.Get("/docs/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 
 			r.Group(func(r chi.Router) {
-				r.Use(middleware.Timeout(requestTimeout))
+				r.Use(httpx.Timeout(requestTimeout))
 				if app.auth != nil {
 					app.auth.Routes(r)
 				}
