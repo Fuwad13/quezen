@@ -8,7 +8,7 @@ import (
 
 func validConfig() *Config {
 	return &Config{
-		App:         AppConfig{Env: "dev"},
+		App:         AppConfig{Env: "dev", ShutdownTimeout: 10 * time.Second},
 		DB:          DBConfig{DSN: "host=localhost", MaxConns: 25, MinConns: 5},
 		JWT:         JWTConfig{Secret: strings.Repeat("x", 32), Expiry: time.Hour},
 		RateLimiter: RateLimiterConfig{Enabled: true, RequestPerTimeFrame: 100, TimeFrame: time.Minute},
@@ -27,6 +27,7 @@ func TestValidate(t *testing.T) {
 		{"bad env", func(c *Config) { c.App.Env = "staging" }, "ENV"},
 		{"min over max conns", func(c *Config) { c.DB.MinConns = 30 }, "DB_MIN_CONNS"},
 		{"trusted proxies", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.0/8", "::1/128"} }, ""},
+		{"zero shutdown timeout", func(c *Config) { c.App.ShutdownTimeout = 0 }, "SHUTDOWN_TIMEOUT"},
 		{"bad trusted proxy", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.1"} }, "TRUSTED_PROXIES"},
 	}
 
@@ -82,7 +83,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute {
+	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute || cfg.App.ShutdownTimeout != 10*time.Second {
 		t.Fatalf("Load() = %+v", cfg)
 	}
 }

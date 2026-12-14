@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
@@ -27,7 +29,8 @@ import (
 // @name						Authorization
 // @description				Type "Bearer" followed by a space and JWT token.
 func main() {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	envErr := godotenv.Load()
 
@@ -72,8 +75,9 @@ func main() {
 	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), jwtAuth, rateLimiter)
 	app.mount()
 
-	if err := app.run(); err != nil {
+	if err := app.run(ctx); err != nil {
 		logger.Errorw("server error", "error", err)
+		stop()
 		pool.Close()
 		_ = logger.Sync()
 		os.Exit(1)

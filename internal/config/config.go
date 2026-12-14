@@ -26,6 +26,7 @@ type AppConfig struct {
 	ExternalURL        string // host shown in Swagger
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
+	ShutdownTimeout    time.Duration
 }
 
 type DBConfig struct {
@@ -72,6 +73,7 @@ func Load() (*Config, error) {
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
 			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
 			TrustedProxies:     GetStringArray("TRUSTED_PROXIES", nil),
+			ShutdownTimeout:    read(&errs, "SHUTDOWN_TIMEOUT", 10*time.Second, GetDuration),
 		},
 		DB: DBConfig{
 			DSN:      GetString("DATABASE_URL", ""),
@@ -107,6 +109,9 @@ func (c *Config) Validate() error {
 
 	if c.App.Env != "dev" && c.App.Env != "prod" {
 		errs = append(errs, fmt.Errorf("ENV must be \"dev\" or \"prod\", got %q", c.App.Env))
+	}
+	if c.App.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT must be a positive duration"))
 	}
 	for _, p := range c.App.TrustedProxies {
 		if _, err := netip.ParsePrefix(p); err != nil {

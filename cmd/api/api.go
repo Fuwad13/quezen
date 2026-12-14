@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
 	"time"
 
 	"github.com/Fuwad13/quezen/docs"
@@ -27,7 +25,6 @@ import (
 
 const (
 	readyTimeout      = 2 * time.Second
-	shutdownTimeout   = 5 * time.Second
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 10 * time.Second
 	writeTimeout      = 30 * time.Second
@@ -96,7 +93,15 @@ func (app *application) mount() {
 	app.mux = r
 }
 
-func (app *application) run() error {
+func (app *application) run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", app.cfg.App.Addr)
+	if err != nil {
+		return err
+	}
+	return app.serve(ctx, ln)
+}
+
+func (app *application) serve(ctx context.Context, ln net.Listener) error {
 	cfg := app.cfg.App
 
 	docs.SwaggerInfo.Version = cfg.APIVersion
@@ -104,39 +109,37 @@ func (app *application) run() error {
 	docs.SwaggerInfo.BasePath = "/v1"
 
 	srv := &http.Server{
-		Addr:              cfg.Addr,
 		Handler:           app.mux,
 		ReadHeaderTimeout: readHeaderTimeout,
 		ReadTimeout:       readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
-	shutdown := make(chan error, 1)
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
 
-	go func() {
-		quit := make(chan os.Signal, 1)
-		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-		s := <-quit
+	app.logger.Infow("server is listening", "addr", ln.Addr().String(), "env", cfg.Env)
 
-		app.logger.Infow("signal caught, shutting down", "signal", s.String())
+	select {
+	case err := <-serveErr:
+		return err
+	case <-ctx.Done():
+	}
 
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		shutdown <- srv.Shutdown(ctx)
-	}()
+	app.logger.Infow("shutting down", "timeout", cfg.ShutdownTimeout)
 
-	app.logger.Infow("server is listening", "addr", cfg.Addr, "env", cfg.Env)
-
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return err
+	}
+	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 
-	if err := <-shutdown; err != nil {
-		return err
-	}
-
-	app.logger.Infow("server has stopped", "addr", cfg.Addr)
+	app.logger.Infow("server has stopped")
 	return nil
 }
 
