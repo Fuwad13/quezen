@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"os"
 	"strconv"
 	"strings"
@@ -72,4 +73,18 @@ func GetDuration(key string, fallback time.Duration) (time.Duration, error) {
 	}
 
 	return d, nil
+}
+
+func GetBase64(key string, fallback []byte) ([]byte, error) {
+	val, ok := os.LookupEnv(key)
+	if !ok || val == "" {
+		return fallback, nil
+	}
+
+	b, err := base64.StdEncoding.DecodeString(val)
+	if err != nil {
+		return fallback, err
+	}
+
+	return b, nil
 }

@@ -31,3 +31,11 @@ RETURNING
     provider_email,
     created_at,
     last_used_at;
+
+-- name: TouchIdentity :exec
+UPDATE user_identity
+SET
+    last_used_at = now(),
+    provider_email = $2
+WHERE
+    id = $1;

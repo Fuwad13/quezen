@@ -158,3 +158,16 @@ func (q *Queries) UpdateUserDisplayName(ctx context.Context, arg UpdateUserDispl
 	)
 	return i, err
 }
+
+const updateUserLastLogin = `-- name: UpdateUserLastLogin :exec
+UPDATE app_user
+SET
+    last_login_at = now()
+WHERE
+    id = $1
+`
+
+func (q *Queries) UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, updateUserLastLogin, id)
+	return err
+}

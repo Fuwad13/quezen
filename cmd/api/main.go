@@ -10,7 +10,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
-	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
@@ -22,7 +22,7 @@ import (
 //	@license.name	MIT
 //	@license.url	https://opensource.org/licenses/MIT
 
-//	@BasePath	/v1
+//	@BasePath	/api/v1
 
 // @securityDefinitions.apikey	BearerAuth
 // @in							header
@@ -54,30 +54,40 @@ func main() {
 	logger.Infow("connected to database")
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
-	var redisClient *cache.RedisClient
 	if cfg.Redis.Enabled {
-		redisClient, err = cache.NewRedisClient(cfg.Redis.DSN)
+		cacheClient, err = cache.NewRedisClient(cfg.Redis.DSN)
 		if err != nil {
 			pool.Close()
 			logger.Fatalw("unable to connect to redis", "error", err)
 		}
-		cacheClient = redisClient
 		logger.Infow("connected to redis")
 	}
 	defer func() { _ = cacheClient.Close() }()
 
-	jwtAuth := auth.NewJWTAuthenticator(cfg.JWT.Secret, cfg.JWT.Audience, cfg.JWT.Issuer, cfg.JWT.Expiry)
+	google, err := auth.NewGoogleOIDC(ctx, auth.GoogleOIDCConfig{
+		ClientID:     cfg.Google.ClientID,
+		ClientSecret: cfg.Google.ClientSecret,
+		RedirectURL:  cfg.Google.RedirectURL,
+	})
+	if err != nil {
+		logger.Fatalw("unable to set up google sign-in", "error", err)
+	}
+	signer := auth.NewSigner(cfg.JWT.PrivateKey, cfg.JWT.KeyID, cfg.JWT.Issuer, cfg.JWT.Audience)
+	authService, err := auth.NewService(auth.NewStore(pool), google, signer, cfg.JWT.SignInCookieKey)
+	if err != nil {
+		logger.Fatalw("unable to set up auth", "error", err)
+	}
+	authHandler, err := auth.NewHandler(authService, cfg.App.AppURL, logger)
+	if err != nil {
+		logger.Fatalw("unable to set up auth", "error", err)
+	}
 
 	var rateLimiter ratelimiter.RateLimiter
 	if cfg.RateLimiter.Enabled {
-		if redisClient != nil {
-			rateLimiter = ratelimiter.NewRedisFixedWindowRateLimiter(redisClient.Client(), cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
-		} else {
-			rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
-		}
+		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
 	}
 
-	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), jwtAuth, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, httpx.NewValidator(), authHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

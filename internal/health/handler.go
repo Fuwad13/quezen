@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/jsonx"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 )
@@ -47,7 +47,7 @@ type readyResponse struct {
 // @Success		200	{object}	healthResponse
 // @Router			/health [get]
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
-	_ = jsonx.Write(w, http.StatusOK, healthResponse{Status: "ok"})
+	_ = httpx.Write(w, http.StatusOK, healthResponse{Status: "ok"})
 }
 
 // @Summary		Readiness check
@@ -82,5 +82,5 @@ func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
 	if status != http.StatusOK {
 		resp.Status = "unavailable"
 	}
-	_ = jsonx.Write(w, status, resp)
+	_ = httpx.Write(w, status, resp)
 }

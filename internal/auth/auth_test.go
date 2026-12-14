@@ -1,0 +1,751 @@
+package auth
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"go.uber.org/zap"
+)
+
+const (
+	testAppURL   = "https://app.test"
+	testKeyID    = "test-key"
+	testIssuer   = "quezen-test"
+	testAudience = "quezen-test-aud"
+)
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.t = c.t.Add(d)
+}
+
+type testEnv struct {
+	t      *testing.T
+	clock  *clock
+	store  *fakeStore
+	idp    *fakeIDP
+	svc    *Service
+	signer *Signer
+	router http.Handler
+}
+
+func newTestEnv(t *testing.T) *testEnv {
+	t.Helper()
+	c := &clock{t: time.Now()}
+	idp := newFakeIDP(t)
+	google, err := NewGoogleOIDC(t.Context(), GoogleOIDCConfig{
+		Issuer:       idp.srv.URL,
+		ClientID:     idp.clientID,
+		ClientSecret: idp.secret,
+		RedirectURL:  testAppURL + "/api/v1/auth/google/callback",
+		HTTPClient:   idp.srv.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer := NewSigner(key, testKeyID, testIssuer, testAudience)
+	store := newFakeStore(c.now)
+	svc, err := NewService(store, google, signer, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.now = c.now
+	h, err := NewHandler(svc, testAppURL, zap.NewNop().Sugar())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := chi.NewRouter()
+	r.Route("/api/v1", h.Routes)
+	return &testEnv{t: t, clock: c, store: store, idp: idp, svc: svc, signer: signer, router: r}
+}
+
+type req struct {
+	method  string
+	path    string
+	cookies []*http.Cookie
+	header  map[string]string
+}
+
+func (e *testEnv) do(r req) *httptest.ResponseRecorder {
+	e.t.Helper()
+	hr := httptest.NewRequest(r.method, "https://api.test"+r.path, nil)
+	for _, c := range r.cookies {
+		if c != nil {
+			hr.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+		}
+	}
+	for k, v := range r.header {
+		hr.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, hr)
+	return rec
+}
+
+func cookie(rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func sameOriginHeader() map[string]string { return map[string]string{"Origin": testAppURL} }
+
+type session struct {
+	access  *http.Cookie
+	refresh *http.Cookie
+	rec     *httptest.ResponseRecorder
+}
+
+func (e *testEnv) startSignIn(returnTo string) (authURL string, signIn *http.Cookie) {
+	e.t.Helper()
+	path := "/api/v1/auth/google/start"
+	if returnTo != "" {
+		path += "?return_to=" + url.QueryEscape(returnTo)
+	}
+	rec := e.do(req{method: http.MethodGet, path: path})
+	if rec.Code != http.StatusFound {
+		e.t.Fatalf("start status = %d", rec.Code)
+	}
+	return rec.Header().Get("Location"), cookie(rec, signInCookie)
+}
+
+func (e *testEnv) callback(authURL string, signIn *http.Cookie, edit func(url.Values)) *httptest.ResponseRecorder {
+	e.t.Helper()
+	u, _ := url.Parse(authURL)
+	q := url.Values{"state": {u.Query().Get("state")}, "code": {e.idp.authorize(authURL)}}
+	if edit != nil {
+		edit(q)
+	}
+	return e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/callback?" + q.Encode(), cookies: []*http.Cookie{signIn}})
+}
+
+func (e *testEnv) signIn() session {
+	e.t.Helper()
+	authURL, signIn := e.startSignIn("")
+	rec := e.callback(authURL, signIn, nil)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != testAppURL+"/dashboard" {
+		e.t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	s := session{access: cookie(rec, accessCookie), refresh: cookie(rec, refreshCookie), rec: rec}
+	if s.access == nil || s.refresh == nil {
+		e.t.Fatal("sign-in did not set both token cookies")
+	}
+	return s
+}
+
+func (e *testEnv) refresh(rt *http.Cookie) *httptest.ResponseRecorder {
+	return e.do(req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{rt}, header: sameOriginHeader()})
+}
+
+func problemCode(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content type = %q, body = %s", ct, rec.Body)
+	}
+	var p httpx.Problem
+	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	return p.Code
+}
+
+func sessionID(t *testing.T, s *Signer, access string) int64 {
+	t.Helper()
+	tok, err := s.parse(access, time.Now(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tok.SessionID
+}
+
+func TestGoogleSignInCreatesUserAndSession(t *testing.T) {
+	e := newTestEnv(t)
+
+	authURL, signIn := e.startSignIn("/queues/7?tab=live")
+	if signIn == nil || !signIn.Secure || !signIn.HttpOnly || signIn.SameSite != http.SameSiteLaxMode || signIn.Path != signInCookiePath || signIn.MaxAge != 600 {
+		t.Fatalf("sign-in cookie = %+v", signIn)
+	}
+	u, _ := url.Parse(authURL)
+	q := u.Query()
+	if !strings.HasPrefix(authURL, e.idp.srv.URL+"/authorize?") || q.Get("state") == "" || q.Get("nonce") == "" || q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+		t.Fatalf("auth URL = %s", authURL)
+	}
+	if scopes := strings.Fields(q.Get("scope")); len(scopes) != 3 || scopes[0] != "openid" {
+		t.Fatalf("scope = %q", q.Get("scope"))
+	}
+	if strings.Contains(signIn.Value, q.Get("state")) {
+		t.Fatal("sign-in cookie is not encrypted")
+	}
+
+	rec := e.callback(authURL, signIn, nil)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != testAppURL+"/queues/7?tab=live" {
+		t.Fatalf("callback = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if c := cookie(rec, signInCookie); c == nil || c.MaxAge >= 0 {
+		t.Fatalf("sign-in cookie not cleared: %+v", c)
+	}
+	at, rt := cookie(rec, accessCookie), cookie(rec, refreshCookie)
+	if at == nil || !at.Secure || !at.HttpOnly || at.SameSite != http.SameSiteLaxMode || at.Path != "/" || at.MaxAge != 900 {
+		t.Fatalf("access cookie = %+v", at)
+	}
+	if rt == nil || !rt.Secure || !rt.HttpOnly || rt.SameSite != http.SameSiteStrictMode || rt.Path != "/api/v1/auth" || rt.MaxAge != int(SessionTTL/time.Second) {
+		t.Fatalf("refresh cookie = %+v", rt)
+	}
+
+	users, identities, sessions := e.store.counts()
+	if users != 1 || identities != 1 || sessions != 1 {
+		t.Fatalf("users=%d identities=%d sessions=%d", users, identities, sessions)
+	}
+	user, err := e.store.GetUserByEmail(t.Context(), "jane@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user.ID.Version() != 7 || user.LastLoginAt == nil || user.AvatarUrl.String != e.idp.picture || user.DisplayName != "Jane Doe" {
+		t.Fatalf("user = %+v", user)
+	}
+	hash := sha256.Sum256([]byte(rt.Value))
+	if _, err := e.store.GetRefreshTokenByHash(t.Context(), hash[:]); err != nil {
+		t.Fatalf("refresh token not stored as its SHA-256: %v", err)
+	}
+
+	parsed, _, err := jwt.NewParser().ParseUnverified(at.Value, jwt.MapClaims{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims := parsed.Claims.(jwt.MapClaims)
+	if parsed.Header["alg"] != "EdDSA" || parsed.Header["kid"] != testKeyID {
+		t.Fatalf("header = %v", parsed.Header)
+	}
+	for _, k := range []string{"iss", "aud", "sub", "sid", "iat", "exp", "jti"} {
+		if _, ok := claims[k]; !ok {
+			t.Errorf("access token lacks %s", k)
+		}
+	}
+	if claims["sub"] != user.ID.String() || claims["exp"].(float64)-claims["iat"].(float64) != 900 {
+		t.Fatalf("claims = %v", claims)
+	}
+
+	me := e.do(req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{at}})
+	if me.Code != http.StatusOK {
+		t.Fatalf("GET /me = %d %s", me.Code, me.Body)
+	}
+	var body map[string]any
+	_ = json.NewDecoder(me.Body).Decode(&body)
+	if body["id"] != user.ID.String() || body["email"] != "jane@example.com" || body["display_name"] != "Jane Doe" || body["avatar_url"] != e.idp.picture {
+		t.Fatalf("GET /me body = %v", body)
+	}
+	if roles, ok := body["platform_roles"].([]any); !ok || len(roles) != 0 {
+		t.Fatalf("platform_roles = %v", body["platform_roles"])
+	}
+}
+
+func TestGoogleSignInMatchesIdentityBySubject(t *testing.T) {
+	e := newTestEnv(t)
+	first := e.signIn()
+	e.idp.email = "jane.new@example.com"
+	second := e.signIn()
+
+	users, identities, sessions := e.store.counts()
+	if users != 1 || identities != 1 || sessions != 2 {
+		t.Fatalf("users=%d identities=%d sessions=%d", users, identities, sessions)
+	}
+	if sessionID(t, e.signer, first.access.Value) == sessionID(t, e.signer, second.access.Value) {
+		t.Fatal("second sign-in reused the session")
+	}
+	for _, i := range e.store.identities {
+		if i.ProviderEmail.String != "jane.new@example.com" {
+			t.Fatalf("identity email = %q", i.ProviderEmail.String)
+		}
+	}
+}
+
+func TestGoogleSignInLinksExistingUserByEmail(t *testing.T) {
+	e := newTestEnv(t)
+	existing, err := e.store.CreateUser(t.Context(), userParams("Jane@Example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := e.signIn()
+
+	users, identities, _ := e.store.counts()
+	if users != 1 || identities != 1 {
+		t.Fatalf("users=%d identities=%d", users, identities)
+	}
+	tok, _ := e.signer.parse(s.access.Value, e.clock.now(), false)
+	if tok.UserID != existing.ID {
+		t.Fatalf("signed in as %s, want existing user %s", tok.UserID, existing.ID)
+	}
+}
+
+func TestGoogleSignInFailures(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    func(e *testEnv)
+		edit     func(url.Values)
+		noCookie bool
+		want     string
+	}{
+		{"email not verified", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["email_verified"] = false } }, nil, false, "email_not_verified"},
+		{"wrong audience", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["aud"] = "someone-else" } }, nil, false, "invalid_id_token"},
+		{"wrong issuer", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["iss"] = "https://evil.example" } }, nil, false, "invalid_id_token"},
+		{"wrong nonce", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["nonce"] = "replayed" } }, nil, false, "invalid_id_token"},
+		{"expired id token", func(e *testEnv) {
+			e.idp.edit = func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() }
+		}, nil, false, "invalid_id_token"},
+		{"state mismatch", nil, func(q url.Values) { q.Set("state", "forged") }, false, "invalid_state"},
+		{"missing sign-in cookie", nil, nil, true, "invalid_state"},
+		{"expired sign-in flow", func(e *testEnv) { e.clock.advance(11 * time.Minute) }, nil, false, "invalid_state"},
+		{"user denied consent", nil, func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") }, false, "access_denied"},
+		{"missing code", nil, func(q url.Values) { q.Del("code") }, false, "invalid_request"},
+		{"pkce verifier mismatch", func(e *testEnv) {
+			e.idp.mu.Lock()
+			defer e.idp.mu.Unlock()
+			for code, g := range e.idp.grants {
+				g.challenge = "wrong"
+				e.idp.grants[code] = g
+			}
+		}, nil, false, "exchange_failed"},
+		{"disabled account", func(e *testEnv) {
+			u, _ := e.store.CreateUser(e.t.Context(), userParams("jane@example.com"))
+			e.store.setStatus(u.ID, "disabled")
+		}, nil, false, "account_disabled"},
+		{"email owned by another google account", func(e *testEnv) {
+			u, _ := e.store.CreateUser(e.t.Context(), userParams("jane@example.com"))
+			_, _ = e.store.CreateIdentity(e.t.Context(), identityParams(u.ID, "other-sub"))
+		}, nil, false, "account_conflict"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			authURL, signIn := e.startSignIn("/queues/1")
+			u, _ := url.Parse(authURL)
+			code := e.idp.authorize(authURL)
+			if tt.setup != nil {
+				tt.setup(e)
+			}
+			q := url.Values{"state": {u.Query().Get("state")}, "code": {code}}
+			if tt.edit != nil {
+				tt.edit(q)
+			}
+			cookies := []*http.Cookie{signIn}
+			if tt.noCookie {
+				cookies = nil
+			}
+			_, _, before := e.store.counts()
+
+			rec := e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/callback?" + q.Encode(), cookies: cookies})
+
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != testAppURL+"/sign-in?error="+tt.want {
+				t.Fatalf("callback = %d %q, want error %s", rec.Code, rec.Header().Get("Location"), tt.want)
+			}
+			if cookie(rec, accessCookie) != nil || cookie(rec, refreshCookie) != nil {
+				t.Fatal("failed sign-in set token cookies")
+			}
+			if c := cookie(rec, signInCookie); c == nil || c.MaxAge >= 0 {
+				t.Fatal("failed sign-in did not clear the sign-in cookie")
+			}
+			if _, _, after := e.store.counts(); after != before {
+				t.Fatalf("sessions %d -> %d", before, after)
+			}
+		})
+	}
+}
+
+func TestSignInCookieCannotBeReplayedWithAnotherState(t *testing.T) {
+	e := newTestEnv(t)
+	_, signInA := e.startSignIn("")
+	authURLB, _ := e.startSignIn("")
+
+	rec := e.callback(authURLB, signInA, nil)
+	if rec.Header().Get("Location") != testAppURL+"/sign-in?error=invalid_state" {
+		t.Fatalf("Location = %q", rec.Header().Get("Location"))
+	}
+
+	tampered := *signInA
+	tampered.Value = signInA.Value[:len(signInA.Value)-2] + "AA"
+	authURLA, _ := e.startSignIn("")
+	rec = e.callback(authURLA, &tampered, nil)
+	if rec.Header().Get("Location") != testAppURL+"/sign-in?error=invalid_state" {
+		t.Fatalf("Location = %q", rec.Header().Get("Location"))
+	}
+}
+
+func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
+	e := newTestEnv(t)
+	s := e.signIn()
+	sid := sessionID(t, e.signer, s.access.Value)
+
+	rec := e.refresh(s.refresh)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("refresh = %d %s", rec.Code, rec.Body)
+	}
+	var body tokenRefreshResponse
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if d := body.AccessExpiresAt.Sub(e.clock.now()); d > AccessTokenTTL || d < AccessTokenTTL-time.Second {
+		t.Fatalf("access_expires_at = %v", body.AccessExpiresAt)
+	}
+	if body.SessionExpiresAt.Sub(e.clock.now()) > SessionTTL || body.SessionExpiresAt.Sub(e.clock.now()) < SessionTTL-time.Minute {
+		t.Fatalf("session_expires_at = %v", body.SessionExpiresAt)
+	}
+	rt2, at2 := cookie(rec, refreshCookie), cookie(rec, accessCookie)
+	if rt2 == nil || at2 == nil || rt2.Value == s.refresh.Value {
+		t.Fatal("refresh did not rotate the tokens")
+	}
+	if sessionID(t, e.signer, at2.Value) != sid {
+		t.Fatal("rotated access token names another session")
+	}
+
+	reuse := e.refresh(s.refresh)
+	if reuse.Code != http.StatusUnauthorized || problemCode(t, reuse) != "refresh_invalid" {
+		t.Fatalf("reuse = %d", reuse.Code)
+	}
+	if got := e.store.session(t, sid); got.RevokedAt == nil || got.RevokeReason.String != reasonRefreshReuse {
+		t.Fatalf("session after reuse = %+v", got)
+	}
+	if c := cookie(reuse, refreshCookie); c == nil || c.MaxAge >= 0 {
+		t.Fatal("reuse did not clear the refresh cookie")
+	}
+
+	after := e.refresh(rt2)
+	if after.Code != http.StatusUnauthorized || problemCode(t, after) != "refresh_invalid" {
+		t.Fatalf("refresh with the newest token after reuse = %d", after.Code)
+	}
+}
+
+func TestParallelRefreshesWithOneTokenCannotBothSucceed(t *testing.T) {
+	e := newTestEnv(t)
+	s := e.signIn()
+
+	codes := make(chan int, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { codes <- e.refresh(s.refresh).Code })
+	}
+	wg.Wait()
+	close(codes)
+
+	var ok int
+	for c := range codes {
+		if c == http.StatusOK {
+			ok++
+		}
+	}
+	if ok != 1 {
+		t.Fatalf("%d refreshes succeeded, want exactly 1", ok)
+	}
+}
+
+func TestRefreshFailures(t *testing.T) {
+	tests := []struct {
+		name       string
+		prepare    func(e *testEnv, s session) req
+		wantStatus int
+		wantCode   string
+	}{
+		{"no cookie", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", header: sameOriginHeader()}
+		}, 401, "refresh_invalid"},
+		{"unknown token", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{{Name: refreshCookie, Value: strings.Repeat("A", 43)}}, header: sameOriginHeader()}
+		}, 401, "refresh_invalid"},
+		{"malformed token", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{{Name: refreshCookie, Value: "short"}}, header: sameOriginHeader()}
+		}, 401, "refresh_invalid"},
+		{"cross-origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: map[string]string{"Origin": "https://evil.test"}}
+		}, 403, "origin_mismatch"},
+		{"no origin headers", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}}
+		}, 403, "origin_mismatch"},
+		{"session past 30 days", func(e *testEnv, s session) req {
+			e.clock.advance(SessionTTL + time.Second)
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
+		}, 401, "refresh_invalid"},
+		{"revoked session", func(e *testEnv, s session) req {
+			_, _ = e.store.RevokeAuthSession(e.t.Context(), revokeParams(sessionID(e.t, e.signer, s.access.Value)))
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
+		}, 401, "refresh_invalid"},
+		{"disabled account", func(e *testEnv, s session) req {
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
+		}, 401, "account_disabled"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			rec := e.do(tt.prepare(e, s))
+			if rec.Code != tt.wantStatus || problemCode(t, rec) != tt.wantCode {
+				t.Fatalf("refresh = %d, want %d %s", rec.Code, tt.wantStatus, tt.wantCode)
+			}
+		})
+	}
+
+	t.Run("disabled account revokes the session", func(t *testing.T) {
+		e := newTestEnv(t)
+		s := e.signIn()
+		for id := range e.store.users {
+			e.store.setStatus(id, "disabled")
+		}
+		e.refresh(s.refresh)
+		if got := e.store.session(t, sessionID(t, e.signer, s.access.Value)); got.RevokeReason.String != reasonAccountDisabled {
+			t.Fatalf("session = %+v", got)
+		}
+	})
+}
+
+func TestRequireUser(t *testing.T) {
+	otherKey := func() *Signer {
+		_, k, _ := ed25519.GenerateKey(rand.Reader)
+		return NewSigner(k, testKeyID, testIssuer, testAudience)
+	}
+
+	tests := []struct {
+		name       string
+		prepare    func(e *testEnv, s session) req
+		wantStatus int
+		wantCode   string
+	}{
+		{"no token", func(e *testEnv, s session) req {
+			return req{method: http.MethodGet, path: "/api/v1/me"}
+		}, 401, "unauthenticated"},
+		{"cookie", func(e *testEnv, s session) req {
+			return req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{s.access}}
+		}, 200, ""},
+		{"bearer", func(e *testEnv, s session) req {
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer " + s.access.Value}}
+		}, 200, ""},
+		{"malformed authorization header", func(e *testEnv, s session) req {
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Basic " + s.access.Value}}
+		}, 401, "unauthenticated"},
+		{"expired", func(e *testEnv, s session) req {
+			e.clock.advance(AccessTokenTTL + time.Second)
+			return req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{s.access}}
+		}, 401, "token_expired"},
+		{"signed by another key", func(e *testEnv, s session) req {
+			tok, _, _ := otherKey().issue(uuid.Must(uuid.NewV7()), 1, e.clock.now())
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer " + tok}}
+		}, 401, "unauthenticated"},
+		{"wrong kid", func(e *testEnv, s session) req {
+			signer := *e.signer
+			signer.keyID = "old-key"
+			tok, _, _ := signer.issue(uuid.Must(uuid.NewV7()), 1, e.clock.now())
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer " + tok}}
+		}, 401, "unauthenticated"},
+		{"wrong audience", func(e *testEnv, s session) req {
+			signer := *e.signer
+			signer.audience = "other"
+			tok, _, _ := signer.issue(uuid.Must(uuid.NewV7()), 1, e.clock.now())
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer " + tok}}
+		}, 401, "unauthenticated"},
+		{"none algorithm", func(e *testEnv, s session) req {
+			tok, _ := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{"iss": testIssuer, "aud": testAudience, "sub": uuid.NewString(), "sid": "1", "exp": time.Now().Add(time.Hour).Unix()}).SignedString(jwt.UnsafeAllowNoneSignatureType)
+			return req{method: http.MethodGet, path: "/api/v1/me", header: map[string]string{"Authorization": "Bearer " + tok}}
+		}, 401, "unauthenticated"},
+		{"disabled account", func(e *testEnv, s session) req {
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+			return req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{s.access}}
+		}, 401, "account_disabled"},
+		{"cookie write without origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{s.access}}
+		}, 403, "origin_mismatch"},
+		{"cookie write from another origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{s.access}, header: map[string]string{"Origin": "https://evil.test", "Sec-Fetch-Site": "cross-site"}}
+		}, 403, "origin_mismatch"},
+		{"cookie write cross-site fetch metadata", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{s.access}, header: map[string]string{"Sec-Fetch-Site": "same-site"}}
+		}, 403, "origin_mismatch"},
+		{"cookie write from app origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{s.access}, header: sameOriginHeader()}
+		}, 204, ""},
+		{"cookie write same-origin fetch metadata", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{s.access}, header: map[string]string{"Sec-Fetch-Site": "same-origin"}}
+		}, 204, ""},
+		{"bearer write skips origin check", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout-all", header: map[string]string{"Authorization": "Bearer " + s.access.Value, "Origin": "https://evil.test"}}
+		}, 204, ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			rec := e.do(tt.prepare(e, s))
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantStatus, rec.Body)
+			}
+			if tt.wantCode != "" && problemCode(t, rec) != tt.wantCode {
+				t.Fatalf("code mismatch, want %s", tt.wantCode)
+			}
+		})
+	}
+}
+
+func TestLogout(t *testing.T) {
+	tests := []struct {
+		name    string
+		prepare func(e *testEnv, s session) req
+	}{
+		{"access cookie", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout", cookies: []*http.Cookie{s.access, s.refresh}, header: sameOriginHeader()}
+		}},
+		{"expired access cookie", func(e *testEnv, s session) req {
+			e.clock.advance(time.Hour)
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout", cookies: []*http.Cookie{s.access}, header: sameOriginHeader()}
+		}},
+		{"refresh cookie only", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
+		}},
+		{"bearer", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/api/v1/auth/logout", header: map[string]string{"Authorization": "Bearer " + s.access.Value}}
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			sid := sessionID(t, e.signer, s.access.Value)
+
+			rec := e.do(tt.prepare(e, s))
+			if rec.Code != http.StatusNoContent {
+				t.Fatalf("logout = %d %s", rec.Code, rec.Body)
+			}
+			for _, name := range []string{accessCookie, refreshCookie} {
+				if c := cookie(rec, name); c == nil || c.MaxAge >= 0 {
+					t.Errorf("logout did not clear %s", name)
+				}
+			}
+			if got := e.store.session(t, sid); got.RevokedAt == nil || got.RevokeReason.String != reasonSignOut {
+				t.Fatalf("session = %+v", got)
+			}
+			if rec := e.refresh(s.refresh); rec.Code != http.StatusUnauthorized {
+				t.Fatalf("refresh after logout = %d", rec.Code)
+			}
+		})
+	}
+
+	t.Run("no credentials", func(t *testing.T) {
+		e := newTestEnv(t)
+		rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/logout", header: sameOriginHeader()})
+		if rec.Code != http.StatusUnauthorized || problemCode(t, rec) != "unauthenticated" {
+			t.Fatalf("logout = %d", rec.Code)
+		}
+	})
+
+	t.Run("cross-origin", func(t *testing.T) {
+		e := newTestEnv(t)
+		s := e.signIn()
+		rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/logout", cookies: []*http.Cookie{s.access, s.refresh}, header: map[string]string{"Origin": "https://evil.test"}})
+		if rec.Code != http.StatusForbidden || problemCode(t, rec) != "origin_mismatch" {
+			t.Fatalf("logout = %d", rec.Code)
+		}
+		if got := e.store.session(t, sessionID(t, e.signer, s.access.Value)); got.RevokedAt != nil {
+			t.Fatal("cross-origin logout revoked the session")
+		}
+	})
+}
+
+func TestLogoutAllRevokesEverySession(t *testing.T) {
+	e := newTestEnv(t)
+	laptop := e.signIn()
+	phone := e.signIn()
+
+	rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/logout-all", cookies: []*http.Cookie{laptop.access}, header: sameOriginHeader()})
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("logout-all = %d %s", rec.Code, rec.Body)
+	}
+	for _, s := range []session{laptop, phone} {
+		if got := e.store.session(t, sessionID(t, e.signer, s.access.Value)); got.RevokeReason.String != reasonSignOutAll {
+			t.Fatalf("session = %+v", got)
+		}
+		if rec := e.refresh(s.refresh); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("refresh after logout-all = %d", rec.Code)
+		}
+	}
+}
+
+func TestSafeReturnTo(t *testing.T) {
+	tests := map[string]string{
+		"":                             defaultReturnTo,
+		"/":                            defaultReturnTo,
+		"/queues/1?tab=live":           "/queues/1?tab=live",
+		"//evil.com":                   defaultReturnTo,
+		"/\\evil.com":                  defaultReturnTo,
+		"/\t/evil.com":                 defaultReturnTo,
+		"/a\nb":                        defaultReturnTo,
+		"/a\\b":                        defaultReturnTo,
+		"https://evil.com":             defaultReturnTo,
+		"evil.com":                     defaultReturnTo,
+		"/" + strings.Repeat("a", 512): defaultReturnTo,
+	}
+	for in, want := range tests {
+		if got := safeReturnTo(in); got != want {
+			t.Errorf("safeReturnTo(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestProfileShaping(t *testing.T) {
+	names := []struct{ name, email, want string }{
+		{"Jane Doe", "jane@example.com", "Jane Doe"},
+		{"  Jane \n  Doe ", "jane@example.com", "Jane Doe"},
+		{"Al", "alfred@example.com", "alfred"},
+		{"", "jo@example.com", fallbackDisplayName},
+		{strings.Repeat("é", 100), "x@example.com", strings.Repeat("é", 80)},
+	}
+	for _, n := range names {
+		if got := displayName(n.name, n.email); got != n.want {
+			t.Errorf("displayName(%q, %q) = %q, want %q", n.name, n.email, got, n.want)
+		}
+	}
+	if avatarURL("http://example.com/a.png").Valid || avatarURL("https://x/"+strings.Repeat("a", 2048)).Valid || !avatarURL("https://x/a.png").Valid {
+		t.Error("avatarURL accepted a non-https or oversized URL")
+	}
+	if ua := userAgentText(strings.Repeat("ü", 600) + "\x00"); len([]rune(ua.String)) != 512 {
+		t.Errorf("user agent length = %d", len([]rune(ua.String)))
+	}
+	if userAgentText("").Valid {
+		t.Error("empty user agent stored")
+	}
+}

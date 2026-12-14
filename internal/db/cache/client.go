@@ -1,5 +1,3 @@
-// Package cache provides a small key/value cache interface with a Redis
-// implementation and a no-op fallback used when Redis is disabled.
 package cache
 
 import (
