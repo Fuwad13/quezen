@@ -59,3 +59,10 @@ RETURNING
     last_login_at,
     created_at,
     updated_at;
+
+-- name: UpdateUserLastLogin :exec
+UPDATE app_user
+SET
+    last_login_at = now()
+WHERE
+    id = $1;

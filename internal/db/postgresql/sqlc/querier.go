@@ -11,12 +11,23 @@ import (
 )
 
 type Querier interface {
+	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateIdentity(ctx context.Context, arg CreateIdentityParams) (UserIdentity, error)
+	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
+	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
+	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
 	GetUserByEmail(ctx context.Context, email string) (AppUser, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
+	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
+	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
+	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
+	TouchAuthSession(ctx context.Context, id int64) error
+	TouchIdentity(ctx context.Context, arg TouchIdentityParams) error
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
+	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
 }
 
 var _ Querier = (*Queries)(nil)

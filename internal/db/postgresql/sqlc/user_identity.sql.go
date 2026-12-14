@@ -94,3 +94,22 @@ func (q *Queries) GetIdentityByProviderSubject(ctx context.Context, arg GetIdent
 	)
 	return i, err
 }
+
+const touchIdentity = `-- name: TouchIdentity :exec
+UPDATE user_identity
+SET
+    last_used_at = now(),
+    provider_email = $2
+WHERE
+    id = $1
+`
+
+type TouchIdentityParams struct {
+	ID            int64       `json:"id"`
+	ProviderEmail pgtype.Text `json:"provider_email"`
+}
+
+func (q *Queries) TouchIdentity(ctx context.Context, arg TouchIdentityParams) error {
+	_, err := q.db.Exec(ctx, touchIdentity, arg.ID, arg.ProviderEmail)
+	return err
+}
