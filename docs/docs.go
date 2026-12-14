@@ -33,7 +33,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/main.healthResponse"
+                            "$ref": "#/definitions/health.healthResponse"
                         }
                     }
                 }
@@ -53,13 +53,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/main.readyResponse"
+                            "$ref": "#/definitions/health.readyResponse"
                         }
                     },
                     "503": {
                         "description": "Service Unavailable",
                         "schema": {
-                            "$ref": "#/definitions/main.readyResponse"
+                            "$ref": "#/definitions/health.readyResponse"
                         }
                     }
                 }
@@ -67,7 +67,7 @@ const docTemplate = `{
         }
     },
     "definitions": {
-        "main.healthResponse": {
+        "health.healthResponse": {
             "type": "object",
             "properties": {
                 "status": {
@@ -76,7 +76,7 @@ const docTemplate = `{
                 }
             }
         },
-        "main.readyResponse": {
+        "health.readyResponse": {
             "type": "object",
             "properties": {
                 "checks": {

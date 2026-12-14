@@ -1,0 +1,73 @@
+package health
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
+)
+
+type fakePinger struct{ err error }
+
+func (f fakePinger) Ping(context.Context) error { return f.err }
+
+func serve(t *testing.T, h *Handler, path string) (int, readyResponse) {
+	t.Helper()
+	r := chi.NewRouter()
+	h.Routes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+
+	var body readyResponse
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Code, body
+}
+
+func TestHealth(t *testing.T) {
+	code, body := serve(t, NewHandler(fakePinger{errors.New("down")}, nil, zap.NewNop().Sugar()), "/health")
+	if code != http.StatusOK || body.Status != "ok" {
+		t.Fatalf("status = %d, body = %+v", code, body)
+	}
+}
+
+func TestReady(t *testing.T) {
+	down := errors.New("connection refused")
+
+	tests := []struct {
+		name       string
+		postgres   Pinger
+		redis      Pinger
+		wantStatus int
+		wantChecks map[string]string
+	}{
+		{"redis disabled", fakePinger{}, nil, http.StatusOK, map[string]string{"postgres": "ok"}},
+		{"all up", fakePinger{}, fakePinger{}, http.StatusOK, map[string]string{"postgres": "ok", "redis": "ok"}},
+		{"postgres down", fakePinger{down}, fakePinger{}, http.StatusServiceUnavailable, map[string]string{"postgres": "unavailable", "redis": "ok"}},
+		{"redis down", fakePinger{}, fakePinger{down}, http.StatusServiceUnavailable, map[string]string{"postgres": "ok", "redis": "unavailable"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			code, body := serve(t, NewHandler(tt.postgres, tt.redis, zap.NewNop().Sugar()), "/ready")
+			if code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d", code, tt.wantStatus)
+			}
+			if len(body.Checks) != len(tt.wantChecks) {
+				t.Fatalf("checks = %v, want %v", body.Checks, tt.wantChecks)
+			}
+			for k, v := range tt.wantChecks {
+				if body.Checks[k] != v {
+					t.Fatalf("checks = %v, want %v", body.Checks, tt.wantChecks)
+				}
+			}
+		})
+	}
+}

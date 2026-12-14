@@ -11,8 +11,8 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
+	"github.com/Fuwad13/quezen/internal/health"
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/jsonx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -24,7 +24,6 @@ import (
 )
 
 const (
-	readyTimeout      = 2 * time.Second
 	readHeaderTimeout = 5 * time.Second
 	readTimeout       = 10 * time.Second
 	writeTimeout      = 30 * time.Second
@@ -80,9 +79,14 @@ func (app *application) mount() {
 	}))
 	r.Use(httpx.RateLimiterMiddleware(app.rateLimiter))
 
+	var redis health.Pinger
+	if app.cfg.Redis.Enabled {
+		redis = app.cache
+	}
+	healthHandler := health.NewHandler(app.db, redis, app.logger)
+
 	r.Route("/v1", func(r chi.Router) {
-		r.Get("/health", app.healthHandler)
-		r.Get("/ready", app.readyHandler)
+		healthHandler.Routes(r)
 		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 
 		r.Group(func(r chi.Router) {
@@ -141,65 +145,4 @@ func (app *application) serve(ctx context.Context, ln net.Listener) error {
 
 	app.logger.Infow("server has stopped")
 	return nil
-}
-
-type healthResponse struct {
-	Status string `json:"status" example:"ok"`
-}
-
-type readyResponse struct {
-	Status string            `json:"status" example:"ok"`
-	Checks map[string]string `json:"checks"`
-}
-
-// healthHandler godoc
-//
-//	@Summary		Liveness check
-//	@Description	Reports that the process is up. Does not check dependencies.
-//	@Tags			health
-//	@Produce		json
-//	@Success		200	{object}	healthResponse
-//	@Router			/health [get]
-func (app *application) healthHandler(w http.ResponseWriter, r *http.Request) {
-	_ = jsonx.Write(w, http.StatusOK, healthResponse{Status: "ok"})
-}
-
-// readyHandler godoc
-//
-//	@Summary		Readiness check
-//	@Description	Pings PostgreSQL, and Redis when enabled. Returns 503 naming the failing dependency.
-//	@Tags			health
-//	@Produce		json
-//	@Success		200	{object}	readyResponse
-//	@Failure		503	{object}	readyResponse
-//	@Router			/ready [get]
-func (app *application) readyHandler(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
-	defer cancel()
-
-	resp := readyResponse{Status: "ok", Checks: map[string]string{}}
-	status := http.StatusOK
-
-	if err := app.db.Ping(ctx); err != nil {
-		app.logger.Warnw("readiness: postgres ping failed", "error", err)
-		resp.Checks["postgres"] = "unavailable"
-		status = http.StatusServiceUnavailable
-	} else {
-		resp.Checks["postgres"] = "ok"
-	}
-
-	if app.cfg.Redis.Enabled {
-		if err := app.cache.Ping(ctx); err != nil {
-			app.logger.Warnw("readiness: redis ping failed", "error", err)
-			resp.Checks["redis"] = "unavailable"
-			status = http.StatusServiceUnavailable
-		} else {
-			resp.Checks["redis"] = "ok"
-		}
-	}
-
-	if status != http.StatusOK {
-		resp.Status = "unavailable"
-	}
-	_ = jsonx.Write(w, status, resp)
 }

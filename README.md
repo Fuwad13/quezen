@@ -74,15 +74,16 @@ Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
 cmd/api/                       entry point: config, wiring, routes, server
 internal/
   auth/                        JWT issuing and validation, the signed-in user
-  users/                       current user
   config/                      typed config loaded and validated from the environment
   db/
     postgresql/
       postgres.go              connection pool setup
+      tx.go                    WithTx: run sqlc queries in one transaction
       migrations/              Goose SQL migrations
       queries/                 SQL queries that sqlc compiles
       sqlc/                    generated query code (do not edit)
     cache/                     cache interface, Redis client, no-op fallback
+  health/                      liveness and readiness routes
   httpx/                       middleware: JWT auth, rate limiting, request logging
   jsonx/                       JSON responses, request decoding and validation errors
   ratelimiter/                 rate limiter interface and in-memory fixed window
@@ -95,11 +96,11 @@ Each feature package follows the same layout:
 - `errors.go`: sentinel errors the service returns.
 - `repository.go`: a `Store` interface and a repository that implements it with sqlc queries.
 - `service.go`: business logic. It depends on the `Store` interface, so tests use a fake.
-- `handler.go`: HTTP handlers with swag annotations and a `handleError` that maps errors to status codes.
+- `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
 
 ## Adding a feature
 
-This walks through how `users` was built. Follow the same steps for a new feature, say `projects`.
+Follow these steps for a new feature, say `projects`.
 
 1. **Migration.** Create a migration and write the schema:
 
@@ -134,14 +135,27 @@ This walks through how `users` was built. Follow the same steps for a new featur
 
 6. **Service.** In `service.go`, write the logic against `Store`. Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake `Store`, as in `internal/users/service_test.go`.
 
-7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/users/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
+7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
 
-8. **Route.** Wire the repository, service and handler in `mount()` in `cmd/api/api.go`, and add the routes. Put routes that need a signed-in user behind `requireAuth`:
+8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
 
    ```go
-   r.Route("/projects", func(r chi.Router) {
+   func (h *Handler) Routes(r chi.Router) {
+       r.Route("/projects", func(r chi.Router) {
+           r.Get("/", h.listProjects)
+       })
+   }
+   ```
+
+   Feature paths live in each feature's `Routes`; `mount()` in `cmd/api/api.go` builds the service and handler and only mounts them, plus the Swagger UI. Mount them inside the request-timeout group. Put routes that need a signed-in user in a group behind `httpx.JWTAuthMiddleware`:
+
+   ```go
+   authService := auth.NewAuthService(repo.New(app.db), app.jwtAuth)
+   requireAuth := httpx.JWTAuthMiddleware(authService, app.logger)
+
+   r.Group(func(r chi.Router) {
        r.Use(requireAuth)
-       r.Get("/", projectHandler.ListProjects)
+       projectHandler.Routes(r)
    })
    ```
 

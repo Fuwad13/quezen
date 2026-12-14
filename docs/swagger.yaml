@@ -1,12 +1,12 @@
 basePath: /v1
 definitions:
-  main.healthResponse:
+  health.healthResponse:
     properties:
       status:
         example: ok
         type: string
     type: object
-  main.readyResponse:
+  health.readyResponse:
     properties:
       checks:
         additionalProperties:
@@ -34,7 +34,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.healthResponse'
+            $ref: '#/definitions/health.healthResponse'
       summary: Liveness check
       tags:
       - health
@@ -48,11 +48,11 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/main.readyResponse'
+            $ref: '#/definitions/health.readyResponse'
         "503":
           description: Service Unavailable
           schema:
-            $ref: '#/definitions/main.readyResponse'
+            $ref: '#/definitions/health.readyResponse'
       summary: Readiness check
       tags:
       - health
