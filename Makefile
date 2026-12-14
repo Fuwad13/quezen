@@ -5,7 +5,7 @@
 -include .env
 unquote = $(strip $(subst ",,$(1)))
 export GOOSE_DRIVER := $(call unquote,$(GOOSE_DRIVER))
-export GOOSE_DBSTRING := $(call unquote,$(GOOSE_DBSTRING))
+export GOOSE_DBSTRING := $(call unquote,$(DATABASE_URL))
 export GOOSE_MIGRATION_DIR := $(call unquote,$(GOOSE_MIGRATION_DIR))
 
 .PHONY: run

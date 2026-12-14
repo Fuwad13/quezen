@@ -166,7 +166,7 @@ The API reads environment variables and loads `.env` if it exists. Variables alr
 | `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                                                         |
 | `TRUSTED_PROXIES`                     | –                                                  | no                    | Comma-separated CIDRs of proxies trusted to set `X-Forwarded-For`. Empty means the client IP is the connection's remote address. |
 | `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                                                   |
-| `GOOSE_DBSTRING`                      | –                                                  | **yes**               | PostgreSQL connection string. Used by the API and the goose CLI.                                                                 |
+| `DATABASE_URL`                        | –                                                  | **yes**               | PostgreSQL connection URL. Used by the API, and passed to the goose CLI as `GOOSE_DBSTRING` by the Makefile.                     |
 | `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                                                    |
 | `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                                                        |
 | `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                                                   |
@@ -186,7 +186,7 @@ The rate limiter keeps its counts in memory, so each instance limits on its own.
 
 Migrations are plain SQL files in `internal/db/postgresql/migrations/`.
 
-**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_DBSTRING` and `GOOSE_MIGRATION_DIR` from `.env`:
+**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_MIGRATION_DIR` and `DATABASE_URL` from `.env` and passes `DATABASE_URL` to goose as `GOOSE_DBSTRING`:
 
 ```sh
 make migrate-create name=add_projects
