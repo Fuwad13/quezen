@@ -26,6 +26,8 @@ func TestValidate(t *testing.T) {
 		{"short secret", func(c *Config) { c.JWT.Secret = "short" }, "JWT_SECRET"},
 		{"bad env", func(c *Config) { c.App.Env = "staging" }, "ENV"},
 		{"min over max conns", func(c *Config) { c.DB.MinConns = 30 }, "DB_MIN_CONNS"},
+		{"trusted proxies", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.0/8", "::1/128"} }, ""},
+		{"bad trusted proxy", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.1"} }, "TRUSTED_PROXIES"},
 	}
 
 	for _, tt := range tests {

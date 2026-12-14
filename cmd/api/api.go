@@ -70,7 +70,7 @@ func (app *application) mount() {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(middleware.ClientIPFromXFF("127.0.0.1/32", "::1/128"))
+	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies))
 	r.Use(httpx.RequestLogger(app.logger))
 	r.Use(middleware.Recoverer)
 	r.Use(httpx.RateLimiterMiddleware(app.rateLimiter))

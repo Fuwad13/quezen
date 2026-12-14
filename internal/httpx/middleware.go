@@ -148,6 +148,13 @@ func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	}
 }
 
+func ClientIP(trustedProxies []string) func(http.Handler) http.Handler {
+	if len(trustedProxies) == 0 {
+		return middleware.ClientIPFromRemoteAddr
+	}
+	return middleware.ClientIPFromXFF(trustedProxies...)
+}
+
 // clientIP prefers the IP set by middleware.ClientIPFromXFF and falls back to
 // the host part of the connection's remote address.
 func clientIP(r *http.Request) string {
