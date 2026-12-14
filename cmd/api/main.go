@@ -54,11 +54,11 @@ func main() {
 	if cfg.Redis.Enabled {
 		redisClient, err := cache.NewRedisClient(cfg.Redis.DSN)
 		if err != nil {
-			logger.Warnw("unable to connect to redis, continuing without cache", "error", err)
-		} else {
-			cacheClient = redisClient
-			logger.Infow("connected to redis")
+			pool.Close()
+			logger.Fatalw("unable to connect to redis", "error", err)
 		}
+		cacheClient = redisClient
+		logger.Infow("connected to redis")
 	}
 	defer func() { _ = cacheClient.Close() }()
 

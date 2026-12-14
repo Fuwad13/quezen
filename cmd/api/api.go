@@ -186,10 +186,7 @@ func (app *application) readyHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if app.cfg.Redis.Enabled {
-		if _, connected := app.cache.(*cache.RedisClient); !connected {
-			// Startup fell back to the no-op cache; the API still works.
-			resp.Checks["redis"] = "not connected, running without cache"
-		} else if err := app.cache.Ping(ctx); err != nil {
+		if err := app.cache.Ping(ctx); err != nil {
 			app.logger.Warnw("readiness: redis ping failed", "error", err)
 			resp.Checks["redis"] = "unavailable"
 			status = http.StatusServiceUnavailable
