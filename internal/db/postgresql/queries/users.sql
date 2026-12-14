@@ -26,7 +26,7 @@ SELECT
 FROM
     app_user
 WHERE
-    lower(email) = lower($1);
+    lower(email) = lower(sqlc.arg (email));
 
 -- name: CreateUser :one
 INSERT INTO

@@ -16,8 +16,6 @@ func GetString(key, fallback string) string {
 	return val
 }
 
-// GetStringArray splits a comma-separated value, trimming spaces and dropping
-// empty entries.
 func GetStringArray(key string, fallback []string) []string {
 	val, ok := os.LookupEnv(key)
 	if !ok {
@@ -34,44 +32,44 @@ func GetStringArray(key string, fallback []string) []string {
 	return out
 }
 
-func GetInt(key string, fallback int) int {
+func GetInt(key string, fallback int) (int, error) {
 	val, ok := os.LookupEnv(key)
 	if !ok {
-		return fallback
+		return fallback, nil
 	}
 
-	valAsInt, err := strconv.Atoi(val)
+	n, err := strconv.Atoi(val)
 	if err != nil {
-		return fallback
+		return fallback, err
 	}
 
-	return valAsInt
+	return n, nil
 }
 
-func GetBool(key string, fallback bool) bool {
+func GetBool(key string, fallback bool) (bool, error) {
 	val, ok := os.LookupEnv(key)
 	if !ok {
-		return fallback
+		return fallback, nil
 	}
 
-	boolVal, err := strconv.ParseBool(val)
+	b, err := strconv.ParseBool(val)
 	if err != nil {
-		return fallback
+		return fallback, err
 	}
 
-	return boolVal
+	return b, nil
 }
 
-func GetDuration(key string, fallback time.Duration) time.Duration {
+func GetDuration(key string, fallback time.Duration) (time.Duration, error) {
 	val, ok := os.LookupEnv(key)
 	if !ok {
-		return fallback
+		return fallback, nil
 	}
 
 	d, err := time.ParseDuration(val)
 	if err != nil {
-		return fallback
+		return fallback, err
 	}
 
-	return d
+	return d, nil
 }

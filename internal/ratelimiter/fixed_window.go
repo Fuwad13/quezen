@@ -1,6 +1,7 @@
 package ratelimiter
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -10,8 +11,6 @@ type window struct {
 	count int
 }
 
-// FixedWindowRateLimiter allows limit requests per key in each window. State
-// is kept in memory, so limits are per process.
 type FixedWindowRateLimiter struct {
 	mu      sync.Mutex
 	clients map[string]*window
@@ -20,42 +19,60 @@ type FixedWindowRateLimiter struct {
 	now     func() time.Time
 }
 
-func NewFixedWindowRateLimiter(limit int, w time.Duration) *FixedWindowRateLimiter {
-	return &FixedWindowRateLimiter{
+func NewFixedWindowRateLimiter(ctx context.Context, limit int, w time.Duration) *FixedWindowRateLimiter {
+	rl := &FixedWindowRateLimiter{
 		clients: make(map[string]*window),
 		limit:   limit,
 		window:  w,
 		now:     time.Now,
 	}
+	go rl.cleanup(ctx)
+	return rl
 }
 
-func (rl *FixedWindowRateLimiter) Allow(key string) (bool, time.Duration) {
+func (rl *FixedWindowRateLimiter) Allow(_ context.Context, key string) (bool, time.Duration, error) {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 
 	now := rl.now()
 	c, ok := rl.clients[key]
-	if !ok || now.Sub(c.start) >= rl.window {
+	if !ok {
 		c = &window{start: now}
 		rl.clients[key] = c
-		// Drop the entry once its window ends so idle clients don't pile up.
-		time.AfterFunc(rl.window, func() { rl.evict(key, c) })
+	} else if now.Sub(c.start) >= rl.window {
+		c.start, c.count = now, 0
 	}
 
 	if c.count < rl.limit {
 		c.count++
-		return true, 0
+		return true, 0, nil
 	}
 
-	return false, rl.window - now.Sub(c.start)
+	return false, rl.window - now.Sub(c.start), nil
 }
 
-// evict removes key only if it still holds the window w, so a newer window
-// started for the same key is not cleared early.
-func (rl *FixedWindowRateLimiter) evict(key string, w *window) {
+func (rl *FixedWindowRateLimiter) cleanup(ctx context.Context) {
+	ticker := time.NewTicker(rl.window)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			rl.sweep()
+		}
+	}
+}
+
+func (rl *FixedWindowRateLimiter) sweep() {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
-	if rl.clients[key] == w {
-		delete(rl.clients, key)
+
+	now := rl.now()
+	for key, c := range rl.clients {
+		if now.Sub(c.start) >= rl.window {
+			delete(rl.clients, key)
+		}
 	}
 }

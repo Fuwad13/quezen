@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
@@ -27,7 +29,8 @@ import (
 // @name						Authorization
 // @description				Type "Bearer" followed by a space and JWT token.
 func main() {
-	ctx := context.Background()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	envErr := godotenv.Load()
 
@@ -51,14 +54,15 @@ func main() {
 	logger.Infow("connected to database")
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
+	var redisClient *cache.RedisClient
 	if cfg.Redis.Enabled {
-		redisClient, err := cache.NewRedisClient(cfg.Redis.DSN)
+		redisClient, err = cache.NewRedisClient(cfg.Redis.DSN)
 		if err != nil {
-			logger.Warnw("unable to connect to redis, continuing without cache", "error", err)
-		} else {
-			cacheClient = redisClient
-			logger.Infow("connected to redis")
+			pool.Close()
+			logger.Fatalw("unable to connect to redis", "error", err)
 		}
+		cacheClient = redisClient
+		logger.Infow("connected to redis")
 	}
 	defer func() { _ = cacheClient.Close() }()
 
@@ -66,14 +70,19 @@ func main() {
 
 	var rateLimiter ratelimiter.RateLimiter
 	if cfg.RateLimiter.Enabled {
-		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		if redisClient != nil {
+			rateLimiter = ratelimiter.NewRedisFixedWindowRateLimiter(redisClient.Client(), cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		} else {
+			rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		}
 	}
 
 	app := newApplication(cfg, logger, pool, cacheClient, jsonx.NewValidator(), jwtAuth, rateLimiter)
 	app.mount()
 
-	if err := app.run(); err != nil {
+	if err := app.run(ctx); err != nil {
 		logger.Errorw("server error", "error", err)
+		stop()
 		pool.Close()
 		_ = logger.Sync()
 		os.Exit(1)

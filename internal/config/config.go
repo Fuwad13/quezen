@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 )
 
@@ -24,6 +25,8 @@ type AppConfig struct {
 	APIVersion         string
 	ExternalURL        string // host shown in Swagger
 	CORSAllowedOrigins []string
+	TrustedProxies     []string
+	ShutdownTimeout    time.Duration
 }
 
 type DBConfig struct {
@@ -50,8 +53,18 @@ type RedisConfig struct {
 	DSN     string
 }
 
+func read[T any](errs *[]error, key string, fallback T, get func(string, T) (T, error)) T {
+	v, err := get(key, fallback)
+	if err != nil {
+		*errs = append(*errs, fmt.Errorf("%s: %w", key, err))
+	}
+	return v
+}
+
 // Load reads the configuration from the environment and validates it.
 func Load() (*Config, error) {
+	var errs []error
+
 	cfg := &Config{
 		App: AppConfig{
 			Env:                GetString("ENV", "dev"),
@@ -59,30 +72,32 @@ func Load() (*Config, error) {
 			APIVersion:         GetString("API_VERSION", "1.0.0"),
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
 			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
+			TrustedProxies:     GetStringArray("TRUSTED_PROXIES", nil),
+			ShutdownTimeout:    read(&errs, "SHUTDOWN_TIMEOUT", 10*time.Second, GetDuration),
 		},
 		DB: DBConfig{
-			DSN:      GetString("GOOSE_DBSTRING", ""),
-			MaxConns: GetInt("DB_MAX_CONNS", 25),
-			MinConns: GetInt("DB_MIN_CONNS", 5),
+			DSN:      GetString("DATABASE_URL", ""),
+			MaxConns: read(&errs, "DB_MAX_CONNS", 25, GetInt),
+			MinConns: read(&errs, "DB_MIN_CONNS", 5, GetInt),
 		},
 		JWT: JWTConfig{
 			Secret:   GetString("JWT_SECRET", ""),
 			Audience: GetString("JWT_AUDIENCE", "quezen"),
 			Issuer:   GetString("JWT_ISSUER", "quezen"),
-			Expiry:   GetDuration("JWT_EXPIRY", 48*time.Hour),
+			Expiry:   read(&errs, "JWT_EXPIRY", 48*time.Hour, GetDuration),
 		},
 		RateLimiter: RateLimiterConfig{
-			Enabled:             GetBool("RATELIMITER_ENABLED", true),
-			RequestPerTimeFrame: GetInt("RATELIMITER_REQUESTS_PER_TIME_FRAME", 100),
-			TimeFrame:           GetDuration("RATELIMITER_TIMEFRAME", time.Minute),
+			Enabled:             read(&errs, "RATELIMITER_ENABLED", true, GetBool),
+			RequestPerTimeFrame: read(&errs, "RATELIMITER_REQUESTS_PER_TIME_FRAME", 100, GetInt),
+			TimeFrame:           read(&errs, "RATELIMITER_TIMEFRAME", time.Minute, GetDuration),
 		},
 		Redis: RedisConfig{
-			Enabled: GetBool("REDIS_ENABLED", false),
+			Enabled: read(&errs, "REDIS_ENABLED", false, GetBool),
 			DSN:     GetString("REDIS_DSN", "redis://default:pass@localhost:6379/0?protocol=3"),
 		},
 	}
 
-	if err := cfg.Validate(); err != nil {
+	if err := errors.Join(append(errs, cfg.Validate())...); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -95,8 +110,16 @@ func (c *Config) Validate() error {
 	if c.App.Env != "dev" && c.App.Env != "prod" {
 		errs = append(errs, fmt.Errorf("ENV must be \"dev\" or \"prod\", got %q", c.App.Env))
 	}
+	if c.App.ShutdownTimeout <= 0 {
+		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT must be a positive duration"))
+	}
+	for _, p := range c.App.TrustedProxies {
+		if _, err := netip.ParsePrefix(p); err != nil {
+			errs = append(errs, fmt.Errorf("TRUSTED_PROXIES: invalid CIDR %q", p))
+		}
+	}
 	if c.DB.DSN == "" {
-		errs = append(errs, errors.New("GOOSE_DBSTRING is required"))
+		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
 	if c.DB.MaxConns < 1 {
 		errs = append(errs, errors.New("DB_MAX_CONNS must be at least 1"))

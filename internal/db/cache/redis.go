@@ -33,6 +33,10 @@ func NewRedisClient(dsn string) (*RedisClient, error) {
 	}, nil
 }
 
+func (rc *RedisClient) Client() *redis.Client {
+	return rc.client
+}
+
 func (rc *RedisClient) Get(ctx context.Context, key string) ([]byte, error) {
 	data, err := rc.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {

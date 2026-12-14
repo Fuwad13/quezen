@@ -51,7 +51,6 @@ Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
 | ------ | --------------- | ---- | -------------------------------------------------------------------------------------- |
 | `GET`  | `/v1/health`    | –    | Liveness: the process is up                                                            |
 | `GET`  | `/v1/ready`     | –    | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
-| `GET`  | `/v1/users/me`  | JWT  | The current user                                                                       |
 | `GET`  | `/v1/swagger/*` | –    | Swagger UI                                                                             |
 
 ### Make targets
@@ -75,18 +74,19 @@ Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
 cmd/api/                       entry point: config, wiring, routes, server
 internal/
   auth/                        JWT issuing and validation, the signed-in user
-  users/                       current user
   config/                      typed config loaded and validated from the environment
   db/
     postgresql/
       postgres.go              connection pool setup
+      tx.go                    WithTx: run sqlc queries in one transaction
       migrations/              Goose SQL migrations
       queries/                 SQL queries that sqlc compiles
       sqlc/                    generated query code (do not edit)
     cache/                     cache interface, Redis client, no-op fallback
+  health/                      liveness and readiness routes
   httpx/                       middleware: JWT auth, rate limiting, request logging
   jsonx/                       JSON responses, request decoding and validation errors
-  ratelimiter/                 rate limiter interface and in-memory fixed window
+  ratelimiter/                 rate limiter interface and fixed window in Redis or memory
 docs/                          generated Swagger docs (do not edit)
 ```
 
@@ -94,13 +94,12 @@ Each feature package follows the same layout:
 
 - `dto.go`: request and response types and the mapping from database rows.
 - `errors.go`: sentinel errors the service returns.
-- `repository.go`: a `Store` interface and a repository that implements it with sqlc queries.
-- `service.go`: business logic. It depends on the `Store` interface, so tests use a fake.
-- `handler.go`: HTTP handlers with swag annotations and a `handleError` that maps errors to status codes.
+- `service.go`: business logic. It declares the small interface of queries it needs, which `*repo.Queries` satisfies, so tests use a fake. There is no repository layer.
+- `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
 
 ## Adding a feature
 
-This walks through how `users` was built. Follow the same steps for a new feature, say `projects`.
+Follow these steps for a new feature, say `projects`.
 
 1. **Migration.** Create a migration and write the schema:
 
@@ -131,18 +130,31 @@ This walks through how `users` was built. Follow the same steps for a new featur
 
    This writes the methods and row types to `internal/db/postgresql/sqlc/` (package `repo`).
 
-5. **Repository.** In `internal/projects/repository.go`, define the `Store` interface the service needs and a repository that implements it by calling the generated queries. See `internal/users/repository.go`.
+5. **Service.** In `internal/projects/service.go`, declare an interface with only the generated query methods the service calls, and pass `repo.New(pool)` to the constructor. For writes that span several queries, use `postgresql.WithTx`. See `internal/auth/service.go`.
 
-6. **Service.** In `service.go`, write the logic against `Store`. Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake `Store`, as in `internal/users/service_test.go`.
+6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/service_test.go`.
 
-7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/users/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
+7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
 
-8. **Route.** Wire the repository, service and handler in `mount()` in `cmd/api/api.go`, and add the routes. Put routes that need a signed-in user behind `requireAuth`:
+8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
 
    ```go
-   r.Route("/projects", func(r chi.Router) {
+   func (h *Handler) Routes(r chi.Router) {
+       r.Route("/projects", func(r chi.Router) {
+           r.Get("/", h.listProjects)
+       })
+   }
+   ```
+
+   Feature paths live in each feature's `Routes`; `mount()` in `cmd/api/api.go` builds the service and handler and only mounts them, plus the Swagger UI. Mount them inside the request-timeout group. Put routes that need a signed-in user in a group behind `httpx.JWTAuthMiddleware`:
+
+   ```go
+   authService := auth.NewAuthService(repo.New(app.db), app.jwtAuth)
+   requireAuth := httpx.JWTAuthMiddleware(authService, app.logger)
+
+   r.Group(func(r chi.Router) {
        r.Use(requireAuth)
-       r.Get("/", projectHandler.ListProjects)
+       projectHandler.Routes(r)
    })
    ```
 
@@ -158,35 +170,37 @@ Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with yo
 
 The API reads environment variables and loads `.env` if it exists. Variables already set in the environment take precedence over `.env`. The server exits with an error message at startup if a value is invalid.
 
-| Variable                              | Default                                            | Required              | Description                                                                                         |
-| ------------------------------------- | -------------------------------------------------- | --------------------- | --------------------------------------------------------------------------------------------------- |
-| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                |
-| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                      |
-| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                           |
-| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                              |
-| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                            |
-| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                      |
-| `GOOSE_DBSTRING`                      | –                                                  | **yes**               | PostgreSQL connection string. Used by the API and the goose CLI.                                    |
-| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                       |
-| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                           |
-| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                      |
-| `JWT_SECRET`                          | –                                                  | **yes**               | HMAC secret for signing tokens. At least 32 bytes.                                                  |
-| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Token audience (`aud`).                                                                             |
-| `JWT_ISSUER`                          | `quezen`                                           | no                    | Token issuer (`iss`).                                                                               |
-| `JWT_EXPIRY`                          | `48h`                                              | no                    | Token lifetime, as a Go duration.                                                                   |
-| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                     |
-| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                             |
-| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                    |
-| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API logs a warning and runs without a cache. |
-| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                |
+| Variable                              | Default                                            | Required              | Description                                                                                                                      |
+| ------------------------------------- | -------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                                             |
+| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                                                   |
+| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                                                        |
+| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                                                           |
+| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                                                         |
+| `TRUSTED_PROXIES`                     | –                                                  | no                    | Comma-separated CIDRs of proxies trusted to set `X-Forwarded-For`. Empty means the client IP is the connection's remote address. |
+| `SHUTDOWN_TIMEOUT`                    | `10s`                                              | no                    | On `SIGINT`/`SIGTERM`, request contexts are cancelled and the server waits this long for in-flight requests to finish.           |
+| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                                                   |
+| `DATABASE_URL`                        | –                                                  | **yes**               | PostgreSQL connection URL. Used by the API, and passed to the goose CLI as `GOOSE_DBSTRING` by the Makefile.                     |
+| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                                                    |
+| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                                                        |
+| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                                                   |
+| `JWT_SECRET`                          | –                                                  | **yes**               | HMAC secret for signing tokens. At least 32 bytes.                                                                               |
+| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Token audience (`aud`).                                                                                                          |
+| `JWT_ISSUER`                          | `quezen`                                           | no                    | Token issuer (`iss`).                                                                                                            |
+| `JWT_EXPIRY`                          | `48h`                                              | no                    | Token lifetime, as a Go duration.                                                                                                |
+| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                                                  |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                                                          |
+| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                                                 |
+| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API exits; if a ping fails later, `/v1/ready` returns `503`.              |
+| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                                             |
 
-The rate limiter keeps its counts in memory, so each instance limits on its own. It trusts `X-Forwarded-For` only from `127.0.0.1` and `::1`; if you deploy behind a proxy, change the trusted prefixes passed to `middleware.ClientIPFromXFF` in `mount()`.
+When Redis is enabled, the rate limiter keeps its counts in Redis, so all instances share one limit; otherwise it keeps them in memory and each instance limits on its own. If Redis returns an error, the request is allowed and the error is logged. `/v1/health` and `/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
 
 ## Migrations
 
 Migrations are plain SQL files in `internal/db/postgresql/migrations/`.
 
-**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_DBSTRING` and `GOOSE_MIGRATION_DIR` from `.env`:
+**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_MIGRATION_DIR` and `DATABASE_URL` from `.env` and passes `DATABASE_URL` to goose as `GOOSE_DBSTRING`:
 
 ```sh
 make migrate-create name=add_projects
