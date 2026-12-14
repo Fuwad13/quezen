@@ -13,11 +13,9 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
-	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/jsonx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
-	"github.com/Fuwad13/quezen/internal/users"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
@@ -81,24 +79,10 @@ func (app *application) mount() {
 	}))
 	r.Use(middleware.Timeout(60 * time.Second))
 
-	queries := repo.New(app.db)
-
-	authService := auth.NewAuthService(auth.NewAuthRepository(queries), app.jwtAuth)
-
-	userService := users.NewUserService(users.NewUserRepository(queries))
-	userHandler := users.NewUserHandler(userService, app.logger)
-
-	requireAuth := httpx.JWTAuthMiddleware(authService, app.logger)
-
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/health", app.healthHandler)
 		r.Get("/ready", app.readyHandler)
 		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
-
-		r.Route("/users", func(r chi.Router) {
-			r.Use(requireAuth)
-			r.Get("/me", userHandler.GetMe)
-		})
 	})
 
 	app.mux = r

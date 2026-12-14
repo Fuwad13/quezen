@@ -51,7 +51,6 @@ Open the Swagger UI at <http://localhost:8080/v1/swagger/>.
 | ------ | --------------- | ---- | -------------------------------------------------------------------------------------- |
 | `GET`  | `/v1/health`    | –    | Liveness: the process is up                                                            |
 | `GET`  | `/v1/ready`     | –    | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency |
-| `GET`  | `/v1/users/me`  | JWT  | The current user                                                                       |
 | `GET`  | `/v1/swagger/*` | –    | Swagger UI                                                                             |
 
 ### Make targets

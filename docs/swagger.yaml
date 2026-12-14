@@ -1,10 +1,5 @@
 basePath: /v1
 definitions:
-  jsonx.ErrorResponse:
-    properties:
-      error:
-        type: string
-    type: object
   main.healthResponse:
     properties:
       status:
@@ -19,21 +14,6 @@ definitions:
         type: object
       status:
         example: ok
-        type: string
-    type: object
-  users.UserResponse:
-    properties:
-      avatar_url:
-        type: string
-      created_at:
-        type: string
-      display_name:
-        type: string
-      email:
-        type: string
-      id:
-        type: string
-      updated_at:
         type: string
     type: object
 info:
@@ -76,37 +56,6 @@ paths:
       summary: Readiness check
       tags:
       - health
-  /users/me:
-    get:
-      description: Get the user that owns the bearer token
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/users.UserResponse'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "429":
-          description: Too Many Requests
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-        "500":
-          description: Internal Server Error
-          schema:
-            $ref: '#/definitions/jsonx.ErrorResponse'
-      security:
-      - BearerAuth: []
-      summary: Get the current user
-      tags:
-      - users
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.
