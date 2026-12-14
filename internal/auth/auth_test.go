@@ -157,7 +157,7 @@ func (e *testEnv) signIn() session {
 	e.t.Helper()
 	authURL, signIn := e.startSignIn("")
 	rec := e.callback(authURL, signIn, nil)
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != testAppURL+"/dashboard" {
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != testAppURL+"/" {
 		e.t.Fatalf("callback = %d %s", rec.Code, rec.Header().Get("Location"))
 	}
 	s := session{access: cookie(rec, accessCookie), refresh: cookie(rec, refreshCookie), rec: rec}

@@ -62,6 +62,7 @@ definitions:
         type: string
     required:
     - code
+    - request_id
     - status
     - title
     - type
@@ -115,6 +116,8 @@ definitions:
         type: string
       platform_roles:
         items:
+          enum:
+          - admin
           type: string
         type: array
     required:
@@ -162,6 +165,7 @@ paths:
         type: string
       produces:
       - application/json
+      - application/problem+json
       responses:
         "302":
           description: Found
@@ -190,12 +194,14 @@ paths:
         redirects to Google. If sign-in cannot start, redirects to `{APP_URL}/sign-in?error=internal_error`
         instead.
       parameters:
-      - description: Same-origin path to land on after sign-in, such as /queues
+      - description: Same-origin path to land on after sign-in, such as /queues. Missing
+          or unsafe values land on /
         in: query
         name: return_to
         type: string
       produces:
       - application/json
+      - application/problem+json
       responses:
         "302":
           description: Found
@@ -219,10 +225,13 @@ paths:
     post:
       description: Revokes the session named by the access token (Authorization header
         or `__Host-qa_at` cookie), or by the `__Secure-qa_rt` cookie when the access
-        token has expired, and clears both cookies. Works with no credentials too.
-        Requests that rely on cookies must come from the app's origin.
+        cookie has expired, and clears both cookies. Returns 401 `unauthenticated`
+        when neither credential is present or valid; the cookies are cleared then
+        too, so treat it as signed out. Requests that rely on cookies must come from
+        the app's origin.
       produces:
       - application/json
+      - application/problem+json
       responses:
         "204":
           description: No Content
@@ -231,7 +240,7 @@ paths:
               description: Clears __Host-qa_at and __Secure-qa_rt
               type: string
         "401":
-          description: unauthenticated
+          description: 'unauthenticated: no valid access token or refresh cookie'
           schema:
             $ref: '#/definitions/Problem'
         "403":
@@ -266,6 +275,7 @@ paths:
         the cookie, the request must come from the app's origin.
       produces:
       - application/json
+      - application/problem+json
       responses:
         "204":
           description: No Content
@@ -310,6 +320,7 @@ paths:
         the session.'
       produces:
       - application/json
+      - application/problem+json
       responses:
         "200":
           description: OK
@@ -362,9 +373,13 @@ paths:
   /me:
     get:
       description: Needs an access token (Authorization header or `__Host-qa_at` cookie).
-        On `token_expired`, call /auth/refresh and retry.
+        On 401 `token_expired` or `unauthenticated`, call /auth/refresh once and retry.
+        Browsers usually see `unauthenticated`, because the access cookie expires
+        with the token; `token_expired` comes back when an expired token is sent in
+        the Authorization header.
       produces:
       - application/json
+      - application/problem+json
       responses:
         "200":
           description: OK

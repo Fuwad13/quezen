@@ -15,7 +15,8 @@
             "get": {
                 "description": "Google's redirect target, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. On failure it redirects to `{APP_URL}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict` or `internal_error`.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "auth"
@@ -74,7 +75,8 @@
             "get": {
                 "description": "Open as a browser navigation, not with fetch. Sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. If sign-in cannot start, redirects to `{APP_URL}/sign-in?error=internal_error` instead.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "auth"
@@ -83,7 +85,7 @@
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Same-origin path to land on after sign-in, such as /queues",
+                        "description": "Same-origin path to land on after sign-in, such as /queues. Missing or unsafe values land on /",
                         "name": "return_to",
                         "in": "query"
                     }
@@ -120,9 +122,10 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Revokes the session named by the access token (Authorization header or `__Host-qa_at` cookie), or by the `__Secure-qa_rt` cookie when the access token has expired, and clears both cookies. Works with no credentials too. Requests that rely on cookies must come from the app's origin.",
+                "description": "Revokes the session named by the access token (Authorization header or `__Host-qa_at` cookie), or by the `__Secure-qa_rt` cookie when the access cookie has expired, and clears both cookies. Returns 401 `unauthenticated` when neither credential is present or valid; the cookies are cleared then too, so treat it as signed out. Requests that rely on cookies must come from the app's origin.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "auth"
@@ -139,7 +142,7 @@
                         }
                     },
                     "401": {
-                        "description": "unauthenticated",
+                        "description": "unauthenticated: no valid access token or refresh cookie",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -186,7 +189,8 @@
                 ],
                 "description": "Revokes all of the user's sessions and clears this device's cookies. Needs an access token (Authorization header or `__Host-qa_at` cookie); with the cookie, the request must come from the app's origin.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "auth"
@@ -245,7 +249,8 @@
             "post": {
                 "description": "Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh cookies. Send it with credentials from the app's origin: the Origin header must match APP_URL. Each refresh token works once; reusing an old one ends the session.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "auth"
@@ -330,9 +335,10 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Needs an access token (Authorization header or `__Host-qa_at` cookie). On `token_expired`, call /auth/refresh and retry.",
+                "description": "Needs an access token (Authorization header or `__Host-qa_at` cookie). On 401 `token_expired` or `unauthenticated`, call /auth/refresh once and retry. Browsers usually see `unauthenticated`, because the access cookie expires with the token; `token_expired` comes back when an expired token is sent in the Authorization header.",
                 "produces": [
-                    "application/json"
+                    "application/json",
+                    "application/problem+json"
                 ],
                 "tags": [
                     "account"
@@ -452,6 +458,7 @@
             "type": "object",
             "required": [
                 "code",
+                "request_id",
                 "status",
                 "title",
                 "type"
@@ -573,7 +580,10 @@
                 "platform_roles": {
                     "type": "array",
                     "items": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": [
+                            "admin"
+                        ]
                     }
                 }
             }
