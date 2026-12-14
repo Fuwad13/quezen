@@ -27,7 +27,7 @@ const (
 	reasonRefreshReuse    = "refresh_reuse"
 	reasonAccountDisabled = "account_disabled"
 	signInFlowTTL         = 10 * time.Minute
-	defaultReturnTo       = "/dashboard"
+	defaultReturnTo       = "/"
 	maxReturnToLen        = 512
 	maxCodeLen            = 2048
 	maxStateLen           = 256
