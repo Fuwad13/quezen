@@ -7,7 +7,7 @@ This is the backend: a Go REST API with JWT auth, PostgreSQL and an optional Red
 **Stack**
 
 - [chi](https://github.com/go-chi/chi) router and [go-chi/cors](https://github.com/go-chi/cors)
-- PostgreSQL 18 with [pgx](https://github.com/jackc/pgx) (pgxpool)
+- PostgreSQL 17 with [pgx](https://github.com/jackc/pgx) (pgxpool)
 - [sqlc](https://sqlc.dev) for queries, [Goose](https://github.com/pressly/goose) for migrations
 - Redis via [go-redis](https://github.com/redis/go-redis) (optional)
 - [Zap](https://github.com/uber-go/zap) logging
