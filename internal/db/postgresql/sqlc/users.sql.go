@@ -7,66 +7,81 @@ package repo
 
 import (
 	"context"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const countUsers = `-- name: CountUsers :one
-SELECT
-  count(*)
-FROM
-  "user"
-`
-
-func (q *Queries) CountUsers(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countUsers)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createUser = `-- name: CreateUser :one
 INSERT INTO
-  "user" (id, username, email, password_hash)
+    app_user (id, email, display_name, avatar_url)
 VALUES
-  ($1, $2, $3, $4)
+    ($1, $2, $3, $4)
 RETURNING
-  id,
-  username,
-  email,
-  created_at,
-  updated_at
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
 `
 
 type CreateUserParams struct {
-	ID           uuid.UUID   `json:"id"`
-	Username     string      `json:"username"`
-	Email        string      `json:"email"`
-	PasswordHash pgtype.Text `json:"password_hash"`
+	ID          uuid.UUID   `json:"id"`
+	Email       string      `json:"email"`
+	DisplayName string      `json:"display_name"`
+	AvatarUrl   pgtype.Text `json:"avatar_url"`
 }
 
-type CreateUserRow struct {
-	ID        uuid.UUID `json:"id"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateUserRow, error) {
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error) {
 	row := q.db.QueryRow(ctx, createUser,
 		arg.ID,
-		arg.Username,
 		arg.Email,
-		arg.PasswordHash,
+		arg.DisplayName,
+		arg.AvatarUrl,
 	)
-	var i CreateUserRow
+	var i AppUser
 	err := row.Scan(
 		&i.ID,
-		&i.Username,
 		&i.Email,
+		&i.DisplayName,
+		&i.AvatarUrl,
+		&i.Status,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getUserByEmail = `-- name: GetUserByEmail :one
+SELECT
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
+FROM
+    app_user
+WHERE
+    lower(email) = lower($1)
+`
+
+func (q *Queries) GetUserByEmail(ctx context.Context, lower string) (AppUser, error) {
+	row := q.db.QueryRow(ctx, getUserByEmail, lower)
+	var i AppUser
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.DisplayName,
+		&i.AvatarUrl,
+		&i.Status,
+		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -75,119 +90,71 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (CreateU
 
 const getUserByID = `-- name: GetUserByID :one
 SELECT
-  id,
-  username,
-  email,
-  created_at,
-  updated_at
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
 FROM
-  "user"
+    app_user
 WHERE
-  id = $1
-LIMIT
-  1
+    id = $1
 `
 
-type GetUserByIDRow struct {
-	ID        uuid.UUID `json:"id"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (GetUserByIDRow, error) {
+func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error) {
 	row := q.db.QueryRow(ctx, getUserByID, id)
-	var i GetUserByIDRow
+	var i AppUser
 	err := row.Scan(
 		&i.ID,
-		&i.Username,
 		&i.Email,
+		&i.DisplayName,
+		&i.AvatarUrl,
+		&i.Status,
+		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
 }
 
-const getUserForLoginByEmail = `-- name: GetUserForLoginByEmail :one
-SELECT
-  id, username, email, password_hash, created_at, updated_at
-FROM
-  "user"
+const updateUserDisplayName = `-- name: UpdateUserDisplayName :one
+UPDATE app_user
+SET
+    display_name = $2,
+    updated_at = now()
 WHERE
-  email = $1
-LIMIT
-  1
+    id = $1
+RETURNING
+    id,
+    email,
+    display_name,
+    avatar_url,
+    status,
+    last_login_at,
+    created_at,
+    updated_at
 `
 
-// Includes password_hash. Use only in the auth flow.
-func (q *Queries) GetUserForLoginByEmail(ctx context.Context, email string) (User, error) {
-	row := q.db.QueryRow(ctx, getUserForLoginByEmail, email)
-	var i User
+type UpdateUserDisplayNameParams struct {
+	ID          uuid.UUID `json:"id"`
+	DisplayName string    `json:"display_name"`
+}
+
+func (q *Queries) UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error) {
+	row := q.db.QueryRow(ctx, updateUserDisplayName, arg.ID, arg.DisplayName)
+	var i AppUser
 	err := row.Scan(
 		&i.ID,
-		&i.Username,
 		&i.Email,
-		&i.PasswordHash,
+		&i.DisplayName,
+		&i.AvatarUrl,
+		&i.Status,
+		&i.LastLoginAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const listUsers = `-- name: ListUsers :many
-SELECT
-  id,
-  username,
-  email,
-  created_at,
-  updated_at
-FROM
-  "user"
-ORDER BY
-  created_at DESC,
-  id DESC
-LIMIT
-  $1
-OFFSET
-  $2
-`
-
-type ListUsersParams struct {
-	Limit  int32 `json:"limit"`
-	Offset int32 `json:"offset"`
-}
-
-type ListUsersRow struct {
-	ID        uuid.UUID `json:"id"`
-	Username  string    `json:"username"`
-	Email     string    `json:"email"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
-
-func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
-	rows, err := q.db.Query(ctx, listUsers, arg.Limit, arg.Offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListUsersRow
-	for rows.Next() {
-		var i ListUsersRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Username,
-			&i.Email,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }

@@ -33,7 +33,7 @@ func (f fakeAuthenticator) AuthenticateToken(_ context.Context, token string) (a
 }
 
 func TestJWTAuthMiddleware(t *testing.T) {
-	user := auth.AuthenticatedUser{ID: uuid.Must(uuid.NewV7()), Username: "jane"}
+	user := auth.AuthenticatedUser{ID: uuid.Must(uuid.NewV7()), DisplayName: "Jane"}
 
 	tests := []struct {
 		name       string
