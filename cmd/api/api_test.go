@@ -27,7 +27,7 @@ func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 
 	var rec *httptest.ResponseRecorder
 	for range 2 {
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/swagger/doc.json", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/docs/doc.json", nil)
 		req.Header.Set("Origin", "http://example.com")
 		rec = httptest.NewRecorder()
 		app.mux.ServeHTTP(rec, req)

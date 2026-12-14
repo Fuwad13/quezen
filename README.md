@@ -43,7 +43,23 @@ curl localhost:8080/api/v1/health
 # {"status":"ok"}
 ```
 
-Open the Swagger UI at <http://localhost:8080/api/v1/swagger/>.
+Open the Swagger UI at <http://localhost:8080/api/v1/docs>. The spec is at `/api/v1/docs/doc.json`.
+
+### Errors
+
+Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem, sent as `application/problem+json`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Sign in again",
+  "status": 401,
+  "code": "refresh_invalid",
+  "request_id": "host/abc123-000024"
+}
+```
+
+Clients branch on `code`, never on `title`. Validation errors (`422 validation_failed`) add `errors`, a list of `{pointer, code, message}` such as `{"pointer": "/name", "code": "too_short"}`. Other codes that any route can return are `rate_limited` (429, with `Retry-After`), `timeout` (503) and `internal_error` (500).
 
 ### Endpoints
 
@@ -51,7 +67,7 @@ Open the Swagger UI at <http://localhost:8080/api/v1/swagger/>.
 | ------ | ------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------- |
 | `GET`  | `/api/v1/health`               | –                 | Liveness: the process is up                                                                              |
 | `GET`  | `/api/v1/ready`                | –                 | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency                   |
-| `GET`  | `/api/v1/swagger/*`            | –                 | Swagger UI                                                                                               |
+| `GET`  | `/api/v1/docs`                 | –                 | Swagger UI; the spec is at `/api/v1/docs/doc.json`                                                       |
 | `GET`  | `/api/v1/auth/google/start`    | –                 | Redirect to Google sign-in (PKCE, state, nonce); `return_to` is a same-origin path                       |
 | `GET`  | `/api/v1/auth/google/callback` | –                 | Google redirect target; sets the token cookies and redirects into the app, or to `/sign-in?error={code}` |
 | `POST` | `/api/v1/auth/refresh`         | refresh cookie    | Rotate the refresh token and issue a new access token; a reused token ends the session                   |
@@ -139,7 +155,7 @@ Follow these steps for a new feature, say `projects`.
 
 6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/auth_test.go` and `fakes_test.go`.
 
-7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `auth.PrincipalFromContext` to get the signed-in user.
+7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and writes them with `httpx.WriteProblem` (see Errors below), and logs unknown ones with the request ID. Add swag annotations above each handler, including an `@Failure` line for every status it can return with its `code` values as the description (see `internal/auth/handler.go`). Give response types a schema name with `//@name`, and mark nullable fields with `extensions:"x-nullable"`. Use `auth.PrincipalFromContext` to get the signed-in user.
 
 8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
 
@@ -166,7 +182,7 @@ Follow these steps for a new feature, say `projects`.
    make gen-docs
    ```
 
-Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with your change. Never edit them by hand; change the SQL or the annotations and regenerate.
+Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with your change. Never edit them by hand; change the SQL or the annotations and regenerate. CI regenerates `docs/` and fails if it differs from what is committed.
 
 ## Configuration
 

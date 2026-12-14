@@ -51,24 +51,28 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 type tokenRefreshResponse struct {
-	AccessExpiresAt  time.Time `json:"access_expires_at"`
-	SessionExpiresAt time.Time `json:"session_expires_at"`
-}
+	AccessExpiresAt  time.Time `json:"access_expires_at" format:"date-time"`
+	SessionExpiresAt time.Time `json:"session_expires_at" format:"date-time"`
+} //@name TokenRefresh
 
 type userResponse struct {
-	ID            uuid.UUID `json:"id"`
-	Email         string    `json:"email"`
+	ID            uuid.UUID `json:"id" format:"uuid"`
+	Email         string    `json:"email" format:"email"`
 	DisplayName   string    `json:"display_name"`
-	AvatarURL     *string   `json:"avatar_url"`
+	AvatarURL     *string   `json:"avatar_url" format:"uri" extensions:"x-nullable"`
 	PlatformRoles []string  `json:"platform_roles"`
-	CreatedAt     time.Time `json:"created_at"`
-}
+	CreatedAt     time.Time `json:"created_at" format:"date-time"`
+} //@name User
 
 // @Summary		Start Google sign-in
-// @Description	Sets an encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google.
+// @Description	Open as a browser navigation, not with fetch. Sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. If sign-in cannot start, redirects to `{APP_URL}/sign-in?error=internal_error` instead.
 // @Tags			auth
-// @Param			return_to	query	string	false	"Same-origin path to land on after sign-in"
+// @Produce		json
+// @Param			return_to	query	string	false	"Same-origin path to land on after sign-in, such as /queues"
 // @Success		302
+// @Header			302	{string}	Location		"Google's authorization URL, or the app's sign-in page on error"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
 // @Router			/auth/google/start [get]
 func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 	authURL, sealed, err := h.svc.StartGoogle(r.URL.Query().Get("return_to"))
@@ -83,12 +87,17 @@ func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Google sign-in callback
-// @Description	Checks state, exchanges the code with the PKCE verifier, verifies the ID token, then signs the user in and redirects into the app. Errors redirect to /sign-in?error={code}.
+// @Description	Google's redirect target, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. On failure it redirects to `{APP_URL}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict` or `internal_error`.
 // @Tags			auth
+// @Produce		json
 // @Param			code	query	string	false	"Authorization code"
 // @Param			state	query	string	false	"State"
 // @Param			error	query	string	false	"Error from Google"
 // @Success		302
+// @Header			302	{string}	Location		"The app page to land on, or its sign-in page with ?error={code}"
+// @Header			302	{string}	Set-Cookie		"On success, __Host-qa_at and __Secure-qa_rt"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
 // @Router			/auth/google/callback [get]
 func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	var sealed string
@@ -115,12 +124,17 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Refresh tokens
-// @Description	Swaps the refresh-token cookie for new access and refresh cookies. Reusing an old refresh token ends the session.
+// @Description	Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh cookies. Send it with credentials from the app's origin: the Origin header must match APP_URL. Each refresh token works once; reusing an old one ends the session.
 // @Tags			auth
 // @Produce		json
 // @Success		200	{object}	tokenRefreshResponse
-// @Failure		401	{object}	httpx.Problem
-// @Failure		403	{object}	httpx.Problem
+// @Header			200	{string}	Set-Cookie		"New __Host-qa_at and __Secure-qa_rt"
+// @Failure		401	{object}	httpx.Problem	"refresh_invalid or account_disabled; both cookies are cleared"
+// @Failure		403	{object}	httpx.Problem	"origin_mismatch"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
+// @Failure		500	{object}	httpx.Problem	"internal_error"
+// @Failure		503	{object}	httpx.Problem	"timeout"
 // @Router			/auth/refresh [post]
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	if !h.sameOrigin(r) {
@@ -158,12 +172,18 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Sign out this device
-// @Description	Revokes the session named by the access token, or by the refresh-token cookie when the access token has expired, and clears both cookies.
+// @Description	Revokes the session named by the access token (Authorization header or `__Host-qa_at` cookie), or by the `__Secure-qa_rt` cookie when the access token has expired, and clears both cookies. Works with no credentials too. Requests that rely on cookies must come from the app's origin.
 // @Tags			auth
 // @Security		BearerAuth
+// @Produce		json
 // @Success		204
-// @Failure		401	{object}	httpx.Problem
-// @Failure		403	{object}	httpx.Problem
+// @Header			204	{string}	Set-Cookie		"Clears __Host-qa_at and __Secure-qa_rt"
+// @Failure		401	{object}	httpx.Problem	"unauthenticated"
+// @Failure		403	{object}	httpx.Problem	"origin_mismatch"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
+// @Failure		500	{object}	httpx.Problem	"internal_error"
+// @Failure		503	{object}	httpx.Problem	"timeout"
 // @Router			/auth/logout [post]
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	access, fromCookie, ok := accessTokenFrom(r)
@@ -195,12 +215,18 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Sign out every device
-// @Description	Revokes all of the user's sessions and clears this device's cookies.
+// @Description	Revokes all of the user's sessions and clears this device's cookies. Needs an access token (Authorization header or `__Host-qa_at` cookie); with the cookie, the request must come from the app's origin.
 // @Tags			auth
 // @Security		BearerAuth
+// @Produce		json
 // @Success		204
-// @Failure		401	{object}	httpx.Problem
-// @Failure		403	{object}	httpx.Problem
+// @Header			204	{string}	Set-Cookie		"Clears __Host-qa_at and __Secure-qa_rt"
+// @Failure		401	{object}	httpx.Problem	"unauthenticated, token_expired or account_disabled"
+// @Failure		403	{object}	httpx.Problem	"origin_mismatch"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
+// @Failure		500	{object}	httpx.Problem	"internal_error"
+// @Failure		503	{object}	httpx.Problem	"timeout"
 // @Router			/auth/logout-all [post]
 func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
@@ -212,13 +238,18 @@ func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// @Summary	The signed-in user
-// @Tags		account
-// @Security	BearerAuth
-// @Produce	json
-// @Success	200	{object}	userResponse
-// @Failure	401	{object}	httpx.Problem
-// @Router		/me [get]
+// @Summary		The signed-in user
+// @Description	Needs an access token (Authorization header or `__Host-qa_at` cookie). On `token_expired`, call /auth/refresh and retry.
+// @Tags			account
+// @Security		BearerAuth
+// @Produce		json
+// @Success		200	{object}	userResponse
+// @Failure		401	{object}	httpx.Problem	"unauthenticated, token_expired or account_disabled"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
+// @Failure		500	{object}	httpx.Problem	"internal_error"
+// @Failure		503	{object}	httpx.Problem	"timeout"
+// @Router			/me [get]
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	p, _ := PrincipalFromContext(r.Context())
 	roles, err := h.svc.PlatformRoles(r.Context(), p.User.ID)
@@ -322,6 +353,10 @@ func (h *Handler) redirectSignInError(w http.ResponseWriter, r *http.Request, co
 
 func (h *Handler) internalError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	h.logger.Errorw(op+" failed", "error", err, "request_id", middleware.GetReqID(r.Context()))
+	if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+		_ = httpx.WriteTimeout(w, r)
+		return
+	}
 	writeProblem(w, r, http.StatusInternalServerError, "internal_error", "Internal server error")
 }
 

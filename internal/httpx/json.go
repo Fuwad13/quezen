@@ -41,54 +41,97 @@ func JSONResponse(w http.ResponseWriter, status int, data any) error {
 	return Write(w, status, &envelope{Data: data})
 }
 
-type ErrorResponse struct {
-	Error string `json:"error"`
-}
-
-type ValidationErrorResponse struct {
-	Error  string            `json:"error"`
-	Fields map[string]string `json:"fields"`
-}
-
-func WriteError(w http.ResponseWriter, status int, message string) error {
-	return Write(w, status, &ErrorResponse{Error: message})
-}
-
 type Problem struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Status    int    `json:"status"`
-	Code      string `json:"code"`
-	RequestID string `json:"request_id,omitempty"`
-}
+	Type      string       `json:"type" example:"about:blank"`
+	Title     string       `json:"title"`
+	Status    int          `json:"status"`
+	Detail    string       `json:"detail,omitempty"`
+	Code      string       `json:"code" enums:"malformed_request,validation_failed,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,rate_limited,timeout,internal_error"`
+	RequestID string       `json:"request_id,omitempty"`
+	Errors    []FieldError `json:"errors,omitempty"`
+} //@name Problem
+
+type FieldError struct {
+	Pointer string `json:"pointer" example:"/name"`
+	Code    string `json:"code" enums:"required,too_short,too_long,out_of_range,invalid_format,unknown_field,not_allowed"`
+	Message string `json:"message,omitempty"`
+} //@name FieldError
 
 func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, title string) error {
+	return writeProblem(w, r, Problem{Status: status, Code: code, Title: title})
+}
+
+func writeProblem(w http.ResponseWriter, r *http.Request, p Problem) error {
+	p.Type = "about:blank"
+	p.RequestID = middleware.GetReqID(r.Context())
 	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	return json.NewEncoder(w).Encode(&Problem{
-		Type:      "about:blank",
-		Title:     title,
-		Status:    status,
-		Code:      code,
-		RequestID: middleware.GetReqID(r.Context()),
+	w.WriteHeader(p.Status)
+	return json.NewEncoder(w).Encode(&p)
+}
+
+func writeMalformed(w http.ResponseWriter, r *http.Request, detail string) error {
+	return writeProblem(w, r, Problem{
+		Status: http.StatusBadRequest,
+		Code:   "malformed_request",
+		Title:  "Malformed request body",
+		Detail: detail,
 	})
 }
 
-func WriteValidationErrors(w http.ResponseWriter, err error) error {
+func writeValidationFailed(w http.ResponseWriter, r *http.Request, errs []FieldError) error {
+	return writeProblem(w, r, Problem{
+		Status: http.StatusUnprocessableEntity,
+		Code:   "validation_failed",
+		Title:  "Validation failed",
+		Errors: errs,
+	})
+}
+
+func writeValidationErrors(w http.ResponseWriter, r *http.Request, err error) error {
 	var valErrs validator.ValidationErrors
 	if !errors.As(err, &valErrs) {
-		return WriteError(w, http.StatusBadRequest, "invalid request payload")
+		return writeMalformed(w, r, "invalid request payload")
 	}
 
-	fieldErrors := make(map[string]string, len(valErrs))
+	fieldErrors := make([]FieldError, 0, len(valErrs))
 	for _, e := range valErrs {
-		fieldErrors[e.Field()] = formatValidationError(e)
+		fieldErrors = append(fieldErrors, FieldError{
+			Pointer: fieldPointer(e.Namespace()),
+			Code:    fieldErrorCode(e),
+			Message: formatValidationError(e),
+		})
 	}
+	return writeValidationFailed(w, r, fieldErrors)
+}
 
-	return Write(w, http.StatusUnprocessableEntity, &ValidationErrorResponse{
-		Error:  "validation failed",
-		Fields: fieldErrors,
-	})
+func fieldPointer(namespace string) string {
+	_, path, found := strings.Cut(namespace, ".")
+	if !found {
+		path = namespace
+	}
+	path = strings.NewReplacer("[", ".", "]", "").Replace(path)
+	return "/" + strings.ReplaceAll(path, ".", "/")
+}
+
+func fieldErrorCode(e validator.FieldError) string {
+	switch e.Tag() {
+	case "required":
+		return "required"
+	case "oneof":
+		return "not_allowed"
+	case "min", "max", "gte", "lte", "gt", "lt", "len":
+		switch e.Kind() {
+		case reflect.String, reflect.Slice, reflect.Map, reflect.Array:
+			if e.Tag() == "max" || e.Tag() == "lte" || e.Tag() == "lt" {
+				return "too_long"
+			}
+			return "too_short"
+		default:
+			return "out_of_range"
+		}
+	default:
+		return "invalid_format"
+	}
 }
 
 func Read(w http.ResponseWriter, r *http.Request, data any) error {
@@ -110,12 +153,20 @@ func Read(w http.ResponseWriter, r *http.Request, data any) error {
 
 func ReadAndValidate[T any](w http.ResponseWriter, r *http.Request, v *validator.Validate, dst *T) bool {
 	if err := Read(w, r, dst); err != nil {
-		_ = WriteError(w, http.StatusBadRequest, decodeErrorMessage(err))
+		if field, ok := unknownField(err); ok {
+			_ = writeValidationFailed(w, r, []FieldError{{
+				Pointer: "/" + field,
+				Code:    "unknown_field",
+				Message: "is not allowed",
+			}})
+			return false
+		}
+		_ = writeMalformed(w, r, decodeErrorMessage(err))
 		return false
 	}
 
 	if err := v.Struct(dst); err != nil {
-		_ = WriteValidationErrors(w, err)
+		_ = writeValidationErrors(w, r, err)
 		return false
 	}
 
@@ -153,6 +204,14 @@ func formatValidationError(e validator.FieldError) string {
 	}
 }
 
+func unknownField(err error) (string, bool) {
+	field, ok := strings.CutPrefix(err.Error(), "json: unknown field ")
+	if !ok {
+		return "", false
+	}
+	return strings.Trim(field, `"`), true
+}
+
 func decodeErrorMessage(err error) string {
 	var syntaxErr *json.SyntaxError
 	var unmarshalTypeErr *json.UnmarshalTypeError
@@ -163,9 +222,6 @@ func decodeErrorMessage(err error) string {
 		return fmt.Sprintf("malformed JSON at position %d", syntaxErr.Offset)
 	case errors.As(err, &unmarshalTypeErr):
 		return fmt.Sprintf("invalid type for field %q (expected %s)", unmarshalTypeErr.Field, unmarshalTypeErr.Type)
-	case strings.HasPrefix(err.Error(), "json: unknown field "):
-		field := strings.TrimPrefix(err.Error(), "json: unknown field ")
-		return fmt.Sprintf("unknown field %s", field)
 	case errors.Is(err, io.EOF):
 		return "request body must not be empty"
 	case errors.As(err, &maxBytesErr):

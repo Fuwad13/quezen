@@ -1,9 +1,12 @@
 package httpx
 
 import (
+	"context"
+	"errors"
 	"math"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -27,10 +30,55 @@ func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger
 			}
 			if !allow {
 				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
-				_ = WriteError(w, http.StatusTooManyRequests, "Too many requests")
+				_ = WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "Too many requests")
 				return
 			}
 			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func Timeout(d time.Duration) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), d)
+			defer cancel()
+
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			next.ServeHTTP(ww, r.WithContext(ctx))
+			if ww.Status() == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				_ = WriteTimeout(ww, r)
+			}
+		})
+	}
+}
+
+func WriteTimeout(w http.ResponseWriter, r *http.Request) error {
+	return WriteProblem(w, r, http.StatusServiceUnavailable, "timeout", "Request timed out")
+}
+
+func Recoverer(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+			defer func() {
+				rec := recover()
+				if rec == nil {
+					return
+				}
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
+				logger.Errorw("panic",
+					"panic", rec,
+					"stack", string(debug.Stack()),
+					"request_id", middleware.GetReqID(r.Context()),
+				)
+				if ww.Status() == 0 && r.Header.Get("Connection") != "Upgrade" {
+					_ = WriteProblem(ww, r, http.StatusInternalServerError, "internal_error", "Internal server error")
+				}
+			}()
+			next.ServeHTTP(ww, r)
 		})
 	}
 }

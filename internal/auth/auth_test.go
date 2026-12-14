@@ -1,10 +1,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -747,5 +749,29 @@ func TestProfileShaping(t *testing.T) {
 	}
 	if userAgentText("").Valid {
 		t.Error("empty user agent stored")
+	}
+}
+
+func TestInternalErrorAnswersTimeoutAfterDeadline(t *testing.T) {
+	h := &Handler{logger: zap.NewNop().Sugar()}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+
+	rec := httptest.NewRecorder()
+	h.internalError(rec, httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx), "op", context.DeadlineExceeded)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	if code := problemCode(t, rec); code != "timeout" {
+		t.Fatalf("code = %q, want timeout", code)
+	}
+
+	rec = httptest.NewRecorder()
+	h.internalError(rec, httptest.NewRequest(http.MethodGet, "/", nil), "op", errors.New("boom"))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if code := problemCode(t, rec); code != "internal_error" {
+		t.Fatalf("code = %q, want internal_error", code)
 	}
 }

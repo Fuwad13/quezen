@@ -34,7 +34,7 @@ gen-sql:
 
 .PHONY: gen-docs
 gen-docs:
-	@swag init -g cmd/api/main.go -d . && swag fmt
+	@swag init -g cmd/api/main.go -d . --requiredByDefault && swag fmt
 
 .PHONY: db-up
 db-up:

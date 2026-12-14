@@ -32,13 +32,13 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 type healthResponse struct {
-	Status string `json:"status" example:"ok"`
-}
+	Status string `json:"status" enums:"ok"`
+} //@name Health
 
 type readyResponse struct {
-	Status string            `json:"status" example:"ok"`
-	Checks map[string]string `json:"checks"`
-}
+	Status string            `json:"status" enums:"ok,unavailable"`
+	Checks map[string]string `json:"checks" example:"postgres:ok,redis:ok"`
+} //@name Ready
 
 // @Summary		Liveness check
 // @Description	Reports that the process is up. Does not check dependencies.
@@ -51,7 +51,7 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Readiness check
-// @Description	Pings PostgreSQL, and Redis when enabled. Returns 503 naming the failing dependency.
+// @Description	Pings PostgreSQL, and Redis when enabled. Each check is `ok` or `unavailable`; any `unavailable` check makes the status `unavailable` with a 503.
 // @Tags			health
 // @Produce		json
 // @Success		200	{object}	readyResponse

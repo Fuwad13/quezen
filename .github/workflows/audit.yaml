@@ -32,5 +32,13 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
+      - name: Install swag
+        run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
+
+      - name: Check Swagger docs are up to date
+        run: |
+          make gen-docs
+          git diff --exit-code
+
       - name: Run Tests
         run: go test -race ./...

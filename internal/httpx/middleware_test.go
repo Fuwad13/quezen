@@ -29,6 +29,78 @@ func TestRateLimiterMiddlewareRetryAfter(t *testing.T) {
 	if err != nil || secs < 1 || secs > 60 {
 		t.Fatalf("Retry-After = %q, want whole seconds in [1, 60]", rec.Header().Get("Retry-After"))
 	}
+	if p := decodeProblem(t, rec); p.Code != "rate_limited" || p.Status != http.StatusTooManyRequests {
+		t.Fatalf("problem = %+v, want rate_limited 429", p)
+	}
+}
+
+func TestTimeoutWritesProblemWhenHandlerWroteNothing(t *testing.T) {
+	h := Timeout(time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", rec.Code)
+	}
+	if p := decodeProblem(t, rec); p.Code != "timeout" {
+		t.Fatalf("code = %q, want timeout", p.Code)
+	}
+}
+
+func TestTimeoutKeepsHandlerResponse(t *testing.T) {
+	h := Timeout(time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+		w.WriteHeader(http.StatusTeapot)
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusTeapot || rec.Body.Len() != 0 {
+		t.Fatalf("status = %d, body = %q, want 418 with no body", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRecovererWritesProblem(t *testing.T) {
+	h := Recoverer(zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	if p := decodeProblem(t, rec); p.Code != "internal_error" {
+		t.Fatalf("code = %q, want internal_error", p.Code)
+	}
+}
+
+func TestRecovererKeepsStartedResponse(t *testing.T) {
+	h := Recoverer(zap.NewNop().Sugar())(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		panic("boom")
+	}))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusAccepted || rec.Body.Len() != 0 {
+		t.Fatalf("status = %d, body = %q, want 202 with no body", rec.Code, rec.Body.String())
+	}
+}
+
+func TestRecovererRepanicsAbortHandler(t *testing.T) {
+	h := Recoverer(zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+
+	defer func() {
+		if rec := recover(); rec != http.ErrAbortHandler {
+			t.Fatalf("recovered %v, want http.ErrAbortHandler", rec)
+		}
+	}()
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 }
 
 func TestRequestLoggerAllowsClearingWriteDeadline(t *testing.T) {

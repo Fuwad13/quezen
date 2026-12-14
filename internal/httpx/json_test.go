@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,13 +46,24 @@ func TestRead(t *testing.T) {
 	}
 }
 
-func TestReadAndValidateDecodeErrors(t *testing.T) {
+func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) Problem {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("content type = %q, want application/problem+json", ct)
+	}
+	var p Problem
+	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	return p
+}
+
+func TestReadAndValidateMalformed(t *testing.T) {
 	tests := []struct {
-		name    string
-		body    string
-		wantMsg string
+		name       string
+		body       string
+		wantDetail string
 	}{
-		{"unknown field", `{"name":"jane","extra":1}`, `unknown field "extra"`},
 		{"trailing object", `{"name":"jane"}{}`, "body must contain only a single JSON object"},
 		{"empty body", ``, "request body must not be empty"},
 		{"oversized body", `{"name":"` + strings.Repeat("a", maxBodyBytes) + `"}`, "request body must not exceed 1MB"},
@@ -67,14 +79,27 @@ func TestReadAndValidateDecodeErrors(t *testing.T) {
 			if rec.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
 			}
-			var resp ErrorResponse
-			if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
-			if resp.Error != tt.wantMsg {
-				t.Fatalf("error = %q, want %q", resp.Error, tt.wantMsg)
+			p := decodeProblem(t, rec)
+			if p.Code != "malformed_request" || p.Detail != tt.wantDetail {
+				t.Fatalf("code = %q, detail = %q, want malformed_request, %q", p.Code, p.Detail, tt.wantDetail)
 			}
 		})
+	}
+}
+
+func TestReadAndValidateUnknownField(t *testing.T) {
+	rec := httptest.NewRecorder()
+	var dst payload
+	if ReadAndValidate(rec, newRequest(`{"name":"jane","extra":1}`), NewValidator(), &dst) {
+		t.Fatal("ReadAndValidate() = true, want false")
+	}
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnprocessableEntity)
+	}
+	p := decodeProblem(t, rec)
+	want := []FieldError{{Pointer: "/extra", Code: "unknown_field", Message: "is not allowed"}}
+	if p.Code != "validation_failed" || !reflect.DeepEqual(p.Errors, want) {
+		t.Fatalf("code = %q, errors = %+v, want validation_failed, %+v", p.Code, p.Errors, want)
 	}
 }
 
@@ -88,20 +113,25 @@ func TestReadAndValidateFields(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnprocessableEntity)
 	}
 
-	var resp ValidationErrorResponse
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
+	p := decodeProblem(t, rec)
+	want := []FieldError{
+		{Pointer: "/name", Code: "too_short", Message: "must be at least 3 characters"},
+		{Pointer: "/email", Code: "invalid_format", Message: "must be a valid email address"},
 	}
-	want := map[string]string{
-		"name":  "must be at least 3 characters",
-		"email": "must be a valid email address",
+	if p.Code != "validation_failed" || !reflect.DeepEqual(p.Errors, want) {
+		t.Fatalf("code = %q, errors = %+v, want validation_failed, %+v", p.Code, p.Errors, want)
 	}
-	if len(resp.Fields) != len(want) {
-		t.Fatalf("fields = %v, want %v", resp.Fields, want)
+}
+
+func TestFieldPointer(t *testing.T) {
+	tests := map[string]string{
+		"payload.name":           "/name",
+		"payload.items[0].name":  "/items/0/name",
+		"payload.address.street": "/address/street",
 	}
-	for k, v := range want {
-		if resp.Fields[k] != v {
-			t.Errorf("fields[%q] = %q, want %q", k, resp.Fields[k], v)
+	for in, want := range tests {
+		if got := fieldPointer(in); got != want {
+			t.Errorf("fieldPointer(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -133,7 +163,7 @@ func TestWriteProblem(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Problem{Type: "about:blank", Title: "Access token expired", Status: 401, Code: "token_expired", RequestID: "req-1"}
-	if p != want {
+	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("problem = %+v, want %+v", p, want)
 	}
 }
