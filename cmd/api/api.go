@@ -73,7 +73,6 @@ func (app *application) mount() {
 	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies))
 	r.Use(httpx.RequestLogger(app.logger))
 	r.Use(middleware.Recoverer)
-	r.Use(httpx.RateLimiterMiddleware(app.rateLimiter))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -82,6 +81,7 @@ func (app *application) mount() {
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
+	r.Use(httpx.RateLimiterMiddleware(app.rateLimiter))
 
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/health", app.healthHandler)
