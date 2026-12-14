@@ -137,9 +137,9 @@ Follow these steps for a new feature, say `projects`.
 
 5. **Service.** In `internal/projects/service.go`, declare an interface with only the generated query methods the service calls, and pass `repo.New(pool)` to the constructor. For writes that span several queries, use `postgresql.WithTx`. See `internal/auth/service.go`.
 
-6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/service_test.go`.
+6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/auth_test.go` and `fakes_test.go`.
 
-7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
+7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `auth.PrincipalFromContext` to get the signed-in user.
 
 8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
 
@@ -151,15 +151,12 @@ Follow these steps for a new feature, say `projects`.
    }
    ```
 
-   Feature paths live in each feature's `Routes`; `mount()` in `cmd/api/api.go` builds the service and handler and only mounts them, plus the Swagger UI. Mount them inside the request-timeout group. Put routes that need a signed-in user in a group behind `httpx.JWTAuthMiddleware`:
+   Feature paths live in each feature's `Routes`. `cmd/api/main.go` builds the service and handler and passes the handler to `newApplication`; `mount()` in `cmd/api/api.go` only mounts them, inside the request-timeout group. Put routes that need a signed-in user in a group behind the auth handler's `RequireUser`:
 
    ```go
-   authService := auth.NewAuthService(repo.New(app.db), app.jwtAuth)
-   requireAuth := httpx.JWTAuthMiddleware(authService, app.logger)
-
    r.Group(func(r chi.Router) {
-       r.Use(requireAuth)
-       projectHandler.Routes(r)
+       r.Use(app.auth.RequireUser)
+       app.projects.Routes(r)
    })
    ```
 
