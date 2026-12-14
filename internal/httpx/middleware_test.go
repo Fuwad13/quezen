@@ -113,3 +113,23 @@ func TestRateLimiterMiddlewareRetryAfter(t *testing.T) {
 		t.Fatalf("Retry-After = %q, want whole seconds in [1, 60]", rec.Header().Get("Retry-After"))
 	}
 }
+
+func TestRequestLoggerAllowsClearingWriteDeadline(t *testing.T) {
+	errc := make(chan error, 1)
+	h := RequestLogger(zap.NewNop().Sugar())(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		errc <- http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	}))
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	if err := <-errc; err != nil {
+		t.Fatalf("SetWriteDeadline() error = %v", err)
+	}
+}

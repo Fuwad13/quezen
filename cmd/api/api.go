@@ -26,8 +26,13 @@ import (
 )
 
 const (
-	readyTimeout    = 2 * time.Second
-	shutdownTimeout = 5 * time.Second
+	readyTimeout      = 2 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	readHeaderTimeout = 5 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 30 * time.Second
+	idleTimeout       = time.Minute
+	requestTimeout    = 25 * time.Second
 )
 
 type application struct {
@@ -77,12 +82,15 @@ func (app *application) mount() {
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
-	r.Use(middleware.Timeout(60 * time.Second))
 
 	r.Route("/v1", func(r chi.Router) {
 		r.Get("/health", app.healthHandler)
 		r.Get("/ready", app.readyHandler)
 		r.Get("/swagger/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
+
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(requestTimeout))
+		})
 	})
 
 	app.mux = r
@@ -96,11 +104,12 @@ func (app *application) run() error {
 	docs.SwaggerInfo.BasePath = "/v1"
 
 	srv := &http.Server{
-		Addr:         cfg.Addr,
-		Handler:      app.mux,
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 30 * time.Second,
-		IdleTimeout:  time.Minute,
+		Addr:              cfg.Addr,
+		Handler:           app.mux,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 
 	shutdown := make(chan error, 1)
