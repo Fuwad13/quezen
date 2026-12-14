@@ -18,16 +18,16 @@ const (
 	testIssuer   = "test-iss"
 )
 
-type fakeStore struct {
+type fakeUsers struct {
 	getUserByID func(uuid.UUID) (repo.AppUser, error)
 }
 
-func (f *fakeStore) GetUserByID(_ context.Context, id uuid.UUID) (repo.AppUser, error) {
+func (f *fakeUsers) GetUserByID(_ context.Context, id uuid.UUID) (repo.AppUser, error) {
 	return f.getUserByID(id)
 }
 
-func newTestService(store Store) *AuthService {
-	return NewAuthService(store, NewJWTAuthenticator(testSecret, testAudience, testIssuer, time.Hour))
+func newTestService(users userGetter) *AuthService {
+	return NewAuthService(users, NewJWTAuthenticator(testSecret, testAudience, testIssuer, time.Hour))
 }
 
 func signToken(t *testing.T, method jwt.SigningMethod, claims jwt.RegisteredClaims) string {
@@ -41,7 +41,7 @@ func signToken(t *testing.T, method jwt.SigningMethod, claims jwt.RegisteredClai
 
 func TestAuthenticateToken(t *testing.T) {
 	userID := uuid.Must(uuid.NewV7())
-	svc := newTestService(&fakeStore{
+	svc := newTestService(&fakeUsers{
 		getUserByID: func(id uuid.UUID) (repo.AppUser, error) {
 			if id != userID {
 				return repo.AppUser{}, pgx.ErrNoRows
@@ -116,7 +116,7 @@ func TestAuthenticateToken(t *testing.T) {
 }
 
 func TestAuthenticateTokenNoneAlgorithm(t *testing.T) {
-	svc := newTestService(&fakeStore{})
+	svc := newTestService(&fakeUsers{})
 	token, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.RegisteredClaims{
 		Subject:   uuid.Must(uuid.NewV7()).String(),
 		Audience:  jwt.ClaimStrings{testAudience},

@@ -5,17 +5,24 @@ import (
 	"errors"
 	"fmt"
 
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
+type userGetter interface {
+	GetUserByID(ctx context.Context, id uuid.UUID) (repo.AppUser, error)
+}
+
+var _ userGetter = (*repo.Queries)(nil)
+
 type AuthService struct {
-	store   Store
+	users   userGetter
 	jwtAuth *JWTAuthenticator
 }
 
-func NewAuthService(store Store, jwtAuth *JWTAuthenticator) *AuthService {
-	return &AuthService{store: store, jwtAuth: jwtAuth}
+func NewAuthService(users userGetter, jwtAuth *JWTAuthenticator) *AuthService {
+	return &AuthService{users: users, jwtAuth: jwtAuth}
 }
 
 func (s *AuthService) AuthenticateToken(ctx context.Context, token string) (AuthenticatedUser, error) {
@@ -29,7 +36,7 @@ func (s *AuthService) AuthenticateToken(ctx context.Context, token string) (Auth
 		return AuthenticatedUser{}, ErrInvalidTokenUserID
 	}
 
-	user, err := s.store.GetUserByID(ctx, userID)
+	user, err := s.users.GetUserByID(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AuthenticatedUser{}, ErrUserNotFound
 	}

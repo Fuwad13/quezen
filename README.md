@@ -94,8 +94,7 @@ Each feature package follows the same layout:
 
 - `dto.go`: request and response types and the mapping from database rows.
 - `errors.go`: sentinel errors the service returns.
-- `repository.go`: a `Store` interface and a repository that implements it with sqlc queries.
-- `service.go`: business logic. It depends on the `Store` interface, so tests use a fake.
+- `service.go`: business logic. It declares the small interface of queries it needs, which `*repo.Queries` satisfies, so tests use a fake. There is no repository layer.
 - `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
 
 ## Adding a feature
@@ -131,9 +130,9 @@ Follow these steps for a new feature, say `projects`.
 
    This writes the methods and row types to `internal/db/postgresql/sqlc/` (package `repo`).
 
-5. **Repository.** In `internal/projects/repository.go`, define the `Store` interface the service needs and a repository that implements it by calling the generated queries. See `internal/users/repository.go`.
+5. **Service.** In `internal/projects/service.go`, declare an interface with only the generated query methods the service calls, and pass `repo.New(pool)` to the constructor. For writes that span several queries, use `postgresql.WithTx`. See `internal/auth/service.go`.
 
-6. **Service.** In `service.go`, write the logic against `Store`. Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake `Store`, as in `internal/users/service_test.go`.
+6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/service_test.go`.
 
 7. **Handler.** In `handler.go`, decode and validate input with `jsonx.ReadAndValidate`, call the service, and write the result with `jsonx.Write`. Send every service error through `handleError`, which maps known errors to status codes and logs unknown ones with the request ID. Add swag annotations above each handler (see `internal/health/handler.go`). Use `httpx.UserFromContext` to get the signed-in user.
 
