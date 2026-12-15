@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/origin"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
@@ -31,11 +30,11 @@ const (
 
 type Handler struct {
 	svc     *Service
-	origins *origin.Set
+	origins *httpx.Origins
 	logger  *zap.SugaredLogger
 }
 
-func NewHandler(svc *Service, origins *origin.Set, logger *zap.SugaredLogger) *Handler {
+func NewHandler(svc *Service, origins *httpx.Origins, logger *zap.SugaredLogger) *Handler {
 	return &Handler{svc: svc, origins: origins, logger: logger}
 }
 

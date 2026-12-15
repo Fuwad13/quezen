@@ -47,7 +47,6 @@ func TestValidate(t *testing.T) {
 		{"relative redirect", func(c *Config) { c.Google.RedirectURL = "/callback" }, "GOOGLE_REDIRECT_URL"},
 		{"app url with path", func(c *Config) { c.App.AppURL = "http://localhost:3000/app" }, "APP_URL"},
 		{"app url not http", func(c *Config) { c.App.AppURL = "ftp://localhost" }, "APP_URL"},
-		{"extra origin too broad", func(c *Config) { c.App.ExtraOrigins = []string{"https://*.vercel.app"} }, "APP_EXTRA_ORIGINS"},
 		{"proxy secret too short", func(c *Config) { c.App.ProxySecrets = []string{"short"} }, "PROXY_SECRETS"},
 		{"bad env", func(c *Config) { c.App.Env = "staging" }, "ENV"},
 		{"min over max conns", func(c *Config) { c.DB.MinConns = 30 }, "DB_MIN_CONNS"},

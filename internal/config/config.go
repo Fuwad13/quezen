@@ -8,8 +8,6 @@ import (
 	"net/netip"
 	"net/url"
 	"time"
-
-	"github.com/Fuwad13/quezen/internal/origin"
 )
 
 const (
@@ -151,8 +149,8 @@ func (c *Config) Validate() error {
 	if c.DB.MinConns < 0 || c.DB.MinConns > c.DB.MaxConns {
 		errs = append(errs, errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS"))
 	}
-	if _, err := origin.New(c.App.AppURL, c.App.ExtraOrigins); err != nil {
-		errs = append(errs, err)
+	if err := validateOrigin(c.App.AppURL); err != nil {
+		errs = append(errs, fmt.Errorf("APP_URL %w", err))
 	}
 	for _, s := range c.App.ProxySecrets {
 		if len(s) < minProxySecretLen {
@@ -194,6 +192,17 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func validateOrigin(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an http or https origin")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("must be an origin with no path, query or fragment")
+	}
+	return nil
 }
 
 func getEd25519Key(key string, fallback ed25519.PrivateKey) (ed25519.PrivateKey, error) {

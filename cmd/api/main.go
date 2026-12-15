@@ -11,7 +11,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/origin"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
@@ -84,7 +83,7 @@ func main() {
 	if err != nil {
 		logger.Fatalw("unable to set up auth", "error", err)
 	}
-	origins, err := origin.New(cfg.App.AppURL, cfg.App.ExtraOrigins)
+	origins, err := httpx.NewOrigins(cfg.App.AppURL, cfg.App.ExtraOrigins)
 	if err != nil {
 		logger.Fatalw("invalid app origins", "error", err)
 	}

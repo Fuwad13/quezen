@@ -1,8 +1,8 @@
-package origin
+package httpx
 
 import "testing"
 
-func TestNewRejectsUnsafePatterns(t *testing.T) {
+func TestNewOriginsRejectsUnsafePatterns(t *testing.T) {
 	for _, extra := range []string{
 		"https://quezen-web-*-team.vercel.app",
 		"https://*.vercel.app",
@@ -16,12 +16,12 @@ func TestNewRejectsUnsafePatterns(t *testing.T) {
 		"ftp://app.quezen.app",
 		"https://app.quezen.app/path",
 	} {
-		if _, err := New("https://quezen.app", []string{extra}); err == nil {
-			t.Errorf("New accepted %q", extra)
+		if _, err := NewOrigins("https://quezen.app", []string{extra}); err == nil {
+			t.Errorf("NewOrigins accepted %q", extra)
 		}
 	}
-	if _, err := New("https://*.quezen.app", nil); err == nil {
-		t.Error("New accepted a pattern as APP_URL")
+	if _, err := NewOrigins("https://*.quezen.app", nil); err == nil {
+		t.Error("NewOrigins accepted a pattern as APP_URL")
 	}
 	for _, extra := range []string{
 		"https://quezen-web-git-main-team.vercel.app",
@@ -29,14 +29,14 @@ func TestNewRejectsUnsafePatterns(t *testing.T) {
 		"https://pr-*.quezen.app",
 		"https://*.preview.quezen.app:8443",
 	} {
-		if _, err := New("https://quezen.app", []string{extra}); err != nil {
-			t.Errorf("New rejected %q: %v", extra, err)
+		if _, err := NewOrigins("https://quezen.app", []string{extra}); err != nil {
+			t.Errorf("NewOrigins rejected %q: %v", extra, err)
 		}
 	}
 }
 
-func TestAllowedAndFromHost(t *testing.T) {
-	s, err := New("https://quezen.app", []string{"https://staging.quezen.app", "https://pr-*.preview.quezen.app"})
+func TestOriginsAllowedAndFromHost(t *testing.T) {
+	s, err := NewOrigins("https://quezen.app", []string{"https://staging.quezen.app", "https://pr-*.preview.quezen.app"})
 	if err != nil {
 		t.Fatal(err)
 	}

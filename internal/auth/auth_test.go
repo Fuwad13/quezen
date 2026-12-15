@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/origin"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -85,7 +84,7 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	svc.now = c.now
-	origins, err := origin.New(testAppURL, []string{testPreviewPattern})
+	origins, err := httpx.NewOrigins(testAppURL, []string{testPreviewPattern})
 	if err != nil {
 		t.Fatal(err)
 	}

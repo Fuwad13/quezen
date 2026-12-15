@@ -1,4 +1,4 @@
-package origin
+package httpx
 
 import (
 	"errors"
@@ -9,30 +9,30 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-type pattern struct {
+type originPattern struct {
 	scheme string
 	prefix string
 	suffix string
 	exact  bool
 }
 
-type Set struct {
+type Origins struct {
 	home     string
 	homeHost string
-	extras   []pattern
+	extras   []originPattern
 }
 
-func New(home string, extras []string) (*Set, error) {
-	h, err := parse(home)
+func NewOrigins(home string, extras []string) (*Origins, error) {
+	h, err := parseOrigin(home)
 	if err != nil {
 		return nil, fmt.Errorf("APP_URL %w", err)
 	}
 	if !h.exact {
 		return nil, errors.New("APP_URL must not contain *")
 	}
-	s := &Set{home: h.scheme + "://" + h.prefix, homeHost: h.prefix}
+	s := &Origins{home: h.scheme + "://" + h.prefix, homeHost: h.prefix}
 	for _, raw := range extras {
-		p, err := parse(raw)
+		p, err := parseOrigin(raw)
 		if err != nil {
 			return nil, fmt.Errorf("APP_EXTRA_ORIGINS %q %w", raw, err)
 		}
@@ -41,35 +41,35 @@ func New(home string, extras []string) (*Set, error) {
 	return s, nil
 }
 
-func parse(raw string) (pattern, error) {
+func parseOrigin(raw string) (originPattern, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return pattern{}, errors.New("must be an http or https origin")
+		return originPattern{}, errors.New("must be an http or https origin")
 	}
 	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return pattern{}, errors.New("must be an origin with no path, query or fragment")
+		return originPattern{}, errors.New("must be an origin with no path, query or fragment")
 	}
 	host := strings.ToLower(u.Host)
 	switch strings.Count(host, "*") {
 	case 0:
-		return pattern{scheme: u.Scheme, prefix: host, exact: true}, nil
+		return originPattern{scheme: u.Scheme, prefix: host, exact: true}, nil
 	case 1:
 	default:
-		return pattern{}, errors.New("must contain at most one *")
+		return originPattern{}, errors.New("must contain at most one *")
 	}
 	label, rest, _ := strings.Cut(host, ".")
 	prefix, suffix, found := strings.Cut(label, "*")
 	if !found {
-		return pattern{}, errors.New("must put * in the first label, such as https://*.preview.example.com")
+		return originPattern{}, errors.New("must put * in the first label, such as https://*.preview.example.com")
 	}
 	_, restHost, _ := strings.Cut(strings.ToLower(u.Hostname()), ".")
 	if _, err := publicsuffix.EffectiveTLDPlusOne(restHost); err != nil {
-		return pattern{}, fmt.Errorf("must put * below a domain you own, not directly under the public suffix %q, where anyone can register a matching name", restHost)
+		return originPattern{}, fmt.Errorf("must put * below a domain you own, not directly under the public suffix %q, where anyone can register a matching name", restHost)
 	}
-	return pattern{scheme: u.Scheme, prefix: prefix, suffix: suffix + "." + rest}, nil
+	return originPattern{scheme: u.Scheme, prefix: prefix, suffix: suffix + "." + rest}, nil
 }
 
-func (p pattern) match(scheme, host string) bool {
+func (p originPattern) match(scheme, host string) bool {
 	if scheme != p.scheme {
 		return false
 	}
@@ -87,9 +87,9 @@ func (p pattern) match(scheme, host string) bool {
 	return true
 }
 
-func (s *Set) Home() string { return s.home }
+func (s *Origins) Home() string { return s.home }
 
-func (s *Set) Allowed(origin string) bool {
+func (s *Origins) Allowed(origin string) bool {
 	if origin == s.home {
 		return true
 	}
@@ -105,7 +105,7 @@ func (s *Set) Allowed(origin string) bool {
 	return false
 }
 
-func (s *Set) FromHost(host string) (origin string, home bool) {
+func (s *Origins) FromHost(host string) (origin string, home bool) {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" || host == s.homeHost {
 		return s.home, true
