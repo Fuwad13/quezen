@@ -1,6 +1,6 @@
 # Quezen backend
 
-Go REST API for Quezen, an open-source queue management app. The web frontend is the separate repo `Fuwad13/quezen-web` (Next.js, hosted separately and forwarding `/api` to this server), which generates its API types from this repo's Swagger spec. README.md covers setup, configuration and the step-by-step guide for adding a feature.
+Go REST API for Quezen, a queue management app. The web frontend is the separate repo `Fuwad13/quezen-web` (Next.js, hosted separately and forwarding `/api` to this server), which generates its API types from this repo's Swagger spec. README.md covers setup, configuration and the step-by-step guide for adding a feature.
 
 `Fuwad13/quezen-plan` holds the product plan: requirements (`docs/01-requirements-srs.md`), system design, data model and a draft OpenAPI contract. Build features from it, but treat it as a blueprint, not a strict spec. Known, intended differences:
 
