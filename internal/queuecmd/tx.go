@@ -15,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+const MaxActiveTickets = 500
+
 type Idempotency struct {
 	Key         uuid.UUID
 	RequestHash []byte
@@ -29,7 +31,19 @@ func UserScope(userID uuid.UUID) string {
 	return "user:" + userID.String()
 }
 
-func Run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn func(q *repo.Queries) (int, any, error)) (Response, error) {
+type CommandFunc func(q *repo.Queries) (int, any, error)
+
+type ReplayFunc func(q *repo.Queries) (int, any, error)
+
+func Run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc) (Response, error) {
+	return run(ctx, pool, scope, idem, fn, nil)
+}
+
+func RunUnstored(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
+	return run(ctx, pool, scope, idem, fn, replay)
+}
+
+func run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
 	var resp Response
 	err := postgresql.WithTx(ctx, pool, func(q *repo.Queries) error {
 		if err := q.SetLockTimeout(ctx); err != nil {
@@ -43,28 +57,29 @@ func Run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency
 			if !bytes.Equal(rec.RequestHash, idem.RequestHash) {
 				return ErrKeyReused
 			}
-			resp = Response{Status: int(rec.ResponseStatus), Body: rec.ResponseBody}
-			return nil
+			if replay == nil {
+				resp = Response{Status: int(rec.ResponseStatus), Body: rec.ResponseBody}
+				return nil
+			}
+			resp, err = encode(replay(q))
+			return err
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("get idempotency record: %w", err)
 		}
-		status, body, err := fn(q)
-		if err != nil {
+		if resp, err = encode(fn(q)); err != nil {
 			return err
 		}
-		resp.Status = status
-		if body != nil {
-			if resp.Body, err = json.Marshal(body); err != nil {
-				return fmt.Errorf("encode response: %w", err)
-			}
+		stored := resp.Body
+		if replay != nil {
+			stored = nil
 		}
 		if err := q.CreateIdempotencyRecord(ctx, repo.CreateIdempotencyRecordParams{
 			Scope:          scope,
 			Key:            idem.Key,
 			RequestHash:    idem.RequestHash,
 			ResponseStatus: int32(resp.Status),
-			ResponseBody:   resp.Body,
+			ResponseBody:   stored,
 		}); err != nil {
 			return fmt.Errorf("store idempotency record: %w", err)
 		}
@@ -74,6 +89,19 @@ func Run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency
 		return Response{}, ErrQueueBusy
 	}
 	return resp, err
+}
+
+func encode(status int, body any, err error) (Response, error) {
+	if err != nil {
+		return Response{}, err
+	}
+	resp := Response{Status: status}
+	if body != nil {
+		if resp.Body, err = json.Marshal(body); err != nil {
+			return Response{}, fmt.Errorf("encode response: %w", err)
+		}
+	}
+	return resp, nil
 }
 
 func LockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) (repo.Queue, error) {

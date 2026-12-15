@@ -24,8 +24,7 @@ import (
 )
 
 const (
-	MaxHostedQueues       = 10
-	MaxActiveTicketsLimit = 500
+	MaxHostedQueues = 10
 
 	defaultNearFront     = 3
 	defaultServiceMin    = 5
@@ -382,7 +381,7 @@ func checkPatch(req updateQueueRequest) error {
 			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "out_of_range", Message: fmt.Sprintf("must be between %d and %d", lo, hi)})
 		}
 	}
-	rangeCheck("/cap", req.Cap, 1, MaxActiveTicketsLimit)
+	rangeCheck("/cap", req.Cap, 1, queuecmd.MaxActiveTickets)
 	rangeCheck("/near_front_threshold", req.NearFrontThreshold, 1, 20)
 	rangeCheck("/default_service_min", req.DefaultServiceMin, 1, 240)
 	if req.TimeZone.Set && !req.TimeZone.Null && !validTimeZone(req.TimeZone.Value) {

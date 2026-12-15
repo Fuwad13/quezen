@@ -439,6 +439,188 @@
                 }
             }
         },
+        "/public/queues/{slug}": {
+            "get": {
+                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.\n`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels` are both false until notifications exist.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Get a queue's public page",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The queue's public slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/PublicQueue"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/public/queues/{slug}/tickets": {
+            "post": {
+                "description": "Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Join a queue as a guest",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The queue's public slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this join",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Who is joining",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/JoinRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A retry of an earlier join: the same ticket as it is now",
+                        "schema": {
+                            "$ref": "#/definitions/JoinResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Joined",
+                        "schema": {
+                            "$ref": "#/definitions/JoinResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "idempotency_key_required, malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "queue_paused, queue_closed, queue_full",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, sms_not_enabled, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/queues": {
             "get": {
                 "security": [
@@ -1396,6 +1578,44 @@
         }
     },
     "definitions": {
+        "Channels": {
+            "type": "object",
+            "required": [
+                "sms",
+                "web_push"
+            ],
+            "properties": {
+                "sms": {
+                    "type": "boolean"
+                },
+                "web_push": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "Ewt": {
+            "type": "object",
+            "required": [
+                "minutes",
+                "status"
+            ],
+            "properties": {
+                "minutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "estimate",
+                        "next",
+                        "paused",
+                        "none"
+                    ]
+                }
+            }
+        },
         "FieldError": {
             "type": "object",
             "required": [
@@ -1435,6 +1655,158 @@
                     "type": "string",
                     "enum": [
                         "ok"
+                    ]
+                }
+            }
+        },
+        "JoinRequest": {
+            "type": "object",
+            "required": [
+                "display_name"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "minLength": 1,
+                    "example": "Rahim"
+                },
+                "phone": {
+                    "type": "string",
+                    "x-nullable": true,
+                    "example": "+8801712345678"
+                }
+            }
+        },
+        "JoinResponse": {
+            "type": "object",
+            "required": [
+                "queue",
+                "server_time",
+                "status_url",
+                "ticket",
+                "token",
+                "version"
+            ],
+            "properties": {
+                "queue": {
+                    "$ref": "#/definitions/JoinerQueue"
+                },
+                "server_time": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "status_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "example": "https://quezen.app/t/3kTq9ZbX0aLmP4rV7sWcYd"
+                },
+                "ticket": {
+                    "$ref": "#/definitions/JoinerTicketInfo"
+                },
+                "token": {
+                    "type": "string",
+                    "maxLength": 22,
+                    "minLength": 22,
+                    "example": "3kTq9ZbX0aLmP4rV7sWcYd"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "JoinerQueue": {
+            "type": "object",
+            "required": [
+                "channels",
+                "name",
+                "slug",
+                "state"
+            ],
+            "properties": {
+                "channels": {
+                    "$ref": "#/definitions/Channels"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string",
+                    "example": "a1B2c3D4e5F6"
+                },
+                "state": {
+                    "$ref": "#/definitions/QueueState"
+                }
+            }
+        },
+        "JoinerTicketInfo": {
+            "type": "object",
+            "required": [
+                "called_at",
+                "ended_at",
+                "ewt",
+                "has_phone",
+                "joined_at",
+                "notifications_on",
+                "number",
+                "people_ahead",
+                "position",
+                "ref",
+                "state"
+            ],
+            "properties": {
+                "called_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ewt": {
+                    "$ref": "#/definitions/Ewt"
+                },
+                "has_phone": {
+                    "type": "boolean"
+                },
+                "joined_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "notifications_on": {
+                    "type": "boolean"
+                },
+                "number": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "people_ahead": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "position": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "ref": {
+                    "type": "string",
+                    "example": "q7Zt0Jx3m1Wc8V2bN5rS4A"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "called",
+                        "served",
+                        "no_show",
+                        "left",
+                        "removed",
+                        "cancelled"
                     ]
                 }
             }
@@ -1504,6 +1876,11 @@
                         "not_found",
                         "invalid_transition",
                         "host_queue_limit",
+                        "queue_paused",
+                        "queue_closed",
+                        "queue_full",
+                        "queue_deleted",
+                        "sms_not_enabled",
                         "rate_limited",
                         "queue_busy",
                         "timeout",
@@ -1537,6 +1914,71 @@
                 "type": {
                     "type": "string",
                     "example": "about:blank"
+                }
+            }
+        },
+        "PublicQueue": {
+            "type": "object",
+            "required": [
+                "accepts_joins",
+                "blocked_reason",
+                "channels",
+                "description",
+                "ewt",
+                "name",
+                "phone_visibility",
+                "slug",
+                "state",
+                "version",
+                "waiting_count"
+            ],
+            "properties": {
+                "accepts_joins": {
+                    "type": "boolean"
+                },
+                "blocked_reason": {
+                    "type": "string",
+                    "enum": [
+                        "paused",
+                        "closed",
+                        "full"
+                    ],
+                    "x-nullable": true
+                },
+                "channels": {
+                    "$ref": "#/definitions/Channels"
+                },
+                "description": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "ewt": {
+                    "$ref": "#/definitions/Ewt"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "phone_visibility": {
+                    "type": "string",
+                    "enum": [
+                        "masked",
+                        "full"
+                    ]
+                },
+                "slug": {
+                    "type": "string",
+                    "example": "a1B2c3D4e5F6"
+                },
+                "state": {
+                    "$ref": "#/definitions/QueueState"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "waiting_count": {
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },

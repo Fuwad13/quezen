@@ -14,6 +14,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/ticket"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 )
@@ -98,8 +99,14 @@ func main() {
 
 	validate := httpx.NewValidator()
 	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()), authHandler.RequireUser, validate, logger)
+	ticketHandler := ticket.NewHandler(
+		ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret),
+		logger,
+		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
+		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
+	)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

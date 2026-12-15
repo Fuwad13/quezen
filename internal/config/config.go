@@ -12,6 +12,7 @@ import (
 
 const (
 	signInCookieKeyLen = 32
+	ticketSecretLen    = 32
 	minProxySecretLen  = 32
 )
 
@@ -20,6 +21,7 @@ type Config struct {
 	DB          DBConfig
 	Google      GoogleConfig
 	JWT         JWTConfig
+	Ticket      TicketConfig
 	RateLimiter RateLimiterConfig
 	Redis       RedisConfig
 }
@@ -55,6 +57,10 @@ type JWTConfig struct {
 	KeyID           string
 	PrivateKey      ed25519.PrivateKey
 	SignInCookieKey []byte
+}
+
+type TicketConfig struct {
+	TokenSecret []byte
 }
 
 type RateLimiterConfig struct {
@@ -108,6 +114,9 @@ func Load() (*Config, error) {
 			KeyID:           GetString("JWT_KEY_ID", ""),
 			PrivateKey:      read(&errs, "JWT_PRIVATE_KEY", nil, getEd25519Key),
 			SignInCookieKey: read(&errs, "SIGNIN_COOKIE_KEY", nil, GetBase64),
+		},
+		Ticket: TicketConfig{
+			TokenSecret: read(&errs, "TICKET_TOKEN_SECRET", nil, GetBase64),
 		},
 		RateLimiter: RateLimiterConfig{
 			Enabled:             read(&errs, "RATELIMITER_ENABLED", true, GetBool),
@@ -178,6 +187,9 @@ func (c *Config) Validate() error {
 	}
 	if len(c.JWT.SignInCookieKey) != signInCookieKeyLen {
 		errs = append(errs, fmt.Errorf("SIGNIN_COOKIE_KEY must be %d bytes, base64 encoded", signInCookieKeyLen))
+	}
+	if len(c.Ticket.TokenSecret) != ticketSecretLen {
+		errs = append(errs, fmt.Errorf("TICKET_TOKEN_SECRET must be %d bytes, base64 encoded", ticketSecretLen))
 	}
 	if c.RateLimiter.Enabled {
 		if c.RateLimiter.RequestPerTimeFrame < 1 {

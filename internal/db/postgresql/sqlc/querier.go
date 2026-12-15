@@ -15,7 +15,9 @@ type Querier interface {
 	AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error
 	BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
+	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
+	CountWaitingAhead(ctx context.Context, arg CountWaitingAheadParams) (int32, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateIdempotencyRecord(ctx context.Context, arg CreateIdempotencyRecordParams) error
 	CreateIdentity(ctx context.Context, arg CreateIdentityParams) (UserIdentity, error)
@@ -26,23 +28,30 @@ type Querier interface {
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
+	GetQueueBySlug(ctx context.Context, slug string) (Queue, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
+	GetTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	GetUserByEmail(ctx context.Context, email string) (AppUser, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
 	InsertQueueEvent(ctx context.Context, arg InsertQueueEventParams) error
+	InsertTicket(ctx context.Context, arg InsertTicketParams) (Ticket, error)
+	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
+	LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
+	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
 	SetLockTimeout(ctx context.Context) error
 	SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
+	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 	TouchAuthSession(ctx context.Context, id int64) error
 	TouchIdentity(ctx context.Context, arg TouchIdentityParams) error
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)

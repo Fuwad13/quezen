@@ -15,6 +15,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/ticket"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
@@ -42,6 +43,7 @@ type application struct {
 	validate    *validator.Validate
 	auth        *auth.Handler
 	queues      *queue.Handler
+	tickets     *ticket.Handler
 	rateLimiter ratelimiter.RateLimiter
 }
 
@@ -53,6 +55,7 @@ func newApplication(
 	validate *validator.Validate,
 	authHandler *auth.Handler,
 	queueHandler *queue.Handler,
+	ticketHandler *ticket.Handler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -63,6 +66,7 @@ func newApplication(
 		validate:    validate,
 		auth:        authHandler,
 		queues:      queueHandler,
+		tickets:     ticketHandler,
 		rateLimiter: rateLimiter,
 	}
 }
@@ -105,6 +109,9 @@ func (app *application) mount() {
 				}
 				if app.queues != nil {
 					app.queues.Routes(r)
+				}
+				if app.tickets != nil {
+					app.tickets.Routes(r)
 				}
 			})
 		})
