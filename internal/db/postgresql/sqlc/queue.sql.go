@@ -37,6 +37,43 @@ func (q *Queries) AddQueueMember(ctx context.Context, arg AddQueueMemberParams) 
 	return err
 }
 
+const bumpQueueVersion = `-- name: BumpQueueVersion :one
+UPDATE queue
+SET
+    version = version + 1,
+    updated_at = now()
+WHERE
+    id = $1
+    AND deleted_at IS NULL
+RETURNING
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, show_full_phone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at
+`
+
+func (q *Queries) BumpQueueVersion(ctx context.Context, id int64) (Queue, error) {
+	row := q.db.QueryRow(ctx, bumpQueueVersion, id)
+	var i Queue
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.Description,
+		&i.State,
+		&i.Cap,
+		&i.NearFrontThreshold,
+		&i.DefaultServiceMin,
+		&i.TimeZone,
+		&i.ShowFullPhone,
+		&i.NumberEpoch,
+		&i.NextNumber,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const cancelActiveTickets = `-- name: CancelActiveTickets :execrows
 UPDATE ticket
 SET
@@ -280,18 +317,29 @@ INSERT INTO
         type,
         actor_type,
         actor_user_id,
+        ticket_id,
         payload
     )
 VALUES
-    ($1, $2, $3, 'user', $4, $5)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7
+    )
 `
 
 type InsertQueueEventParams struct {
-	QueueID     int64      `json:"queue_id"`
-	Version     int64      `json:"version"`
-	Type        string     `json:"type"`
-	ActorUserID *uuid.UUID `json:"actor_user_id"`
-	Payload     []byte     `json:"payload"`
+	QueueID     int64       `json:"queue_id"`
+	Version     int64       `json:"version"`
+	Type        string      `json:"type"`
+	ActorType   string      `json:"actor_type"`
+	ActorUserID *uuid.UUID  `json:"actor_user_id"`
+	TicketID    pgtype.Int8 `json:"ticket_id"`
+	Payload     []byte      `json:"payload"`
 }
 
 func (q *Queries) InsertQueueEvent(ctx context.Context, arg InsertQueueEventParams) error {
@@ -299,7 +347,9 @@ func (q *Queries) InsertQueueEvent(ctx context.Context, arg InsertQueueEventPara
 		arg.QueueID,
 		arg.Version,
 		arg.Type,
+		arg.ActorType,
 		arg.ActorUserID,
+		arg.TicketID,
 		arg.Payload,
 	)
 	return err

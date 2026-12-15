@@ -13,6 +13,7 @@ import (
 
 type Querier interface {
 	AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error
+	BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)

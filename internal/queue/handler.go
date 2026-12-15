@@ -1,27 +1,22 @@
 package queue
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
 const (
-	idempotencyHeader = "Idempotency-Key"
-	maxBodyBytes      = 1 << 20
+	idempotencyHeader = queuecmd.IdempotencyHeader
 	queuesPath        = "/api/v1/queues/"
 )
 
@@ -74,7 +69,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	if raw := r.URL.Query().Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
-			h.writeError(w, r, validationFailed(httpx.FieldError{Pointer: "/limit", Code: "invalid_format", Message: "must be a whole number"}))
+			h.writeError(w, r, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/limit", Code: "invalid_format", Message: "must be a whole number"}))
 			return
 		}
 		if n == 0 {
@@ -114,7 +109,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
 // @Router			/queues [post]
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	idem, ok := h.readIdempotency(w, r)
+	idem, ok := queuecmd.ReadIdempotency(w, r)
 	if !ok {
 		return
 	}
@@ -133,7 +128,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	if json.Unmarshal(resp.Body, &created) == nil && created.ID > 0 {
 		w.Header().Set("Location", queuesPath+strconv.FormatInt(created.ID, 10))
 	}
-	writeResponse(w, resp)
+	queuecmd.WriteResponse(w, resp)
 }
 
 // @Summary		Get a queue
@@ -193,7 +188,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	idem, ok := h.readIdempotency(w, r)
+	idem, ok := queuecmd.ReadIdempotency(w, r)
 	if !ok {
 		return
 	}
@@ -282,7 +277,7 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	idem, ok := h.readIdempotency(w, r)
+	idem, ok := queuecmd.ReadIdempotency(w, r)
 	if !ok {
 		return
 	}
@@ -342,99 +337,37 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 	h.simpleCommand(w, r, h.svc.Delete)
 }
 
-type simpleCommandFunc func(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64) (Response, error)
+type simpleCommandFunc func(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error)
 
 func (h *Handler) simpleCommand(w http.ResponseWriter, r *http.Request, fn simpleCommandFunc) {
 	queueID, ok := h.queueID(w, r)
 	if !ok {
 		return
 	}
-	idem, ok := h.readIdempotency(w, r)
+	idem, ok := queuecmd.ReadIdempotency(w, r)
 	if !ok {
 		return
 	}
 	h.respond(w, r)(fn(r.Context(), userID(r), idem, queueID))
 }
 
-func (h *Handler) respond(w http.ResponseWriter, r *http.Request) func(Response, error) {
-	return func(resp Response, err error) {
-		if err != nil {
-			h.writeError(w, r, err)
-			return
-		}
-		writeResponse(w, resp)
+func (h *Handler) respond(w http.ResponseWriter, r *http.Request) func(queuecmd.Response, error) {
+	return func(resp queuecmd.Response, err error) {
+		queuecmd.Respond(w, r, h.logger, resp, err)
 	}
-}
-
-func writeResponse(w http.ResponseWriter, resp Response) {
-	if resp.Body == nil {
-		w.WriteHeader(resp.Status)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(resp.Status)
-	_, _ = w.Write(resp.Body)
-}
-
-func (h *Handler) readIdempotency(w http.ResponseWriter, r *http.Request) (Idempotency, bool) {
-	key, err := uuid.Parse(r.Header.Get(idempotencyHeader))
-	if err != nil {
-		_ = httpx.WriteProblemDetails(w, r, httpx.Problem{
-			Status: http.StatusBadRequest,
-			Code:   "idempotency_key_required",
-			Title:  "Idempotency-Key header must be a UUID",
-		})
-		return Idempotency{}, false
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err != nil {
-		_ = httpx.WriteProblemDetails(w, r, httpx.Problem{
-			Status: http.StatusBadRequest,
-			Code:   "malformed_request",
-			Title:  "Malformed request body",
-			Detail: "the body could not be read or is larger than 1 MiB",
-		})
-		return Idempotency{}, false
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	sum := sha256.New()
-	sum.Write([]byte(r.Method + " " + r.URL.Path + "\n"))
-	sum.Write(body)
-	return Idempotency{Key: key, RequestHash: sum.Sum(nil)}, true
 }
 
 func (h *Handler) queueID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(chi.URLParam(r, "queueId"), 10, 64)
 	if err != nil || id < 1 {
-		h.writeError(w, r, errNotFound)
+		h.writeError(w, r, queuecmd.ErrNotFound)
 		return 0, false
 	}
 	return id, true
 }
 
 func (h *Handler) writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var qe *Error
-	if errors.As(err, &qe) {
-		if qe == errQueueBusy {
-			w.Header().Set("Retry-After", "1")
-		}
-		_ = httpx.WriteProblemDetails(w, r, httpx.Problem{
-			Status:             qe.Status,
-			Code:               qe.Code,
-			Title:              qe.Title,
-			Detail:             qe.Detail,
-			Errors:             qe.Fields,
-			RequiredPermission: qe.RequiredPermission,
-			CurrentState:       qe.CurrentState,
-		})
-		return
-	}
-	h.logger.Errorw("queue request failed", "error", err, "request_id", middleware.GetReqID(r.Context()))
-	if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
-		_ = httpx.WriteTimeout(w, r)
-		return
-	}
-	_ = httpx.WriteProblem(w, r, http.StatusInternalServerError, "internal_error", "Internal server error")
+	queuecmd.WriteError(w, r, h.logger, err)
 }
 
 func userID(r *http.Request) uuid.UUID {

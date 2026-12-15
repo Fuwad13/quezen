@@ -55,10 +55,30 @@ INSERT INTO
         type,
         actor_type,
         actor_user_id,
+        ticket_id,
         payload
     )
 VALUES
-    ($1, $2, $3, 'user', $4, $5);
+    (
+        sqlc.arg (queue_id),
+        sqlc.arg (version),
+        sqlc.arg (type),
+        sqlc.arg (actor_type),
+        sqlc.narg (actor_user_id),
+        sqlc.narg (ticket_id),
+        sqlc.arg (payload)
+    );
+
+-- name: BumpQueueVersion :one
+UPDATE queue
+SET
+    version = version + 1,
+    updated_at = now()
+WHERE
+    id = $1
+    AND deleted_at IS NULL
+RETURNING
+    *;
 
 -- name: LockQueueWithPermission :one
 SELECT
