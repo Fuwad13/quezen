@@ -31,6 +31,9 @@ type Event struct {
 }
 
 func InsertEvent(ctx context.Context, q *repo.Queries, queueID, version int64, e Event) error {
+	if e.Actor.kind == "" {
+		return fmt.Errorf("insert queue event %s: no actor", e.Type)
+	}
 	payload := e.Payload
 	if payload == nil {
 		payload = map[string]any{}

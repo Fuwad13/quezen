@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -59,7 +60,7 @@ func WriteResponse(w http.ResponseWriter, resp Response) {
 func WriteError(w http.ResponseWriter, r *http.Request, logger *zap.SugaredLogger, err error) {
 	var ce *Error
 	if errors.As(err, &ce) {
-		if ce == ErrQueueBusy {
+		if ce.Code == ErrQueueBusy.Code {
 			w.Header().Set("Retry-After", "1")
 		}
 		_ = httpx.WriteProblemDetails(w, r, httpx.Problem{
@@ -73,7 +74,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, logger *zap.SugaredLogge
 		})
 		return
 	}
-	logger.Errorw("request failed", "error", err, "request_id", middleware.GetReqID(r.Context()))
+	logger.Errorw("request failed", "error", err, "method", r.Method, "route", routePattern(r), "request_id", middleware.GetReqID(r.Context()))
 	if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
 		_ = httpx.WriteTimeout(w, r)
 		return
@@ -87,4 +88,11 @@ func Respond(w http.ResponseWriter, r *http.Request, logger *zap.SugaredLogger, 
 		return
 	}
 	WriteResponse(w, resp)
+}
+
+func routePattern(r *http.Request) string {
+	if rc := chi.RouteContext(r.Context()); rc != nil {
+		return rc.RoutePattern()
+	}
+	return ""
 }

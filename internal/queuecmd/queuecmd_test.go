@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -180,4 +181,16 @@ VALUES ($1, 2, 'ticket_joined', 'joiner', $2)`, f.queue.ID, f.user)
 func hash(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]
+}
+
+func TestBumpQueueVersionSkipsDeletedQueue(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	q := repo.New(f.pool)
+	if _, err := q.SoftDeleteQueue(ctx, f.queue.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.BumpQueueVersion(ctx, f.queue.ID); !errors.Is(err, pgx.ErrNoRows) {
+		t.Fatalf("err = %v, want no rows", err)
+	}
 }

@@ -44,6 +44,7 @@ SET
     updated_at = now()
 WHERE
     id = $1
+    AND deleted_at IS NULL
 RETURNING
     id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, show_full_phone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at
 `
