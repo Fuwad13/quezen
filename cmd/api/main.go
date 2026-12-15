@@ -12,6 +12,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -105,8 +106,9 @@ func main() {
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
 	)
+	memberHandler := member.NewHandler(member.NewService(pool), authHandler.RequireUser, validate, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, memberHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

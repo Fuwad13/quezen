@@ -84,6 +84,9 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `PATCH`  | `/api/v1/queues/{queueId}`                                    | access            | Edit settings (merge patch); host or manager                                                                 |
 | `DELETE` | `/api/v1/queues/{queueId}`                                    | access            | Delete a queue and cancel its active tickets; host only                                                      |
 | `POST`   | `/api/v1/queues/{queueId}/pause`, `resume`, `close`, `reopen` | access            | Change the queue's state; host or manager                                                                    |
+| `GET`    | `/api/v1/queues/{queueId}/members`                            | access            | The queue's members and roles, host first                                                                    |
+| `PATCH`  | `/api/v1/queues/{queueId}/members/{userId}`                   | access            | Switch a member between manager and staff; host only                                                         |
+| `DELETE` | `/api/v1/queues/{queueId}/members/{userId}`                   | access            | Remove a member (host only), or leave the queue yourself; the host cannot be removed                         |
 | `GET`    | `/api/v1/public/queues/{slug}`                                | –                 | A queue's public page: state, whether it takes joins, waiting count and expected wait                        |
 | `POST`   | `/api/v1/public/queues/{slug}/tickets`                        | –                 | Join as a guest; answers the ticket and its private `token` (5 a minute per queue and 30 an hour per client) |
 
@@ -122,6 +125,7 @@ internal/
   db/postgresql/pgtest/        test helper: a fresh migrated database per test
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
+  member/                      queue members: list, change role, remove, leave
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
   ticket/                      tickets: public queue page, guest join, ticket token, wait estimate
