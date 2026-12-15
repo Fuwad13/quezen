@@ -1,0 +1,115 @@
+package origin
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+)
+
+type pattern struct {
+	scheme string
+	prefix string
+	suffix string
+	exact  bool
+}
+
+type Set struct {
+	home     string
+	homeHost string
+	extras   []pattern
+}
+
+func New(home string, extras []string) (*Set, error) {
+	h, err := parse(home)
+	if err != nil {
+		return nil, fmt.Errorf("APP_URL %w", err)
+	}
+	if !h.exact {
+		return nil, errors.New("APP_URL must not contain *")
+	}
+	s := &Set{home: h.scheme + "://" + h.prefix, homeHost: h.prefix}
+	for _, raw := range extras {
+		p, err := parse(raw)
+		if err != nil {
+			return nil, fmt.Errorf("APP_EXTRA_ORIGINS %q %w", raw, err)
+		}
+		s.extras = append(s.extras, p)
+	}
+	return s, nil
+}
+
+func parse(raw string) (pattern, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return pattern{}, errors.New("must be an http or https origin")
+	}
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return pattern{}, errors.New("must be an origin with no path, query or fragment")
+	}
+	host := strings.ToLower(u.Host)
+	switch strings.Count(host, "*") {
+	case 0:
+		return pattern{scheme: u.Scheme, prefix: host, exact: true}, nil
+	case 1:
+	default:
+		return pattern{}, errors.New("must contain at most one *")
+	}
+	label, rest, _ := strings.Cut(host, ".")
+	prefix, suffix, _ := strings.Cut(label, "*")
+	if suffix == "" || !strings.Contains(rest, ".") {
+		return pattern{}, errors.New("must put * in the first label with fixed text after it, such as https://app-*-team.vercel.app")
+	}
+	return pattern{scheme: u.Scheme, prefix: prefix, suffix: suffix + "." + rest}, nil
+}
+
+func (p pattern) match(scheme, host string) bool {
+	if scheme != p.scheme {
+		return false
+	}
+	if p.exact {
+		return host == p.prefix
+	}
+	if len(host) <= len(p.prefix)+len(p.suffix) || !strings.HasPrefix(host, p.prefix) || !strings.HasSuffix(host, p.suffix) {
+		return false
+	}
+	for _, r := range host[len(p.prefix) : len(host)-len(p.suffix)] {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Set) Home() string { return s.home }
+
+func (s *Set) Allowed(origin string) bool {
+	if origin == s.home {
+		return true
+	}
+	scheme, host, ok := strings.Cut(origin, "://")
+	if !ok {
+		return false
+	}
+	for _, p := range s.extras {
+		if p.match(scheme, host) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Set) FromHost(host string) (origin string, home bool) {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" || host == s.homeHost {
+		return s.home, true
+	}
+	for _, p := range s.extras {
+		for _, scheme := range []string{"https", "http"} {
+			if p.match(scheme, host) {
+				return scheme + "://" + host, false
+			}
+		}
+	}
+	return s.home, true
+}
