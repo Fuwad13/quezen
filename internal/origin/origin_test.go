@@ -4,40 +4,57 @@ import "testing"
 
 func TestNewRejectsUnsafePatterns(t *testing.T) {
 	for _, extra := range []string{
+		"https://quezen-web-*-team.vercel.app",
 		"https://*.vercel.app",
-		"https://app-*.vercel.app",
-		"https://*-team",
-		"https://a-*-b-*-c.vercel.app",
-		"https://app.*.example.com",
-		"ftp://app.example.com",
-		"https://app.example.com/path",
+		"https://*-preview.netlify.app",
+		"https://*.github.io",
+		"https://*.com",
+		"https://*.co.uk",
+		"https://*.localhost",
+		"https://a-*-b-*-c.preview.quezen.app",
+		"https://app.*.quezen.app",
+		"ftp://app.quezen.app",
+		"https://app.quezen.app/path",
 	} {
 		if _, err := New("https://quezen.app", []string{extra}); err == nil {
 			t.Errorf("New accepted %q", extra)
 		}
 	}
-	if _, err := New("https://*-x.quezen.app", nil); err == nil {
+	if _, err := New("https://*.quezen.app", nil); err == nil {
 		t.Error("New accepted a pattern as APP_URL")
+	}
+	for _, extra := range []string{
+		"https://quezen-web-git-main-team.vercel.app",
+		"https://*.preview.quezen.app",
+		"https://pr-*.quezen.app",
+		"https://*.preview.quezen.app:8443",
+	} {
+		if _, err := New("https://quezen.app", []string{extra}); err != nil {
+			t.Errorf("New rejected %q: %v", extra, err)
+		}
 	}
 }
 
 func TestAllowedAndFromHost(t *testing.T) {
-	s, err := New("https://quezen.app", []string{"https://staging.quezen.app", "https://quezen-web-*-team.vercel.app"})
+	s, err := New("https://quezen.app", []string{"https://staging.quezen.app", "https://pr-*.preview.quezen.app"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	allowed := map[string]bool{
-		"https://quezen.app":                         true,
-		"https://staging.quezen.app":                 true,
-		"https://quezen-web-abc123-team.vercel.app":  true,
-		"http://quezen-web-abc123-team.vercel.app":   false,
-		"https://quezen-web--team.vercel.app":        false,
-		"https://quezen-web-a.b-team.vercel.app":     false,
-		"https://quezen-web-abc-evil-team.vercel.ap": false,
-		"https://evil-team.vercel.app":               false,
-		"https://quezen.app.evil.com":                false,
-		"null":                                       false,
+		"https://quezen.app":                       true,
+		"https://staging.quezen.app":               true,
+		"https://pr-123.preview.quezen.app":        true,
+		"https://pr-abc-def.preview.quezen.app":    true,
+		"http://pr-123.preview.quezen.app":         false,
+		"https://pr-.preview.quezen.app":           false,
+		"https://pr-1.2.preview.quezen.app":        false,
+		"https://x.pr-1.preview.quezen.app":        false,
+		"https://pr-1.preview.quezen.app.evil.com": false,
+		"https://pr-1.preview.quezen.ap":           false,
+		"https://evil.preview.quezen.app":          false,
+		"https://quezen.app.evil.com":              false,
+		"null":                                     false,
 	}
 	for o, want := range allowed {
 		if got := s.Allowed(o); got != want {
@@ -54,8 +71,8 @@ func TestAllowedAndFromHost(t *testing.T) {
 		{"", "https://quezen.app", true},
 		{"api.internal:8080", "https://quezen.app", true},
 		{"STAGING.quezen.app", "https://staging.quezen.app", false},
-		{"quezen-web-abc123-team.vercel.app", "https://quezen-web-abc123-team.vercel.app", false},
-		{"quezen-web-a.b-team.vercel.app", "https://quezen.app", true},
+		{"pr-42.preview.quezen.app", "https://pr-42.preview.quezen.app", false},
+		{"pr-4.2.preview.quezen.app", "https://quezen.app", true},
 	}
 	for _, tt := range hosts {
 		origin, home := s.FromHost(tt.host)

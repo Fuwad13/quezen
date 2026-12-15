@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 type pattern struct {
@@ -56,9 +58,13 @@ func parse(raw string) (pattern, error) {
 		return pattern{}, errors.New("must contain at most one *")
 	}
 	label, rest, _ := strings.Cut(host, ".")
-	prefix, suffix, _ := strings.Cut(label, "*")
-	if suffix == "" || !strings.Contains(rest, ".") {
-		return pattern{}, errors.New("must put * in the first label with fixed text after it, such as https://app-*-team.vercel.app")
+	prefix, suffix, found := strings.Cut(label, "*")
+	if !found {
+		return pattern{}, errors.New("must put * in the first label, such as https://*.preview.example.com")
+	}
+	_, restHost, _ := strings.Cut(strings.ToLower(u.Hostname()), ".")
+	if _, err := publicsuffix.EffectiveTLDPlusOne(restHost); err != nil {
+		return pattern{}, fmt.Errorf("must put * below a domain you own, not directly under the public suffix %q, where anyone can register a matching name", restHost)
 	}
 	return pattern{scheme: u.Scheme, prefix: prefix, suffix: suffix + "." + rest}, nil
 }
