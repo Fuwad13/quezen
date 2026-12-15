@@ -313,8 +313,9 @@ func (f *fakeStore) counts() (users, identities, sessions int) {
 }
 
 type idpGrant struct {
-	challenge string
-	nonce     string
+	challenge   string
+	nonce       string
+	redirectURI string
 }
 
 type fakeIDP struct {
@@ -389,12 +390,12 @@ func (idp *fakeIDP) authorize(authURL string) string {
 		idp.t.Fatal(err)
 	}
 	q := u.Query()
-	if q.Get("client_id") != idp.clientID || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" {
+	if q.Get("client_id") != idp.clientID || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || q.Get("redirect_uri") == "" {
 		idp.t.Fatalf("unexpected authorize request %s", authURL)
 	}
 	code := rand.Text()
 	idp.mu.Lock()
-	idp.grants[code] = idpGrant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce")}
+	idp.grants[code] = idpGrant{challenge: q.Get("code_challenge"), nonce: q.Get("nonce"), redirectURI: q.Get("redirect_uri")}
 	idp.mu.Unlock()
 	return code
 }
@@ -416,7 +417,7 @@ func (idp *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
 	grant, ok := idp.grants[r.PostForm.Get("code")]
 	delete(idp.grants, r.PostForm.Get("code"))
 	idp.mu.Unlock()
-	if !ok || r.PostForm.Get("grant_type") != "authorization_code" {
+	if !ok || r.PostForm.Get("grant_type") != "authorization_code" || r.PostForm.Get("redirect_uri") != grant.redirectURI {
 		writeOAuthError(w, "invalid_grant")
 		return
 	}
