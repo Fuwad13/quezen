@@ -531,7 +531,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character ` + "`" + `slug` + "`" + ` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 ` + "`" + `host_queue_limit` + "`" + `.\nOmitted fields take their defaults: no description, no cap, ` + "`" + `near_front_threshold` + "`" + ` 3, ` + "`" + `default_service_min` + "`" + ` 5, ` + "`" + `time_zone` + "`" + ` UTC and ` + "`" + `show_full_phone` + "`" + ` false. ` + "`" + `cap` + "`" + ` is at most 500.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "description": "Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character ` + "`" + `slug` + "`" + ` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 ` + "`" + `host_queue_limit` + "`" + `.\nOmitted fields take their defaults: no description, no cap, ` + "`" + `near_front_threshold` + "`" + ` 3, ` + "`" + `default_service_min` + "`" + ` 5, ` + "`" + `time_zone` + "`" + ` UTC and ` + "`" + `show_full_phone` + "`" + ` false. ` + "`" + `cap` + "`" + ` is at most 500. ` + "`" + `time_zone` + "`" + ` must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `; the web app should send the browser's zone. An unknown zone answers 422 with the field error ` + "`" + `{\"pointer\": \"/time_zone\", \"code\": \"invalid_format\"}` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
                 "consumes": [
                     "application/json"
                 ],
@@ -645,7 +645,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The queue's settings, its ` + "`" + `join_url` + "`" + `, and ` + "`" + `my_access` + "`" + `: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs ` + "`" + `queue.view` + "`" + ` (every member).\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. The answer carries ` + "`" + `ETag: \"v{version}\"` + "`" + `; send it back in ` + "`" + `If-None-Match` + "`" + ` to get 304 when nothing changed.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "description": "The queue's settings, its ` + "`" + `join_url` + "`" + `, and ` + "`" + `my_access` + "`" + `: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs ` + "`" + `queue.view` + "`" + ` (every member).\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. Every role can view a queue, so this route never answers 403.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -662,12 +662,6 @@ const docTemplate = `{
                         "name": "queueId",
                         "in": "path",
                         "required": true
-                    },
-                    {
-                        "type": "string",
-                        "description": "ETag from an earlier answer",
-                        "name": "If-None-Match",
-                        "in": "header"
                     }
                 ],
                 "responses": {
@@ -675,25 +669,10 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/Queue"
-                        },
-                        "headers": {
-                            "ETag": {
-                                "type": "string",
-                                "description": "\\\"v{version}\\"
-                            }
                         }
-                    },
-                    "304": {
-                        "description": "Not modified"
                     },
                     "401": {
                         "description": "unauthenticated, token_expired, account_disabled",
-                        "schema": {
-                            "$ref": "#/definitions/Problem"
-                        }
-                    },
-                    "403": {
-                        "description": "forbidden",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -835,7 +814,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + ` or ` + "`" + `cap` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. The last write wins. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + ` or ` + "`" + `cap` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. The last write wins. Answers with the updated queue. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nField errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `, which belongs to the whole form; ` + "`" + `null` + "`" + ` for a field that cannot be cleared gives ` + "`" + `not_allowed` + "`" + `; an unknown ` + "`" + `time_zone` + "`" + ` (it must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `) gives ` + "`" + `invalid_format` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
                 "consumes": [
                     "application/json",
                     "application/merge-patch+json"
@@ -995,7 +974,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1105,7 +1084,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1215,7 +1194,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1325,7 +1304,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1478,27 +1457,34 @@ const docTemplate = `{
                 "permissions": {
                     "type": "array",
                     "items": {
-                        "type": "string",
-                        "enum": [
-                            "queue.view",
-                            "queue.update",
-                            "queue.delete",
-                            "queue.manage_members",
-                            "queue.manage_channels",
-                            "ticket.operate",
-                            "ticket.view_phone"
-                        ]
+                        "$ref": "#/definitions/Permission"
                     }
                 },
                 "role": {
-                    "type": "string",
-                    "enum": [
-                        "host",
-                        "manager",
-                        "staff"
-                    ]
+                    "$ref": "#/definitions/QueueRole"
                 }
             }
+        },
+        "Permission": {
+            "type": "string",
+            "enum": [
+                "queue.view",
+                "queue.update",
+                "queue.delete",
+                "queue.manage_members",
+                "queue.manage_channels",
+                "ticket.operate",
+                "ticket.view_phone"
+            ],
+            "x-enum-varnames": [
+                "QueueView",
+                "QueueUpdate",
+                "QueueDelete",
+                "QueueManageMembers",
+                "QueueManageChannels",
+                "TicketOperate",
+                "TicketViewPhone"
+            ]
         },
         "Problem": {
             "type": "object",
@@ -1533,7 +1519,7 @@ const docTemplate = `{
                     ]
                 },
                 "current_state": {
-                    "type": "string"
+                    "$ref": "#/definitions/QueueState"
                 },
                 "detail": {
                     "type": "string"
@@ -1548,16 +1534,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "required_permission": {
-                    "type": "string",
-                    "enum": [
-                        "queue.view",
-                        "queue.update",
-                        "queue.delete",
-                        "queue.manage_members",
-                        "queue.manage_channels",
-                        "ticket.operate",
-                        "ticket.view_phone"
-                    ]
+                    "$ref": "#/definitions/Permission"
                 },
                 "status": {
                     "type": "integer"
@@ -1642,12 +1619,7 @@ const docTemplate = `{
                     "example": "a1B2c3D4e5F6"
                 },
                 "state": {
-                    "type": "string",
-                    "enum": [
-                        "open",
-                        "paused",
-                        "closed"
-                    ]
+                    "$ref": "#/definitions/QueueState"
                 },
                 "time_zone": {
                     "type": "string",
@@ -1671,22 +1643,6 @@ const docTemplate = `{
                         "keep_serving",
                         "cancel_all"
                     ]
-                }
-            }
-        },
-        "QueueCommandResult": {
-            "type": "object",
-            "required": [
-                "queue",
-                "version"
-            ],
-            "properties": {
-                "queue": {
-                    "$ref": "#/definitions/Queue"
-                },
-                "version": {
-                    "type": "integer",
-                    "minimum": 1
                 }
             }
         },
@@ -1734,6 +1690,32 @@ const docTemplate = `{
                 }
             }
         },
+        "QueueRole": {
+            "type": "string",
+            "enum": [
+                "host",
+                "manager",
+                "staff"
+            ],
+            "x-enum-varnames": [
+                "RoleHost",
+                "RoleManager",
+                "RoleStaff"
+            ]
+        },
+        "QueueState": {
+            "type": "string",
+            "enum": [
+                "open",
+                "paused",
+                "closed"
+            ],
+            "x-enum-varnames": [
+                "QueueOpen",
+                "QueuePaused",
+                "QueueClosed"
+            ]
+        },
         "QueueSummary": {
             "type": "object",
             "required": [
@@ -1756,12 +1738,7 @@ const docTemplate = `{
                     "example": 42
                 },
                 "my_role": {
-                    "type": "string",
-                    "enum": [
-                        "host",
-                        "manager",
-                        "staff"
-                    ]
+                    "$ref": "#/definitions/QueueRole"
                 },
                 "name": {
                     "type": "string"
@@ -1771,12 +1748,7 @@ const docTemplate = `{
                     "example": "a1B2c3D4e5F6"
                 },
                 "state": {
-                    "type": "string",
-                    "enum": [
-                        "open",
-                        "paused",
-                        "closed"
-                    ]
+                    "$ref": "#/definitions/QueueState"
                 },
                 "version": {
                     "type": "integer",

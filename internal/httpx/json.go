@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-playground/validator/v10"
 )
@@ -42,15 +43,15 @@ func JSONResponse(w http.ResponseWriter, status int, data any) error {
 }
 
 type Problem struct {
-	Type               string       `json:"type" example:"about:blank"`
-	Title              string       `json:"title"`
-	Status             int          `json:"status"`
-	Detail             string       `json:"detail,omitempty"`
-	Code               string       `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,rate_limited,queue_busy,timeout,internal_error"`
-	RequestID          string       `json:"request_id"`
-	Errors             []FieldError `json:"errors,omitempty"`
-	RequiredPermission string       `json:"required_permission,omitempty" enums:"queue.view,queue.update,queue.delete,queue.manage_members,queue.manage_channels,ticket.operate,ticket.view_phone"`
-	CurrentState       string       `json:"current_state,omitempty"`
+	Type               string            `json:"type" example:"about:blank"`
+	Title              string            `json:"title"`
+	Status             int               `json:"status"`
+	Detail             string            `json:"detail,omitempty"`
+	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,rate_limited,queue_busy,timeout,internal_error"`
+	RequestID          string            `json:"request_id"`
+	Errors             []FieldError      `json:"errors,omitempty"`
+	RequiredPermission access.Permission `json:"required_permission,omitempty"`
+	CurrentState       access.QueueState `json:"current_state,omitempty"`
 } //@name Problem
 
 type FieldError struct {

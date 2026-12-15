@@ -7,6 +7,7 @@ package repo
 import (
 	"context"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/google/uuid"
 )
 
@@ -23,14 +24,14 @@ type Querier interface {
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
-	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (string, error)
+	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
 	GetUserByEmail(ctx context.Context, email string) (AppUser, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
 	InsertQueueEvent(ctx context.Context, arg InsertQueueEventParams) error
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
-	ListRolePermissions(ctx context.Context, role string) ([]string, error)
+	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)

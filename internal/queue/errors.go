@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -14,8 +15,8 @@ type Error struct {
 	Code               string
 	Title              string
 	Detail             string
-	RequiredPermission string
-	CurrentState       string
+	RequiredPermission access.Permission
+	CurrentState       access.QueueState
 	Fields             []httpx.FieldError
 }
 
@@ -42,7 +43,7 @@ var (
 	}
 )
 
-func forbidden(permission string) *Error {
+func forbidden(permission access.Permission) *Error {
 	return &Error{
 		Status:             http.StatusForbidden,
 		Code:               "forbidden",
@@ -51,7 +52,7 @@ func forbidden(permission string) *Error {
 	}
 }
 
-func invalidTransition(state string) *Error {
+func invalidTransition(state access.QueueState) *Error {
 	return &Error{
 		Status:       http.StatusConflict,
 		Code:         "invalid_transition",

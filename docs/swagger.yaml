@@ -35,26 +35,32 @@ definitions:
     properties:
       permissions:
         items:
-          enum:
-          - queue.view
-          - queue.update
-          - queue.delete
-          - queue.manage_members
-          - queue.manage_channels
-          - ticket.operate
-          - ticket.view_phone
-          type: string
+          $ref: '#/definitions/Permission'
         type: array
       role:
-        enum:
-        - host
-        - manager
-        - staff
-        type: string
+        $ref: '#/definitions/QueueRole'
     required:
     - permissions
     - role
     type: object
+  Permission:
+    enum:
+    - queue.view
+    - queue.update
+    - queue.delete
+    - queue.manage_members
+    - queue.manage_channels
+    - ticket.operate
+    - ticket.view_phone
+    type: string
+    x-enum-varnames:
+    - QueueView
+    - QueueUpdate
+    - QueueDelete
+    - QueueManageMembers
+    - QueueManageChannels
+    - TicketOperate
+    - TicketViewPhone
   Problem:
     properties:
       code:
@@ -78,7 +84,7 @@ definitions:
         - internal_error
         type: string
       current_state:
-        type: string
+        $ref: '#/definitions/QueueState'
       detail:
         type: string
       errors:
@@ -88,15 +94,7 @@ definitions:
       request_id:
         type: string
       required_permission:
-        enum:
-        - queue.view
-        - queue.update
-        - queue.delete
-        - queue.manage_members
-        - queue.manage_channels
-        - ticket.operate
-        - ticket.view_phone
-        type: string
+        $ref: '#/definitions/Permission'
       status:
         type: integer
       title:
@@ -150,11 +148,7 @@ definitions:
         example: a1B2c3D4e5F6
         type: string
       state:
-        enum:
-        - open
-        - paused
-        - closed
-        type: string
+        $ref: '#/definitions/QueueState'
       time_zone:
         example: Asia/Dhaka
         type: string
@@ -188,17 +182,6 @@ definitions:
         type: string
     required:
     - active_tickets
-    type: object
-  QueueCommandResult:
-    properties:
-      queue:
-        $ref: '#/definitions/Queue'
-      version:
-        minimum: 1
-        type: integer
-    required:
-    - queue
-    - version
     type: object
   QueueCreate:
     properties:
@@ -234,6 +217,26 @@ definitions:
     required:
     - name
     type: object
+  QueueRole:
+    enum:
+    - host
+    - manager
+    - staff
+    type: string
+    x-enum-varnames:
+    - RoleHost
+    - RoleManager
+    - RoleStaff
+  QueueState:
+    enum:
+    - open
+    - paused
+    - closed
+    type: string
+    x-enum-varnames:
+    - QueueOpen
+    - QueuePaused
+    - QueueClosed
   QueueSummary:
     properties:
       active_count:
@@ -244,22 +247,14 @@ definitions:
         minimum: 1
         type: integer
       my_role:
-        enum:
-        - host
-        - manager
-        - staff
-        type: string
+        $ref: '#/definitions/QueueRole'
       name:
         type: string
       slug:
         example: a1B2c3D4e5F6
         type: string
       state:
-        enum:
-        - open
-        - paused
-        - closed
-        type: string
+        $ref: '#/definitions/QueueState'
       version:
         minimum: 1
         type: integer
@@ -773,7 +768,7 @@ paths:
       - application/json
       description: |-
         Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 `host_queue_limit`.
-        Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `show_full_phone` false. `cap` is at most 500.
+        Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `show_full_phone` false. `cap` is at most 500. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
       parameters:
       - description: UUID made by the client for this action
@@ -917,7 +912,7 @@ paths:
     get:
       description: |-
         The queue's settings, its `join_url`, and `my_access`: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs `queue.view` (every member).
-        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. The answer carries `ETag: "v{version}"`; send it back in `If-None-Match` to get 304 when nothing changed.
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
       - description: Queue id
@@ -926,30 +921,16 @@ paths:
         name: queueId
         required: true
         type: integer
-      - description: ETag from an earlier answer
-        in: header
-        name: If-None-Match
-        type: string
       produces:
       - application/json
       - application/problem+json
       responses:
         "200":
           description: OK
-          headers:
-            ETag:
-              description: \"v{version}\
-              type: string
           schema:
             $ref: '#/definitions/Queue'
-        "304":
-          description: Not modified
         "401":
           description: unauthenticated, token_expired, account_disabled
-          schema:
-            $ref: '#/definitions/Problem'
-        "403":
-          description: forbidden
           schema:
             $ref: '#/definitions/Problem'
         "404":
@@ -982,7 +963,8 @@ paths:
       - application/json
       - application/merge-patch+json
       description: |-
-        JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Needs `queue.update` (host or manager).
+        JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Answers with the updated queue. Needs `queue.update` (host or manager).
+        Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`, which belongs to the whole form; `null` for a field that cannot be cleared gives `not_allowed`; an unknown `time_zone` (it must be an IANA zone name such as `Asia/Dhaka`) gives `invalid_format`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
       parameters:
       - description: Queue id
@@ -1089,7 +1071,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/QueueCommandResult'
+            $ref: '#/definitions/Queue'
         "400":
           description: malformed_request, idempotency_key_required
           schema:
@@ -1164,7 +1146,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/QueueCommandResult'
+            $ref: '#/definitions/Queue'
         "400":
           description: malformed_request, idempotency_key_required
           schema:
@@ -1239,7 +1221,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/QueueCommandResult'
+            $ref: '#/definitions/Queue'
         "400":
           description: malformed_request, idempotency_key_required
           schema:
@@ -1314,7 +1296,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/QueueCommandResult'
+            $ref: '#/definitions/Queue'
         "400":
           description: malformed_request, idempotency_key_required
           schema:

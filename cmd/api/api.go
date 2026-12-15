@@ -78,8 +78,8 @@ func (app *application) mount() {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "If-None-Match", "X-CSRF-Token"},
-		ExposedHeaders:   []string{"ETag", "Link", "Location", "Retry-After"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"},
+		ExposedHeaders:   []string{"Link", "Location", "Retry-After"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))

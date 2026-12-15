@@ -7,6 +7,7 @@ package repo
 import (
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -102,23 +103,23 @@ type PushSubscription struct {
 }
 
 type Queue struct {
-	ID                 int64       `json:"id"`
-	Slug               string      `json:"slug"`
-	Name               string      `json:"name"`
-	Description        pgtype.Text `json:"description"`
-	State              string      `json:"state"`
-	Cap                pgtype.Int4 `json:"cap"`
-	NearFrontThreshold int32       `json:"near_front_threshold"`
-	DefaultServiceMin  int32       `json:"default_service_min"`
-	TimeZone           string      `json:"time_zone"`
-	ShowFullPhone      bool        `json:"show_full_phone"`
-	NumberEpoch        int32       `json:"number_epoch"`
-	NextNumber         int32       `json:"next_number"`
-	Version            int64       `json:"version"`
-	CreatedBy          *uuid.UUID  `json:"created_by"`
-	CreatedAt          time.Time   `json:"created_at"`
-	UpdatedAt          time.Time   `json:"updated_at"`
-	DeletedAt          *time.Time  `json:"deleted_at"`
+	ID                 int64             `json:"id"`
+	Slug               string            `json:"slug"`
+	Name               string            `json:"name"`
+	Description        pgtype.Text       `json:"description"`
+	State              access.QueueState `json:"state"`
+	Cap                pgtype.Int4       `json:"cap"`
+	NearFrontThreshold int32             `json:"near_front_threshold"`
+	DefaultServiceMin  int32             `json:"default_service_min"`
+	TimeZone           string            `json:"time_zone"`
+	ShowFullPhone      bool              `json:"show_full_phone"`
+	NumberEpoch        int32             `json:"number_epoch"`
+	NextNumber         int32             `json:"next_number"`
+	Version            int64             `json:"version"`
+	CreatedBy          *uuid.UUID        `json:"created_by"`
+	CreatedAt          time.Time         `json:"created_at"`
+	UpdatedAt          time.Time         `json:"updated_at"`
+	DeletedAt          *time.Time        `json:"deleted_at"`
 }
 
 type QueueEvent struct {
@@ -148,12 +149,12 @@ type QueueInvitation struct {
 }
 
 type QueueMember struct {
-	QueueID   int64      `json:"queue_id"`
-	UserID    uuid.UUID  `json:"user_id"`
-	Role      string     `json:"role"`
-	Scope     string     `json:"scope"`
-	AddedBy   *uuid.UUID `json:"added_by"`
-	CreatedAt time.Time  `json:"created_at"`
+	QueueID   int64            `json:"queue_id"`
+	UserID    uuid.UUID        `json:"user_id"`
+	Role      access.QueueRole `json:"role"`
+	Scope     string           `json:"scope"`
+	AddedBy   *uuid.UUID       `json:"added_by"`
+	CreatedAt time.Time        `json:"created_at"`
 }
 
 type RefreshToken struct {
@@ -173,9 +174,9 @@ type Role struct {
 }
 
 type RolePermission struct {
-	Role       string `json:"role"`
-	Permission string `json:"permission"`
-	Scope      string `json:"scope"`
+	Role       access.QueueRole  `json:"role"`
+	Permission access.Permission `json:"permission"`
+	Scope      string            `json:"scope"`
 }
 
 type Ticket struct {
