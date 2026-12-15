@@ -62,7 +62,7 @@ func newEnvWithLimits(t *testing.T, l limits) *env {
 	logger := zap.New(core).Sugar()
 	h := NewHandler(NewService(pool, testAppURL+"/", testSecret()), logger, l.perQueue, l.perIP)
 	r := chi.NewRouter()
-	r.Use(httpx.RequestLogger(logger))
+	r.Use(httpx.RequestLogger(logger, ticketPath))
 	r.Route("/api/v1", h.Routes)
 	return &env{t: t, pool: pool, router: r, logs: logs}
 }
@@ -196,11 +196,11 @@ func TestPublicViewAndJoin(t *testing.T) {
 	if res.status != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", res.status, res.body)
 	}
-	if res.header.Get("Location") != "" {
-		t.Errorf("Location = %q, want none until the ticket route exists", res.header.Get("Location"))
-	}
 	var got joinResponse
 	res.json(t, &got)
+	if loc := res.header.Get("Location"); loc != "/api/v1/tickets/"+got.Token {
+		t.Errorf("Location = %q, want /api/v1/tickets/%s", loc, got.Token)
+	}
 	if len(got.Token) != tokenLen || got.StatusURL != testAppURL+"/t/"+got.Token || got.Version != 2 {
 		t.Errorf("token %q status_url %q version %d", got.Token, got.StatusURL, got.Version)
 	}
@@ -301,6 +301,9 @@ func TestJoinRetryReplaysTheSameTicket(t *testing.T) {
 		b.Queue.State != access.QueuePaused || b.Ticket.EWT.Status != ewtPaused {
 		t.Errorf("retry = %+v, first token %s", b, a.Token)
 	}
+	if loc := again.header.Get("Location"); loc != "/api/v1/tickets/"+a.Token {
+		t.Errorf("retry Location = %q", loc)
+	}
 	if n := e.count(`SELECT count(*) FROM ticket WHERE queue_id = $1`, q.ID); n != 2 {
 		t.Errorf("tickets = %d, want 2", n)
 	}
@@ -311,6 +314,9 @@ func TestJoinRetryReplaysTheSameTicket(t *testing.T) {
 	reused := e.join(q.Slug, key, map[string]any{"display_name": "Someone else"})
 	if reused.status != http.StatusUnprocessableEntity || reused.problem(t).Code != "idempotency_key_reused" {
 		t.Errorf("other body: status %d body %s", reused.status, reused.body)
+	}
+	if loc := reused.header.Get("Location"); loc != "" {
+		t.Errorf("refused join sent Location %q", loc)
 	}
 }
 

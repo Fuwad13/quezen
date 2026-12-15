@@ -3,14 +3,18 @@ package httpx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestRateLimiterMiddlewareRetryAfter(t *testing.T) {
@@ -120,6 +124,42 @@ func TestRequestLoggerAllowsClearingWriteDeadline(t *testing.T) {
 
 	if err := <-errc; err != nil {
 		t.Fatalf("SetWriteDeadline() error = %v", err)
+	}
+}
+
+func TestRequestLoggerRedactsPaths(t *testing.T) {
+	const secret = "s3cr3tT0k3nVa1ue0000AA"
+	core, logs := observer.New(zap.InfoLevel)
+	r := chi.NewRouter()
+	r.Use(RequestLogger(zap.New(core).Sugar(), "/api/v1/tickets/"))
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Get("/tickets/{ticketToken}", func(http.ResponseWriter, *http.Request) {})
+		r.Post("/tickets/{ticketToken}/leave", func(http.ResponseWriter, *http.Request) {})
+		r.Get("/queues/{queueId}", func(http.ResponseWriter, *http.Request) {})
+	})
+
+	tests := []struct {
+		method, path, want string
+	}{
+		{http.MethodGet, "/api/v1/tickets/" + secret, "/api/v1/tickets/{ticketToken}"},
+		{http.MethodPost, "/api/v1/tickets/" + secret + "/leave", "/api/v1/tickets/{ticketToken}/leave"},
+		{http.MethodGet, "/api/v1/tickets/" + secret + "/nothing", "/api/v1/tickets/{redacted}"},
+		{http.MethodGet, "/api/v1/queues/42", "/api/v1/queues/42"},
+		{http.MethodGet, "/api/v1/unknown", "/api/v1/unknown"},
+	}
+	for _, tt := range tests {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(tt.method, tt.path, nil))
+		entries := logs.TakeAll()
+		if len(entries) != 1 {
+			t.Fatalf("%s %s: %d log entries", tt.method, tt.path, len(entries))
+		}
+		fields := entries[0].ContextMap()
+		if got := fields["path"]; got != tt.want {
+			t.Errorf("%s %s: logged path %v, want %s", tt.method, tt.path, got, tt.want)
+		}
+		if strings.Contains(fmt.Sprint(fields), secret) {
+			t.Errorf("%s %s: log entry holds the token: %v", tt.method, tt.path, fields)
+		}
 	}
 }
 
