@@ -61,34 +61,44 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem, se
 
 Clients branch on `code`, never on `title`. Validation errors (`422 validation_failed`) add `errors`, a list of `{pointer, code, message}` such as `{"pointer": "/name", "code": "too_short"}`. Other codes that any route can return are `rate_limited` (429, with `Retry-After`), `timeout` (503) and `internal_error` (500).
 
+Routes that change a queue need an `Idempotency-Key` header: a UUID the client makes per user action and reuses on retries. A retry replays the first answer; the same key with a different request answers `422 idempotency_key_reused`. A queue command that cannot get the queue's lock within 2 seconds answers `503 queue_busy` with `Retry-After: 1`, and is safe to retry with the same key.
+
 ### Endpoints
 
-| Method | Path                           | Auth              | Description                                                                                              |
-| ------ | ------------------------------ | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/v1/health`               | –                 | Liveness: the process is up                                                                              |
-| `GET`  | `/api/v1/ready`                | –                 | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency                   |
-| `GET`  | `/api/v1/docs`                 | –                 | Swagger UI; the spec is at `/api/v1/docs/doc.json`                                                       |
-| `GET`  | `/api/v1/auth/google/start`    | –                 | Redirect to Google sign-in (PKCE, state, nonce); `return_to` is a same-origin path                       |
-| `GET`  | `/api/v1/auth/google/callback` | –                 | Google redirect target; sets the token cookies and redirects into the app, or to `/sign-in?error={code}` |
-| `POST` | `/api/v1/auth/refresh`         | refresh cookie    | Rotate the refresh token and issue a new access token; a reused token ends the session                   |
-| `POST` | `/api/v1/auth/logout`          | access or refresh | Sign out this device (`204`)                                                                             |
-| `POST` | `/api/v1/auth/logout-all`      | access            | Sign out every device (`204`)                                                                            |
-| `GET`  | `/api/v1/me`                   | access            | The signed-in user                                                                                       |
+| Method   | Path                                                          | Auth              | Description                                                                                              |
+| -------- | ------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/v1/health`                                              | –                 | Liveness: the process is up                                                                              |
+| `GET`    | `/api/v1/ready`                                               | –                 | Readiness: pings Postgres (and Redis when enabled); `503` names the failing dependency                   |
+| `GET`    | `/api/v1/docs`                                                | –                 | Swagger UI; the spec is at `/api/v1/docs/doc.json`                                                       |
+| `GET`    | `/api/v1/auth/google/start`                                   | –                 | Redirect to Google sign-in (PKCE, state, nonce); `return_to` is a same-origin path                       |
+| `GET`    | `/api/v1/auth/google/callback`                                | –                 | Google redirect target; sets the token cookies and redirects into the app, or to `/sign-in?error={code}` |
+| `POST`   | `/api/v1/auth/refresh`                                        | refresh cookie    | Rotate the refresh token and issue a new access token; a reused token ends the session                   |
+| `POST`   | `/api/v1/auth/logout`                                         | access or refresh | Sign out this device (`204`)                                                                             |
+| `POST`   | `/api/v1/auth/logout-all`                                     | access            | Sign out every device (`204`)                                                                            |
+| `GET`    | `/api/v1/me`                                                  | access            | The signed-in user                                                                                       |
+| `GET`    | `/api/v1/queues`                                              | access            | Queues the user is a member of, newest first, paged with `limit` and `cursor`                            |
+| `POST`   | `/api/v1/queues`                                              | access            | Create a queue; the caller becomes its host (at most 10 hosted queues)                                   |
+| `GET`    | `/api/v1/queues/{queueId}`                                    | access            | A queue's settings, join link and the caller's role and permissions, with an `ETag`                      |
+| `PATCH`  | `/api/v1/queues/{queueId}`                                    | access            | Edit settings (merge patch); host or manager                                                             |
+| `DELETE` | `/api/v1/queues/{queueId}`                                    | access            | Delete a queue and cancel its active tickets; host only                                                  |
+| `POST`   | `/api/v1/queues/{queueId}/pause`, `resume`, `close`, `reopen` | access            | Change the queue's state; host or manager                                                                |
 
 ### Make targets
 
-| Target                                                | What it does                                                          |
-| ----------------------------------------------------- | --------------------------------------------------------------------- |
-| `make run`                                            | Run the API                                                           |
-| `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild |
-| `make build`                                          | Build `bin/api`                                                       |
-| `make test`                                           | Run unit tests with the race detector                                 |
-| `make tidy`                                           | `go mod tidy`                                                         |
-| `make gen-sql`                                        | Generate Go code from SQL with sqlc                                   |
-| `make gen-docs`                                       | Generate Swagger docs with swag                                       |
-| `make db-up` / `make db-down`                         | Start / stop Postgres and Redis                                       |
-| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`                              |
-| `make migrate-create name=x`                          | Create a new SQL migration                                            |
+| Target                                                | What it does                                                                             |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `make run`                                            | Run the API                                                                              |
+| `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild                    |
+| `make build`                                          | Build `bin/api`                                                                          |
+| `make test`                                           | Run tests with the race detector; set `TEST_DATABASE_URL` to also run the database tests |
+| `make tidy`                                           | `go mod tidy`                                                                            |
+| `make gen-sql`                                        | Generate Go code from SQL with sqlc                                                      |
+| `make gen-docs`                                       | Generate Swagger docs with swag                                                          |
+| `make db-up` / `make db-down`                         | Start / stop Postgres and Redis                                                          |
+| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`                                                 |
+| `make migrate-create name=x`                          | Create a new SQL migration                                                               |
+
+The database tests create a temporary database for each test from `TEST_DATABASE_URL`, an admin connection such as `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`, and drop it afterwards. They never use `DATABASE_URL`. Without the variable they are skipped locally; CI sets it and fails if it is missing.
 
 ## Project structure
 
@@ -105,8 +115,10 @@ internal/
       queries/                 SQL queries that sqlc compiles
       sqlc/                    generated query code (do not edit)
     cache/                     cache interface, Redis client, no-op fallback
+  db/postgresql/pgtest/        test helper: a fresh migrated database per test
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
+  queue/                       queues: create, list, settings, pause, close, reopen, delete
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)
 ```
@@ -115,7 +127,7 @@ Each feature package follows the same layout:
 
 - `dto.go`: request and response types and the mapping from database rows.
 - `errors.go`: sentinel errors the service returns.
-- `service.go`: business logic. It declares the small interface of queries it needs, which `*repo.Queries` satisfies, so tests use a fake. There is no repository layer.
+- `service.go`: business logic. It declares the small interface of queries it needs, which `*repo.Queries` satisfies, so tests use a fake. There is no repository layer. A feature whose rules live in SQL, such as locking a queue, tests against a real database instead with `pgtest.New(t)`.
 - `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
 
 ## Adding a feature

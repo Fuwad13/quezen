@@ -5,12 +5,14 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	_ "time/tzdata"
 
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
@@ -94,7 +96,10 @@ func main() {
 		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
 	}
 
-	app := newApplication(cfg, logger, pool, cacheClient, httpx.NewValidator(), authHandler, rateLimiter)
+	validate := httpx.NewValidator()
+	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()), authHandler.RequireUser, validate, logger)
+
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {
