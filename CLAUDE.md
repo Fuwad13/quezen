@@ -16,6 +16,7 @@ Go 1.27, chi, pgx v5 with sqlc, goose migrations, zap, go-playground/validator, 
 cmd/api/                 config, wiring (main.go) and the router (api.go)
 internal/<feature>/      one package per feature: auth, queue, ...
 internal/httpx/          middleware, JSON and problem responses, request decoding, allowed origins
+internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
 internal/db/postgresql/  pool, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
 docs/                    generated Swagger spec
@@ -50,7 +51,7 @@ For every new or changed handler:
 
 ## Commands that change a queue
 
-Follow the pattern in `internal/queue/service.go`, which follows the plan's concurrency section:
+Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/service.go` does. It follows the plan's concurrency section:
 
 1. One transaction: `SET LOCAL lock_timeout = '2s'`, then take the idempotency key's advisory lock and replay a stored answer if there is one.
 2. Check the permission and lock the queue row in one query (`LockQueueWithPermission`, `FOR UPDATE OF q`). Do every other read in later statements.
@@ -64,7 +65,7 @@ Follow the pattern in `internal/queue/service.go`, which follows the plan's conc
 - Format with gopls (`gopls format -w`, `gopls imports -w`, one file per call). `go vet` and `staticcheck` must pass.
 - `context.Context` is the first parameter. Constructors are `NewX`. Keep request and response types unexported in their feature package.
 - Wrap errors with what failed: `fmt.Errorf("lock queue: %w", err)`. Map `pgx.ErrNoRows` to the package's not-found error, and Postgres errors by code and constraint name (`23505` with `queue_slug_key`), never by message.
-- Service errors that reach the client carry their status and `code` (see `queue.Error` and the auth errors). The handler maps them to an `httpx.Problem`, logs unknown errors with the request ID, and answers 503 `timeout` when the request deadline passed, else 500 `internal_error`.
+- Service errors that reach the client carry their status and `code` (see `queuecmd.Error` and the auth errors). The handler maps them to an `httpx.Problem`, logs unknown errors with the request ID, and answers 503 `timeout` when the request deadline passed, else 500 `internal_error`.
 - Validate input with `validate` struct tags where they fit and by hand where they don't (trimmed names, time zones, merge patches). Report field errors as `httpx.FieldError` with a JSON pointer (`/name`) and a code from the `FieldError.Code` enum.
 - New configuration goes in `internal/config` with validation, in `.env.example` with a one-line comment if it isn't obvious, and in the README's configuration table.
 

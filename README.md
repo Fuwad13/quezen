@@ -119,6 +119,7 @@ internal/
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
   queue/                       queues: create, list, settings, pause, close, reopen, delete
+  queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)
 ```
