@@ -67,7 +67,8 @@ func (app *application) mount() {
 	r := chi.NewRouter()
 
 	r.Use(middleware.RequestID)
-	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies))
+	r.Use(httpx.NoStore)
+	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies, app.cfg.App.ProxySecrets))
 	r.Use(httpx.RequestLogger(app.logger))
 	r.Use(httpx.Recoverer(app.logger))
 	r.Use(cors.Handler(cors.Options{

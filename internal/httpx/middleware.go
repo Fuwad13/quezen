@@ -2,12 +2,16 @@ package httpx
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
@@ -110,14 +114,63 @@ func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	}
 }
 
-func ClientIP(trustedProxies []string) func(http.Handler) http.Handler {
-	if len(trustedProxies) == 0 {
-		return middleware.ClientIPFromRemoteAddr
+const ProxySecretHeader = "X-Proxy-Secret"
+
+type proxiedClientIPKey struct{}
+
+func ClientIP(trustedProxies, proxySecrets []string) func(http.Handler) http.Handler {
+	base := middleware.ClientIPFromRemoteAddr
+	if len(trustedProxies) > 0 {
+		base = middleware.ClientIPFromXFF(trustedProxies...)
 	}
-	return middleware.ClientIPFromXFF(trustedProxies...)
+	digests := make([][sha256.Size]byte, 0, len(proxySecrets))
+	for _, s := range proxySecrets {
+		digests = append(digests, sha256.Sum256([]byte(s)))
+	}
+	return func(next http.Handler) http.Handler {
+		inner := base(next)
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			secret := r.Header.Get(ProxySecretHeader)
+			r.Header.Del(ProxySecretHeader)
+			if secret != "" && matchesSecret(digests, secret) {
+				if ip, ok := leftmostForwardedFor(r); ok {
+					r = r.WithContext(context.WithValue(r.Context(), proxiedClientIPKey{}, ip.String()))
+				}
+			}
+			inner.ServeHTTP(w, r)
+		})
+	}
+}
+
+func matchesSecret(digests [][sha256.Size]byte, secret string) bool {
+	got := sha256.Sum256([]byte(secret))
+	match := 0
+	for _, d := range digests {
+		match |= subtle.ConstantTimeCompare(got[:], d[:])
+	}
+	return match == 1
+}
+
+func leftmostForwardedFor(r *http.Request) (netip.Addr, bool) {
+	first, _, _ := strings.Cut(r.Header.Get("X-Forwarded-For"), ",")
+	ip, err := netip.ParseAddr(strings.TrimSpace(first))
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return ip.Unmap().WithZone(""), true
+}
+
+func NoStore(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func clientIP(r *http.Request) string {
+	if ip, ok := r.Context().Value(proxiedClientIPKey{}).(string); ok {
+		return ip
+	}
 	if ip := middleware.GetClientIP(r.Context()); ip != "" {
 		return ip
 	}

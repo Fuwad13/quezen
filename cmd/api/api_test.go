@@ -95,3 +95,25 @@ func TestHealthIsNotRateLimited(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryResponseIsNoStore(t *testing.T) {
+	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
+	app.mount()
+
+	for _, path := range []string{"/api/v1/health", "/api/v1/docs", "/api/v1/docs/doc.json", "/api/v1/nope"} {
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("GET %s (%d) Cache-Control = %q, want no-store", path, rec.Code, got)
+		}
+		if path == "/api/v1/nope" && rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d", path, rec.Code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/docs/doc.json", nil))
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("rate-limited response = %d, Cache-Control %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+}

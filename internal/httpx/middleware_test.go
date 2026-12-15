@@ -124,34 +124,67 @@ func TestRequestLoggerAllowsClearingWriteDeadline(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
+	const current = "current-secret-0123456789abcdef0123"
+	const previous = "previous-secret-0123456789abcdef012"
 	tests := []struct {
 		name    string
 		trusted []string
+		secrets []string
 		remote  string
+		secret  string
 		xff     string
 		want    string
 	}{
-		{"no proxies ignores xff", nil, "203.0.113.7:1234", "198.51.100.1", "203.0.113.7"},
-		{"trusted proxy uses xff", []string{"10.0.0.0/8"}, "10.1.2.3:1234", "198.51.100.1", "198.51.100.1"},
-		{"untrusted peer ignores xff", []string{"10.0.0.0/8"}, "203.0.113.7:1234", "198.51.100.1", "203.0.113.7"},
+		{"no proxies ignores xff", nil, nil, "203.0.113.7:1234", "", "198.51.100.1", "203.0.113.7"},
+		{"trusted proxy uses xff", []string{"10.0.0.0/8"}, nil, "10.1.2.3:1234", "", "198.51.100.1", "198.51.100.1"},
+		{"untrusted peer ignores xff", []string{"10.0.0.0/8"}, nil, "203.0.113.7:1234", "", "198.51.100.1", "203.0.113.7"},
+		{"matching secret uses leftmost xff", nil, []string{current}, "76.76.21.9:443", current, "198.51.100.1, 76.76.21.21", "198.51.100.1"},
+		{"previous secret still works", nil, []string{current, previous}, "76.76.21.9:443", previous, "198.51.100.1", "198.51.100.1"},
+		{"wrong secret ignores xff", nil, []string{current}, "76.76.21.9:443", "guess", "198.51.100.1", "76.76.21.9"},
+		{"secret without configured secrets ignores xff", nil, nil, "76.76.21.9:443", current, "198.51.100.1", "76.76.21.9"},
+		{"matching secret with bad xff falls back", nil, []string{current}, "76.76.21.9:443", current, "not-an-ip", "76.76.21.9"},
+		{"matching secret folds v4-mapped ipv6", nil, []string{current}, "76.76.21.9:443", current, "::ffff:198.51.100.1", "198.51.100.1"},
+		{"wrong secret falls back to trusted proxies", []string{"10.0.0.0/8"}, []string{current}, "10.1.2.3:1234", "guess", "198.51.100.1", "198.51.100.1"},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var got string
-			h := ClientIP(tt.trusted)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var got, forwardedSecret string
+			h := ClientIP(tt.trusted, tt.secrets)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				got = clientIP(r)
+				forwardedSecret = r.Header.Get(ProxySecretHeader)
 			}))
 
 			req := httptest.NewRequest(http.MethodGet, "/", nil)
 			req.RemoteAddr = tt.remote
 			req.Header.Set("X-Forwarded-For", tt.xff)
+			if tt.secret != "" {
+				req.Header.Set(ProxySecretHeader, tt.secret)
+			}
 			h.ServeHTTP(httptest.NewRecorder(), req)
 
 			if got != tt.want {
 				t.Fatalf("client IP = %q, want %q", got, tt.want)
 			}
+			if forwardedSecret != "" {
+				t.Fatal("proxy secret header reached the handler")
+			}
 		})
+	}
+}
+
+func TestNoStore(t *testing.T) {
+	h := NoStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/public" {
+			w.Header().Set("Cache-Control", "public, max-age=60")
+		}
+	}))
+	for path, want := range map[string]string{"/": "no-store", "/public": "public, max-age=60"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if got := rec.Header().Get("Cache-Control"); got != want {
+			t.Errorf("%s Cache-Control = %q, want %q", path, got, want)
+		}
 	}
 }
 
