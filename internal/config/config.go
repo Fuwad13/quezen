@@ -8,9 +8,14 @@ import (
 	"net/netip"
 	"net/url"
 	"time"
+
+	"github.com/Fuwad13/quezen/internal/origin"
 )
 
-const signInCookieKeyLen = 32
+const (
+	signInCookieKeyLen = 32
+	minProxySecretLen  = 32
+)
 
 type Config struct {
 	App         AppConfig
@@ -27,8 +32,10 @@ type AppConfig struct {
 	APIVersion         string
 	ExternalURL        string
 	AppURL             string
+	ExtraOrigins       []string
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
+	ProxySecrets       []string
 	ShutdownTimeout    time.Duration
 }
 
@@ -82,7 +89,9 @@ func Load() (*Config, error) {
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
 			AppURL:             GetString("APP_URL", "http://localhost:3000"),
 			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
+			ExtraOrigins:       GetStringArray("APP_EXTRA_ORIGINS", nil),
 			TrustedProxies:     GetStringArray("TRUSTED_PROXIES", nil),
+			ProxySecrets:       GetStringArray("PROXY_SECRETS", nil),
 			ShutdownTimeout:    read(&errs, "SHUTDOWN_TIMEOUT", 10*time.Second, GetDuration),
 		},
 		DB: DBConfig{
@@ -142,8 +151,14 @@ func (c *Config) Validate() error {
 	if c.DB.MinConns < 0 || c.DB.MinConns > c.DB.MaxConns {
 		errs = append(errs, errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS"))
 	}
-	if err := validateOrigin(c.App.AppURL); err != nil {
-		errs = append(errs, fmt.Errorf("APP_URL %w", err))
+	if _, err := origin.New(c.App.AppURL, c.App.ExtraOrigins); err != nil {
+		errs = append(errs, err)
+	}
+	for _, s := range c.App.ProxySecrets {
+		if len(s) < minProxySecretLen {
+			errs = append(errs, fmt.Errorf("PROXY_SECRETS: each secret must be at least %d characters", minProxySecretLen))
+			break
+		}
 	}
 	if c.Google.ClientID == "" {
 		errs = append(errs, errors.New("GOOGLE_CLIENT_ID is required"))
@@ -179,17 +194,6 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
-}
-
-func validateOrigin(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return errors.New("must be an http or https origin")
-	}
-	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return errors.New("must be an origin with no path, query or fragment")
-	}
-	return nil
 }
 
 func getEd25519Key(key string, fallback ed25519.PrivateKey) (ed25519.PrivateKey, error) {
