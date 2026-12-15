@@ -185,7 +185,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int					true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
 // @Param			body			body		updateQueueRequest	true	"Fields to change"
-// @Success		200				{object}	commandResult
+// @Success		200				{object}	queueResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -222,7 +222,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
 // @Success		200				{object}	commandResult
-// @Failure		400				{object}	httpx.Problem	"idempotency_key_required"
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
@@ -247,7 +247,7 @@ func (h *Handler) pause(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
 // @Success		200				{object}	commandResult
-// @Failure		400				{object}	httpx.Problem	"idempotency_key_required"
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
@@ -311,7 +311,7 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
 // @Success		200				{object}	commandResult
-// @Failure		400				{object}	httpx.Problem	"idempotency_key_required"
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
@@ -336,7 +336,7 @@ func (h *Handler) reopen(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path	int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header	string	true	"UUID made by the client for this action"	format(uuid)
 // @Success		204				"Deleted"
-// @Failure		400				{object}	httpx.Problem	"idempotency_key_required"
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"

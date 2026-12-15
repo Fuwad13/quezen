@@ -638,11 +638,10 @@ func TestUpdateQueue(t *testing.T) {
 	if res.status != http.StatusOK {
 		t.Fatalf("status %d body %s", res.status, res.body)
 	}
-	var out commandResult
-	res.json(t, &out)
-	got := out.Queue
-	if got.Name != "New name" || got.Description != nil || got.Cap != nil || got.TimeZone != "Europe/Berlin" || got.NearFrontThreshold != 3 || out.Version != 2 {
-		t.Errorf("updated = %+v", out)
+	var got queueResponse
+	res.json(t, &got)
+	if got.Name != "New name" || got.Description != nil || got.Cap != nil || got.TimeZone != "Europe/Berlin" || got.NearFrontThreshold != 3 || got.Version != 2 || got.MyAccess.Role != RoleHost {
+		t.Errorf("updated = %+v", got)
 	}
 	evs := e.events(q.ID)
 	if evs[len(evs)-1].Type != "queue_updated" || string(evs[len(evs)-1].Payload) != `{"fields": ["name", "description", "cap", "time_zone"]}` {
@@ -650,10 +649,10 @@ func TestUpdateQueue(t *testing.T) {
 	}
 
 	res = e.do(call{method: http.MethodPatch, path: path, user: host, key: key(), body: `{"cap":25,"show_full_phone":true}`})
-	out = commandResult{}
-	res.json(t, &out)
-	if out.Queue.Cap == nil || *out.Queue.Cap != 25 || !out.Queue.ShowFullPhone || out.Queue.Name != "New name" {
-		t.Errorf("second patch = %+v", out.Queue)
+	got = queueResponse{}
+	res.json(t, &got)
+	if got.Cap == nil || *got.Cap != 25 || !got.ShowFullPhone || got.Name != "New name" {
+		t.Errorf("second patch = %+v", got)
 	}
 
 	for body, want := range map[string]string{

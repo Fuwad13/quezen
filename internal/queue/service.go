@@ -176,7 +176,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem Idempotency
 	if err := checkPatch(req); err != nil {
 		return Response{}, err
 	}
-	return s.command(ctx, userID, idem, queueID, PermUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+	return s.runCommand(ctx, userID, idem, queueID, PermUpdate, false, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
 		params, changed := applyPatch(row, req)
 		updated, err := q.UpdateQueueSettings(ctx, params)
 		if err != nil {
@@ -260,6 +260,10 @@ func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem Idempot
 type commandFunc func(q *repo.Queries, row repo.Queue) (updated repo.Queue, event string, payload any, err error)
 
 func (s *Service) command(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, permission string, fn commandFunc) (Response, error) {
+	return s.runCommand(ctx, userID, idem, queueID, permission, true, fn)
+}
+
+func (s *Service) runCommand(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, permission string, wrap bool, fn commandFunc) (Response, error) {
 	return s.idempotent(ctx, userID, idem, func(q *repo.Queries) (int, any, error) {
 		row, err := lockQueue(ctx, q, queueID, userID, permission)
 		if err != nil {
@@ -279,6 +283,9 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem Idempotenc
 		view, err := s.view(ctx, q, updated, role)
 		if err != nil {
 			return 0, nil, err
+		}
+		if !wrap {
+			return http.StatusOK, view, nil
 		}
 		return http.StatusOK, commandResult{Version: updated.Version, Queue: view}, nil
 	})

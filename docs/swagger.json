@@ -760,7 +760,7 @@
                         "description": "Deleted"
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -871,7 +871,7 @@
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1101,7 +1101,7 @@
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -1211,7 +1211,7 @@
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -1321,7 +1321,7 @@
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }

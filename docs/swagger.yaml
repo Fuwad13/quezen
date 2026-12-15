@@ -870,7 +870,7 @@ paths:
         "204":
           description: Deleted
         "400":
-          description: idempotency_key_required
+          description: malformed_request, idempotency_key_required
           schema:
             $ref: '#/definitions/Problem'
         "401":
@@ -1010,7 +1010,7 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/QueueCommandResult'
+            $ref: '#/definitions/Queue'
         "400":
           description: malformed_request, idempotency_key_required
           schema:
@@ -1166,7 +1166,7 @@ paths:
           schema:
             $ref: '#/definitions/QueueCommandResult'
         "400":
-          description: idempotency_key_required
+          description: malformed_request, idempotency_key_required
           schema:
             $ref: '#/definitions/Problem'
         "401":
@@ -1241,7 +1241,7 @@ paths:
           schema:
             $ref: '#/definitions/QueueCommandResult'
         "400":
-          description: idempotency_key_required
+          description: malformed_request, idempotency_key_required
           schema:
             $ref: '#/definitions/Problem'
         "401":
@@ -1316,7 +1316,7 @@ paths:
           schema:
             $ref: '#/definitions/QueueCommandResult'
         "400":
-          description: idempotency_key_required
+          description: malformed_request, idempotency_key_required
           schema:
             $ref: '#/definitions/Problem'
         "401":

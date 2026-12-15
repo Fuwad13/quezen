@@ -768,7 +768,7 @@ const docTemplate = `{
                         "description": "Deleted"
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -879,7 +879,7 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/QueueCommandResult"
+                            "$ref": "#/definitions/Queue"
                         }
                     },
                     "400": {
@@ -1109,7 +1109,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -1219,7 +1219,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -1329,7 +1329,7 @@ const docTemplate = `{
                         }
                     },
                     "400": {
-                        "description": "idempotency_key_required",
+                        "description": "malformed_request, idempotency_key_required",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
