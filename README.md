@@ -1,6 +1,6 @@
 # Quezen
 
-Quezen is an open-source queue management API. Owners create queues and share a public link; joiners use it to take a place in line and track their position and expected wait in real time.
+Quezen is a queue management API. Owners create queues and share a public link; joiners use it to take a place in line and track their position and expected wait in real time.
 
 This is the backend: a Go REST API with JWT auth, PostgreSQL and an optional Redis cache. It is in early development.
 
