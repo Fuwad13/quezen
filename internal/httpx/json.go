@@ -42,23 +42,33 @@ func JSONResponse(w http.ResponseWriter, status int, data any) error {
 }
 
 type Problem struct {
-	Type      string       `json:"type" example:"about:blank"`
-	Title     string       `json:"title"`
-	Status    int          `json:"status"`
-	Detail    string       `json:"detail,omitempty"`
-	Code      string       `json:"code" enums:"malformed_request,validation_failed,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,rate_limited,timeout,internal_error"`
-	RequestID string       `json:"request_id"`
-	Errors    []FieldError `json:"errors,omitempty"`
+	Type               string       `json:"type" example:"about:blank"`
+	Title              string       `json:"title"`
+	Status             int          `json:"status"`
+	Detail             string       `json:"detail,omitempty"`
+	Code               string       `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,rate_limited,queue_busy,timeout,internal_error"`
+	RequestID          string       `json:"request_id"`
+	Errors             []FieldError `json:"errors,omitempty"`
+	RequiredPermission string       `json:"required_permission,omitempty" enums:"queue.view,queue.update,queue.delete,queue.manage_members,queue.manage_channels,ticket.operate,ticket.view_phone"`
+	CurrentState       string       `json:"current_state,omitempty"`
 } //@name Problem
 
 type FieldError struct {
 	Pointer string `json:"pointer" example:"/name"`
-	Code    string `json:"code" enums:"required,too_short,too_long,out_of_range,invalid_format,unknown_field,not_allowed"`
+	Code    string `json:"code" enums:"required,too_short,too_long,out_of_range,invalid_format,unknown_field,not_allowed,no_fields"`
 	Message string `json:"message,omitempty"`
 } //@name FieldError
 
 func WriteProblem(w http.ResponseWriter, r *http.Request, status int, code, title string) error {
 	return writeProblem(w, r, Problem{Status: status, Code: code, Title: title})
+}
+
+func WriteProblemDetails(w http.ResponseWriter, r *http.Request, p Problem) error {
+	return writeProblem(w, r, p)
+}
+
+func WriteValidationFailed(w http.ResponseWriter, r *http.Request, errs []FieldError) error {
+	return writeValidationFailed(w, r, errs)
 }
 
 func writeProblem(w http.ResponseWriter, r *http.Request, p Problem) error {
@@ -152,6 +162,19 @@ func Read(w http.ResponseWriter, r *http.Request, data any) error {
 }
 
 func ReadAndValidate[T any](w http.ResponseWriter, r *http.Request, v *validator.Validate, dst *T) bool {
+	if !ReadBody(w, r, dst) {
+		return false
+	}
+
+	if err := v.Struct(dst); err != nil {
+		_ = writeValidationErrors(w, r, err)
+		return false
+	}
+
+	return true
+}
+
+func ReadBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	if err := Read(w, r, dst); err != nil {
 		if field, ok := unknownField(err); ok {
 			_ = writeValidationFailed(w, r, []FieldError{{
@@ -164,12 +187,6 @@ func ReadAndValidate[T any](w http.ResponseWriter, r *http.Request, v *validator
 		_ = writeMalformed(w, r, decodeErrorMessage(err))
 		return false
 	}
-
-	if err := v.Struct(dst); err != nil {
-		_ = writeValidationErrors(w, r, err)
-		return false
-	}
-
 	return true
 }
 

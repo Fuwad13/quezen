@@ -447,6 +447,956 @@ const docTemplate = `{
                 }
             }
         },
+        "/queues": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The queues the caller is a member of (host, manager or staff), newest first, with the caller's role, the state, the number of active tickets and the version. Deleted queues are left out.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token. Page with ` + "`" + `limit` + "`" + ` and the ` + "`" + `next_cursor` + "`" + ` from the previous page; ` + "`" + `next_cursor` + "`" + ` is null on the last page.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "List my queues",
+                "parameters": [
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/QueueSummaryPage"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed: limit out of range or cursor not from this list",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character ` + "`" + `slug` + "`" + ` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 ` + "`" + `host_queue_limit` + "`" + `.\nOmitted fields take their defaults: no description, no cap, ` + "`" + `near_front_threshold` + "`" + ` 3, ` + "`" + `default_service_min` + "`" + ` 5, ` + "`" + `time_zone` + "`" + ` UTC and ` + "`" + `show_full_phone` + "`" + ` false. ` + "`" + `cap` + "`" + ` is at most 500.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Create a queue",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The new queue",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/Queue"
+                        },
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "/api/v1/queues/{queueId}"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "host_queue_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The queue's settings, its ` + "`" + `join_url` + "`" + `, and ` + "`" + `my_access` + "`" + `: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs ` + "`" + `queue.view` + "`" + ` (every member).\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. The answer carries ` + "`" + `ETag: \"v{version}\"` + "`" + `; send it back in ` + "`" + `If-None-Match` + "`" + ` to get 304 when nothing changed.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Get a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag from an earlier answer",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Queue"
+                        },
+                        "headers": {
+                            "ETag": {
+                                "type": "string",
+                                "description": "\\\"v{version}\\"
+                            }
+                        }
+                    },
+                    "304": {
+                        "description": "Not modified"
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Closes the queue, ends its active tickets as cancelled and removes it from every member's list at once. Needs ` + "`" + `queue.delete` + "`" + ` (host only).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Delete a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + ` or ` + "`" + `cap` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. The last write wins. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "consumes": [
+                    "application/json",
+                    "application/merge-patch+json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Edit queue settings",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Queue"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/close": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Open or paused to closed. ` + "`" + `keep_serving` + "`" + ` keeps the active tickets so the team can finish the line; ` + "`" + `cancel_all` + "`" + ` ends every active ticket as cancelled. A closed queue refuses joins. A closed queue answers 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Close a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "What happens to active tickets",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/QueueClose"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/QueueCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/pause": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Open to paused. A paused queue refuses joins and keeps every ticket. Any other state answers 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Pause a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/QueueCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/reopen": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Closed to open. Ticket numbering carries on from where it stopped. Any other state answers 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Reopen a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/QueueCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/resume": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Paused to open. Any other state answers 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Resume a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/QueueCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/ready": {
             "get": {
                 "description": "Pings PostgreSQL, and Redis when enabled. Each check is ` + "`" + `ok` + "`" + ` or ` + "`" + `unavailable` + "`" + `; any ` + "`" + `unavailable` + "`" + ` check makes the status ` + "`" + `unavailable` + "`" + ` with a 503.",
@@ -491,7 +1441,8 @@ const docTemplate = `{
                         "out_of_range",
                         "invalid_format",
                         "unknown_field",
-                        "not_allowed"
+                        "not_allowed",
+                        "no_fields"
                     ]
                 },
                 "message": {
@@ -517,6 +1468,38 @@ const docTemplate = `{
                 }
             }
         },
+        "MyAccess": {
+            "type": "object",
+            "required": [
+                "permissions",
+                "role"
+            ],
+            "properties": {
+                "permissions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "queue.view",
+                            "queue.update",
+                            "queue.delete",
+                            "queue.manage_members",
+                            "queue.manage_channels",
+                            "ticket.operate",
+                            "ticket.view_phone"
+                        ]
+                    }
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "host",
+                        "manager",
+                        "staff"
+                    ]
+                }
+            }
+        },
         "Problem": {
             "type": "object",
             "required": [
@@ -532,15 +1515,25 @@ const docTemplate = `{
                     "enum": [
                         "malformed_request",
                         "validation_failed",
+                        "idempotency_key_required",
+                        "idempotency_key_reused",
                         "unauthenticated",
                         "token_expired",
                         "refresh_invalid",
                         "account_disabled",
                         "origin_mismatch",
+                        "forbidden",
+                        "not_found",
+                        "invalid_transition",
+                        "host_queue_limit",
                         "rate_limited",
+                        "queue_busy",
                         "timeout",
                         "internal_error"
                     ]
+                },
+                "current_state": {
+                    "type": "string"
                 },
                 "detail": {
                     "type": "string"
@@ -554,6 +1547,18 @@ const docTemplate = `{
                 "request_id": {
                     "type": "string"
                 },
+                "required_permission": {
+                    "type": "string",
+                    "enum": [
+                        "queue.view",
+                        "queue.update",
+                        "queue.delete",
+                        "queue.manage_members",
+                        "queue.manage_channels",
+                        "ticket.operate",
+                        "ticket.view_phone"
+                    ]
+                },
                 "status": {
                     "type": "integer"
                 },
@@ -563,6 +1568,277 @@ const docTemplate = `{
                 "type": {
                     "type": "string",
                     "example": "about:blank"
+                }
+            }
+        },
+        "Queue": {
+            "type": "object",
+            "required": [
+                "cap",
+                "created_at",
+                "default_service_min",
+                "description",
+                "id",
+                "join_url",
+                "my_access",
+                "name",
+                "near_front_threshold",
+                "next_number",
+                "numbering_epoch",
+                "show_full_phone",
+                "slug",
+                "state",
+                "time_zone",
+                "version"
+            ],
+            "properties": {
+                "cap": {
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "default_service_min": {
+                    "type": "integer"
+                },
+                "description": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 42
+                },
+                "join_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "example": "https://quezen.app/q/a1B2c3D4e5F6"
+                },
+                "my_access": {
+                    "$ref": "#/definitions/MyAccess"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "near_front_threshold": {
+                    "type": "integer"
+                },
+                "next_number": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "numbering_epoch": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "show_full_phone": {
+                    "type": "boolean"
+                },
+                "slug": {
+                    "type": "string",
+                    "example": "a1B2c3D4e5F6"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "paused",
+                        "closed"
+                    ]
+                },
+                "time_zone": {
+                    "type": "string",
+                    "example": "Asia/Dhaka"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "QueueClose": {
+            "type": "object",
+            "required": [
+                "active_tickets"
+            ],
+            "properties": {
+                "active_tickets": {
+                    "type": "string",
+                    "enum": [
+                        "keep_serving",
+                        "cancel_all"
+                    ]
+                }
+            }
+        },
+        "QueueCommandResult": {
+            "type": "object",
+            "required": [
+                "queue",
+                "version"
+            ],
+            "properties": {
+                "queue": {
+                    "$ref": "#/definitions/Queue"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "QueueCreate": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "cap": {
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1
+                },
+                "default_service_min": {
+                    "type": "integer",
+                    "default": 5,
+                    "maximum": 240,
+                    "minimum": 1
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 500
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "example": "Main counter"
+                },
+                "near_front_threshold": {
+                    "type": "integer",
+                    "default": 3,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "show_full_phone": {
+                    "type": "boolean",
+                    "default": false
+                },
+                "time_zone": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "Asia/Dhaka"
+                }
+            }
+        },
+        "QueueSummary": {
+            "type": "object",
+            "required": [
+                "active_count",
+                "id",
+                "my_role",
+                "name",
+                "slug",
+                "state",
+                "version"
+            ],
+            "properties": {
+                "active_count": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 42
+                },
+                "my_role": {
+                    "type": "string",
+                    "enum": [
+                        "host",
+                        "manager",
+                        "staff"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string",
+                    "example": "a1B2c3D4e5F6"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "paused",
+                        "closed"
+                    ]
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "QueueSummaryPage": {
+            "type": "object",
+            "required": [
+                "items",
+                "next_cursor"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/QueueSummary"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "QueueUpdate": {
+            "type": "object",
+            "properties": {
+                "cap": {
+                    "type": "integer",
+                    "maximum": 500,
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "default_service_min": {
+                    "type": "integer",
+                    "maximum": 240,
+                    "minimum": 1
+                },
+                "description": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true
+                },
+                "name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 1
+                },
+                "near_front_threshold": {
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "show_full_phone": {
+                    "type": "boolean"
+                },
+                "time_zone": {
+                    "type": "string",
+                    "maxLength": 64,
+                    "example": "Asia/Dhaka"
                 }
             }
         },

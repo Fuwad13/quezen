@@ -11,6 +11,7 @@ definitions:
         - invalid_format
         - unknown_field
         - not_allowed
+        - no_fields
         type: string
       message:
         type: string
@@ -30,20 +31,53 @@ definitions:
     required:
     - status
     type: object
+  MyAccess:
+    properties:
+      permissions:
+        items:
+          enum:
+          - queue.view
+          - queue.update
+          - queue.delete
+          - queue.manage_members
+          - queue.manage_channels
+          - ticket.operate
+          - ticket.view_phone
+          type: string
+        type: array
+      role:
+        enum:
+        - host
+        - manager
+        - staff
+        type: string
+    required:
+    - permissions
+    - role
+    type: object
   Problem:
     properties:
       code:
         enum:
         - malformed_request
         - validation_failed
+        - idempotency_key_required
+        - idempotency_key_reused
         - unauthenticated
         - token_expired
         - refresh_invalid
         - account_disabled
         - origin_mismatch
+        - forbidden
+        - not_found
+        - invalid_transition
+        - host_queue_limit
         - rate_limited
+        - queue_busy
         - timeout
         - internal_error
+        type: string
+      current_state:
         type: string
       detail:
         type: string
@@ -52,6 +86,16 @@ definitions:
           $ref: '#/definitions/FieldError'
         type: array
       request_id:
+        type: string
+      required_permission:
+        enum:
+        - queue.view
+        - queue.update
+        - queue.delete
+        - queue.manage_members
+        - queue.manage_channels
+        - ticket.operate
+        - ticket.view_phone
         type: string
       status:
         type: integer
@@ -66,6 +110,210 @@ definitions:
     - status
     - title
     - type
+    type: object
+  Queue:
+    properties:
+      cap:
+        type: integer
+        x-nullable: true
+      created_at:
+        format: date-time
+        type: string
+      default_service_min:
+        type: integer
+      description:
+        type: string
+        x-nullable: true
+      id:
+        example: 42
+        minimum: 1
+        type: integer
+      join_url:
+        example: https://quezen.app/q/a1B2c3D4e5F6
+        format: uri
+        type: string
+      my_access:
+        $ref: '#/definitions/MyAccess'
+      name:
+        type: string
+      near_front_threshold:
+        type: integer
+      next_number:
+        minimum: 1
+        type: integer
+      numbering_epoch:
+        minimum: 1
+        type: integer
+      show_full_phone:
+        type: boolean
+      slug:
+        example: a1B2c3D4e5F6
+        type: string
+      state:
+        enum:
+        - open
+        - paused
+        - closed
+        type: string
+      time_zone:
+        example: Asia/Dhaka
+        type: string
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - cap
+    - created_at
+    - default_service_min
+    - description
+    - id
+    - join_url
+    - my_access
+    - name
+    - near_front_threshold
+    - next_number
+    - numbering_epoch
+    - show_full_phone
+    - slug
+    - state
+    - time_zone
+    - version
+    type: object
+  QueueClose:
+    properties:
+      active_tickets:
+        enum:
+        - keep_serving
+        - cancel_all
+        type: string
+    required:
+    - active_tickets
+    type: object
+  QueueCommandResult:
+    properties:
+      queue:
+        $ref: '#/definitions/Queue'
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - queue
+    - version
+    type: object
+  QueueCreate:
+    properties:
+      cap:
+        maximum: 500
+        minimum: 1
+        type: integer
+      default_service_min:
+        default: 5
+        maximum: 240
+        minimum: 1
+        type: integer
+      description:
+        maxLength: 500
+        type: string
+      name:
+        example: Main counter
+        maxLength: 80
+        minLength: 1
+        type: string
+      near_front_threshold:
+        default: 3
+        maximum: 20
+        minimum: 1
+        type: integer
+      show_full_phone:
+        default: false
+        type: boolean
+      time_zone:
+        example: Asia/Dhaka
+        maxLength: 64
+        type: string
+    required:
+    - name
+    type: object
+  QueueSummary:
+    properties:
+      active_count:
+        minimum: 0
+        type: integer
+      id:
+        example: 42
+        minimum: 1
+        type: integer
+      my_role:
+        enum:
+        - host
+        - manager
+        - staff
+        type: string
+      name:
+        type: string
+      slug:
+        example: a1B2c3D4e5F6
+        type: string
+      state:
+        enum:
+        - open
+        - paused
+        - closed
+        type: string
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - active_count
+    - id
+    - my_role
+    - name
+    - slug
+    - state
+    - version
+    type: object
+  QueueSummaryPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/QueueSummary'
+        type: array
+      next_cursor:
+        type: string
+        x-nullable: true
+    required:
+    - items
+    - next_cursor
+    type: object
+  QueueUpdate:
+    properties:
+      cap:
+        maximum: 500
+        minimum: 1
+        type: integer
+        x-nullable: true
+      default_service_min:
+        maximum: 240
+        minimum: 1
+        type: integer
+      description:
+        maxLength: 500
+        type: string
+        x-nullable: true
+      name:
+        maxLength: 80
+        minLength: 1
+        type: string
+      near_front_threshold:
+        maximum: 20
+        minimum: 1
+        type: integer
+      show_full_phone:
+        type: boolean
+      time_zone:
+        example: Asia/Dhaka
+        maxLength: 64
+        type: string
     type: object
   Ready:
     properties:
@@ -465,6 +713,657 @@ paths:
       summary: The signed-in user
       tags:
       - account
+  /queues:
+    get:
+      description: |-
+        The queues the caller is a member of (host, manager or staff), newest first, with the caller's role, the state, the number of active tickets and the version. Deleted queues are left out.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token. Page with `limit` and the `next_cursor` from the previous page; `next_cursor` is null on the last page.
+      parameters:
+      - default: 50
+        description: Page size
+        in: query
+        maximum: 200
+        minimum: 1
+        name: limit
+        type: integer
+      - description: next_cursor from the previous page
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/QueueSummaryPage'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: 'validation_failed: limit out of range or cursor not from this
+            list'
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List my queues
+      tags:
+      - queues
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 `host_queue_limit`.
+        Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `show_full_phone` false. `cap` is at most 500.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The new queue
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/QueueCreate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              description: /api/v1/queues/{queueId}
+              type: string
+          schema:
+            $ref: '#/definitions/Queue'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: host_queue_limit
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Create a queue
+      tags:
+      - queues
+  /queues/{queueId}:
+    delete:
+      description: |-
+        Closes the queue, ends its active tickets as cancelled and removes it from every member's list at once. Needs `queue.delete` (host only).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: Deleted
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Delete a queue
+      tags:
+      - queues
+    get:
+      description: |-
+        The queue's settings, its `join_url`, and `my_access`: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs `queue.view` (every member).
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. The answer carries `ETag: "v{version}"`; send it back in `If-None-Match` to get 304 when nothing changed.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: ETag from an earlier answer
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          headers:
+            ETag:
+              description: \"v{version}\
+              type: string
+          schema:
+            $ref: '#/definitions/Queue'
+        "304":
+          description: Not modified
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Get a queue
+      tags:
+      - queues
+    patch:
+      consumes:
+      - application/json
+      - application/merge-patch+json
+      description: |-
+        JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Needs `queue.update` (host or manager).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Fields to change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/QueueUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Queue'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Edit queue settings
+      tags:
+      - queues
+  /queues/{queueId}/close:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Open or paused to closed. `keep_serving` keeps the active tickets so the team can finish the line; `cancel_all` ends every active ticket as cancelled. A closed queue refuses joins. A closed queue answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: What happens to active tickets
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/QueueClose'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/QueueCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Close a queue
+      tags:
+      - queues
+  /queues/{queueId}/pause:
+    post:
+      description: |-
+        Open to paused. A paused queue refuses joins and keeps every ticket. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/QueueCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Pause a queue
+      tags:
+      - queues
+  /queues/{queueId}/reopen:
+    post:
+      description: |-
+        Closed to open. Ticket numbering carries on from where it stopped. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/QueueCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Reopen a queue
+      tags:
+      - queues
+  /queues/{queueId}/resume:
+    post:
+      description: |-
+        Paused to open. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/QueueCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Resume a queue
+      tags:
+      - queues
   /ready:
     get:
       description: Pings PostgreSQL, and Redis when enabled. Each check is `ok` or

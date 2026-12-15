@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/health"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -40,6 +41,7 @@ type application struct {
 	cache       cache.CacheClient
 	validate    *validator.Validate
 	auth        *auth.Handler
+	queues      *queue.Handler
 	rateLimiter ratelimiter.RateLimiter
 }
 
@@ -50,6 +52,7 @@ func newApplication(
 	cacheClient cache.CacheClient,
 	validate *validator.Validate,
 	authHandler *auth.Handler,
+	queueHandler *queue.Handler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -59,6 +62,7 @@ func newApplication(
 		cache:       cacheClient,
 		validate:    validate,
 		auth:        authHandler,
+		queues:      queueHandler,
 		rateLimiter: rateLimiter,
 	}
 }
@@ -74,8 +78,8 @@ func (app *application) mount() {
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
-		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "X-CSRF-Token"},
-		ExposedHeaders:   []string{"Link"},
+		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "If-None-Match", "X-CSRF-Token"},
+		ExposedHeaders:   []string{"ETag", "Link", "Location", "Retry-After"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
@@ -98,6 +102,9 @@ func (app *application) mount() {
 				r.Use(httpx.Timeout(requestTimeout))
 				if app.auth != nil {
 					app.auth.Routes(r)
+				}
+				if app.queues != nil {
+					app.queues.Routes(r)
 				}
 			})
 		})
