@@ -81,7 +81,7 @@ func (app *application) mount() {
 	r.Use(middleware.RequestID)
 	r.Use(httpx.NoStore)
 	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies, app.cfg.App.ProxySecrets))
-	r.Use(httpx.RequestLogger(app.logger))
+	r.Use(httpx.RequestLogger(app.logger, apiBasePath+"/tickets/"))
 	r.Use(httpx.Recoverer(app.logger))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,

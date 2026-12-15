@@ -25,10 +25,12 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
+	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
+	GetQueue(ctx context.Context, id int64) (Queue, error)
 	GetQueueBySlug(ctx context.Context, slug string) (Queue, error)
 	GetQueueMember(ctx context.Context, arg GetQueueMemberParams) (GetQueueMemberRow, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
@@ -44,8 +46,10 @@ type Querier interface {
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
+	LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Queue, error)
 	LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
+	LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)

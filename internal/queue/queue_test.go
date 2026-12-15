@@ -512,7 +512,7 @@ func TestStateTransitions(t *testing.T) {
 		}
 		if s.status == http.StatusConflict {
 			p := res.problem(t)
-			if p.Code != "invalid_transition" || p.CurrentState != s.state {
+			if p.Code != "invalid_transition" || p.CurrentState != string(s.state) {
 				t.Errorf("step %d: problem %+v", i, p)
 			}
 			continue

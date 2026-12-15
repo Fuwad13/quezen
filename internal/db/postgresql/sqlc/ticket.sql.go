@@ -61,6 +61,85 @@ func (q *Queries) CountWaitingAhead(ctx context.Context, arg CountWaitingAheadPa
 	return column_1, err
 }
 
+const endTicket = `-- name: EndTicket :one
+UPDATE ticket
+SET
+    state = $2,
+    ended_at = now()
+WHERE
+    id = $1
+RETURNING
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+`
+
+type EndTicketParams struct {
+	ID    int64  `json:"id"`
+	State string `json:"state"`
+}
+
+func (q *Queries) EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error) {
+	row := q.db.QueryRow(ctx, endTicket, arg.ID, arg.State)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.QueueID,
+		&i.NumberEpoch,
+		&i.Number,
+		&i.DisplayName,
+		&i.Phone,
+		&i.TokenHash,
+		&i.LinkTokenHash,
+		&i.State,
+		&i.OrderKey,
+		&i.NearFrontArmed,
+		&i.NearFrontCrossings,
+		&i.NotificationsOn,
+		&i.SmsSent,
+		&i.LastDeliveryStatus,
+		&i.LastDeliveryAt,
+		&i.AddedBy,
+		&i.UserID,
+		&i.JoinedAt,
+		&i.CalledAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const getQueue = `-- name: GetQueue :one
+SELECT
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, show_full_phone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at
+FROM
+    queue
+WHERE
+    id = $1
+`
+
+func (q *Queries) GetQueue(ctx context.Context, id int64) (Queue, error) {
+	row := q.db.QueryRow(ctx, getQueue, id)
+	var i Queue
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.Description,
+		&i.State,
+		&i.Cap,
+		&i.NearFrontThreshold,
+		&i.DefaultServiceMin,
+		&i.TimeZone,
+		&i.ShowFullPhone,
+		&i.NumberEpoch,
+		&i.NextNumber,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getQueueBySlug = `-- name: GetQueueBySlug :one
 SELECT
     id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, show_full_phone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at
@@ -239,6 +318,43 @@ func (q *Queries) ListEstimatorEvents(ctx context.Context, arg ListEstimatorEven
 	return items, nil
 }
 
+const lockQueueByTokenHash = `-- name: LockQueueByTokenHash :one
+SELECT
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.show_full_phone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at
+FROM
+    queue q
+    JOIN ticket t ON t.queue_id = q.id
+WHERE
+    t.token_hash = $1
+FOR UPDATE OF
+    q
+`
+
+func (q *Queries) LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Queue, error) {
+	row := q.db.QueryRow(ctx, lockQueueByTokenHash, tokenHash)
+	var i Queue
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.Description,
+		&i.State,
+		&i.Cap,
+		&i.NearFrontThreshold,
+		&i.DefaultServiceMin,
+		&i.TimeZone,
+		&i.ShowFullPhone,
+		&i.NumberEpoch,
+		&i.NextNumber,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const lockQueueForJoin = `-- name: LockQueueForJoin :one
 SELECT
     id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, show_full_phone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at
@@ -270,6 +386,45 @@ func (q *Queries) LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+	)
+	return i, err
+}
+
+const lockTicketByTokenHash = `-- name: LockTicketByTokenHash :one
+SELECT
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+FROM
+    ticket
+WHERE
+    token_hash = $1
+FOR UPDATE
+`
+
+func (q *Queries) LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error) {
+	row := q.db.QueryRow(ctx, lockTicketByTokenHash, tokenHash)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.QueueID,
+		&i.NumberEpoch,
+		&i.Number,
+		&i.DisplayName,
+		&i.Phone,
+		&i.TokenHash,
+		&i.LinkTokenHash,
+		&i.State,
+		&i.OrderKey,
+		&i.NearFrontArmed,
+		&i.NearFrontCrossings,
+		&i.NotificationsOn,
+		&i.SmsSent,
+		&i.LastDeliveryStatus,
+		&i.LastDeliveryAt,
+		&i.AddedBy,
+		&i.UserID,
+		&i.JoinedAt,
+		&i.CalledAt,
+		&i.EndedAt,
 	)
 	return i, err
 }

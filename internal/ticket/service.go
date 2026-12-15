@@ -77,19 +77,19 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 	return view, err
 }
 
-func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest) (queuecmd.Response, error) {
+func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest) (queuecmd.Response, string, error) {
 	name, err := checkJoin(req)
 	if err != nil {
-		return queuecmd.Response{}, err
+		return queuecmd.Response{}, "", err
 	}
 	row, err := s.queueBySlug(ctx, repo.New(s.pool), slug)
 	if err != nil {
-		return queuecmd.Response{}, err
+		return queuecmd.Response{}, "", err
 	}
 	token := deriveToken(s.secret, row.ID, idem.Key)
 	hash := hashToken(token)
 	scope := fmt.Sprintf("join:%d", row.ID)
-	return queuecmd.RunUnstored(ctx, s.pool, scope, idem,
+	resp, err := queuecmd.RunUnstored(ctx, s.pool, scope, idem,
 		func(q *repo.Queries) (int, any, error) {
 			return s.join(ctx, q, row.ID, name, token, hash)
 		},
@@ -97,6 +97,10 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 			return s.replayJoin(ctx, q, slug, token, hash)
 		},
 	)
+	if err != nil {
+		return queuecmd.Response{}, "", err
+	}
+	return resp, token, nil
 }
 
 func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name, token string, hash []byte) (int, any, error) {
@@ -171,22 +175,17 @@ func (s *Service) replayJoin(ctx context.Context, q *repo.Queries, slug, token s
 }
 
 func (s *Service) joinResponse(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, token string) (joinResponse, error) {
-	info, err := s.ticketInfo(ctx, q, row, t)
+	view, err := s.joinerView(ctx, q, row, t)
 	if err != nil {
 		return joinResponse{}, err
 	}
 	return joinResponse{
 		Token:      token,
 		StatusURL:  s.appURL + "/t/" + token,
-		Version:    row.Version,
-		ServerTime: s.now().UTC(),
-		Ticket:     info,
-		Queue: joinerQueue{
-			Slug:     row.Slug,
-			Name:     row.Name,
-			State:    row.State,
-			Channels: channels{},
-		},
+		Version:    view.Version,
+		ServerTime: view.ServerTime,
+		Ticket:     view.Ticket,
+		Queue:      view.Queue,
 	}, nil
 }
 

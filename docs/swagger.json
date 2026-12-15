@@ -507,7 +507,7 @@
         },
         "/public/queues/{slug}/tickets": {
             "post": {
-                "description": "Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.",
+                "description": "Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.",
                 "consumes": [
                     "application/json"
                 ],
@@ -550,12 +550,24 @@
                         "description": "A retry of an earlier join: the same ticket as it is now",
                         "schema": {
                             "$ref": "#/definitions/JoinResponse"
+                        },
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "/api/v1/tickets/{token}, the ticket in the API"
+                            }
                         }
                     },
                     "201": {
                         "description": "Joined",
                         "schema": {
                             "$ref": "#/definitions/JoinResponse"
+                        },
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "/api/v1/tickets/{token}, the ticket in the API"
+                            }
                         }
                     },
                     "400": {
@@ -1891,6 +1903,154 @@
                     }
                 }
             }
+        },
+        "/tickets/{ticketToken}": {
+            "get": {
+                "description": "The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.\n`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.\nA token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Get a ticket",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's private token from the join answer",
+                        "name": "ticketToken",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicket"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/tickets/{ticketToken}/leave": {
+            "post": {
+                "description": "Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.\nWorks while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Leave the queue",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's private token from the join answer",
+                        "name": "ticketToken",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The ticket after leaving",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicket"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -2053,6 +2213,31 @@
                 },
                 "state": {
                     "$ref": "#/definitions/QueueState"
+                }
+            }
+        },
+        "JoinerTicket": {
+            "type": "object",
+            "required": [
+                "queue",
+                "server_time",
+                "ticket",
+                "version"
+            ],
+            "properties": {
+                "queue": {
+                    "$ref": "#/definitions/JoinerQueue"
+                },
+                "server_time": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "ticket": {
+                    "$ref": "#/definitions/JoinerTicketInfo"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
@@ -2277,7 +2462,19 @@
                     ]
                 },
                 "current_state": {
-                    "$ref": "#/definitions/QueueState"
+                    "type": "string",
+                    "enum": [
+                        "open",
+                        "paused",
+                        "closed",
+                        "waiting",
+                        "called",
+                        "served",
+                        "no_show",
+                        "left",
+                        "removed",
+                        "cancelled"
+                    ]
                 },
                 "detail": {
                     "type": "string"

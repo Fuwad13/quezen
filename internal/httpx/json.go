@@ -51,7 +51,7 @@ type Problem struct {
 	RequestID          string            `json:"request_id"`
 	Errors             []FieldError      `json:"errors,omitempty"`
 	RequiredPermission access.Permission `json:"required_permission,omitempty"`
-	CurrentState       access.QueueState `json:"current_state,omitempty"`
+	CurrentState       string            `json:"current_state,omitempty" enums:"open,paused,closed,waiting,called,served,no_show,left,removed,cancelled"`
 } //@name Problem
 
 type FieldError struct {

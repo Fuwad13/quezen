@@ -89,6 +89,8 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `DELETE` | `/api/v1/queues/{queueId}/members/{userId}`                   | access            | Remove a member (host only), or leave the queue yourself; the host cannot be removed                         |
 | `GET`    | `/api/v1/public/queues/{slug}`                                | –                 | A queue's public page: state, whether it takes joins, waiting count and expected wait                        |
 | `POST`   | `/api/v1/public/queues/{slug}/tickets`                        | –                 | Join as a guest; answers the ticket and its private `token` (5 a minute per queue and 30 an hour per client) |
+| `GET`    | `/api/v1/tickets/{ticketToken}`                               | ticket token      | The joiner's ticket: state, position, people ahead and expected wait                                         |
+| `POST`   | `/api/v1/tickets/{ticketToken}/leave`                         | ticket token      | Leave the queue; safe to repeat, no `Idempotency-Key`                                                        |
 
 ### Make targets
 
@@ -128,7 +130,7 @@ internal/
   member/                      queue members: list, change role, remove, leave
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
-  ticket/                      tickets: public queue page, guest join, ticket token, wait estimate
+  ticket/                      tickets: public queue page, guest join, ticket view and leave, ticket token, wait estimate
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)
 ```

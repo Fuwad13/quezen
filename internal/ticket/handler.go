@@ -39,6 +39,8 @@ func (h *Handler) Routes(r chi.Router) {
 			httpx.RateLimitBy(h.joinPerIP, h.logger, httpx.RemoteClientIP),
 		).Post("/tickets", h.join)
 	})
+	r.Get("/tickets/{ticketToken}", h.ticket)
+	r.Post("/tickets/{ticketToken}/leave", h.leave)
 }
 
 // @Summary		Get a queue's public page
@@ -66,7 +68,7 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Join a queue as a guest
 // @Description	Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
-// @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered.
+// @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
 // @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.
 // @Tags			public
@@ -77,6 +79,7 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 // @Param			body			body		joinRequest		true	"Who is joining"
 // @Success		200				{object}	joinResponse	"A retry of an earlier join: the same ticket as it is now"
 // @Success		201				{object}	joinResponse	"Joined"
+// @Header			200,201			{string}	Location		"/api/v1/tickets/{token}, the ticket in the API"
 // @Failure		400				{object}	httpx.Problem	"idempotency_key_required, malformed_request"
 // @Failure		404				{object}	httpx.Problem	"not_found"
 // @Failure		409				{object}	httpx.Problem	"queue_paused, queue_closed, queue_full"
@@ -97,6 +100,9 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ReadBody(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req)
+	resp, token, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req)
+	if err == nil {
+		w.Header().Set("Location", ticketPath+token)
+	}
 	queuecmd.Respond(w, r, h.logger, resp, err)
 }
