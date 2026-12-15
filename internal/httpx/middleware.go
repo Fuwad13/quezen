@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 )
@@ -91,7 +92,7 @@ func Recoverer(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 	}
 }
 
-func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
+func RequestLogger(logger *zap.SugaredLogger, redact ...string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -104,7 +105,7 @@ func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 				}
 				logger.Infow("request",
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", logPath(r, redact),
 					"status", status,
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
@@ -116,6 +117,21 @@ func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 			next.ServeHTTP(ww, r)
 		})
 	}
+}
+
+func logPath(r *http.Request, redact []string) string {
+	for _, prefix := range redact {
+		if !strings.HasPrefix(r.URL.Path, prefix) {
+			continue
+		}
+		if rc := chi.RouteContext(r.Context()); rc != nil {
+			if pattern := rc.RoutePattern(); strings.HasPrefix(pattern, prefix) {
+				return pattern
+			}
+		}
+		return prefix + "{redacted}"
+	}
+	return r.URL.Path
 }
 
 const ProxySecretHeader = "X-Proxy-Secret"

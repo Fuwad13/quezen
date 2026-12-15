@@ -194,3 +194,82 @@ func TestBumpQueueVersionSkipsDeletedQueue(t *testing.T) {
 		t.Fatalf("err = %v, want no rows", err)
 	}
 }
+
+func (f fixture) version(t *testing.T) int64 {
+	t.Helper()
+	var v int64
+	if err := f.pool.QueryRow(context.Background(), `SELECT version FROM queue WHERE id = $1`, f.queue.ID).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func (f fixture) bump(ctx context.Context, q *repo.Queries) (repo.Queue, error) {
+	if _, err := q.LockQueueByTokenHash(ctx, make([]byte, 32)); err != nil {
+		return repo.Queue{}, err
+	}
+	return q.BumpQueueVersion(ctx, f.queue.ID)
+}
+
+func TestRunLockedCommitsWithoutRecord(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	resp, err := RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+		row, err := f.bump(ctx, q)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, map[string]int64{"version": row.Version}, nil
+	})
+	if err != nil || resp.Status != http.StatusOK || string(resp.Body) != `{"version":2}` {
+		t.Fatalf("response %d %s, err %v", resp.Status, resp.Body, err)
+	}
+	if v := f.version(t); v != 2 {
+		t.Errorf("version = %d, want 2", v)
+	}
+	var records int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM idempotency_record`).Scan(&records); err != nil || records != 0 {
+		t.Errorf("idempotency records = %d, %v", records, err)
+	}
+}
+
+func TestRunLockedRollsBackOnError(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	_, err := RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+		if _, err := f.bump(ctx, q); err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, ErrNotFound
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+	if v := f.version(t); v != 1 {
+		t.Errorf("version = %d after a failed command, want 1", v)
+	}
+}
+
+func TestRunLockedAnswersQueueBusy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the 2s lock timeout")
+	}
+	f := newFixture(t)
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT id FROM queue WHERE id = $1 FOR UPDATE`, f.queue.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+		_, err := f.bump(ctx, q)
+		return http.StatusOK, nil, err
+	})
+	if !errors.Is(err, ErrQueueBusy) {
+		t.Fatalf("err = %v, want ErrQueueBusy", err)
+	}
+}
