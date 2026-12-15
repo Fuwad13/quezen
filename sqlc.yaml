@@ -26,3 +26,11 @@ sql:
             nullable: true
           - db_type: "timestamptz"
             go_type: "time.Time"
+          - column: "queue.state"
+            go_type: "github.com/Fuwad13/quezen/internal/access.QueueState"
+          - column: "queue_member.role"
+            go_type: "github.com/Fuwad13/quezen/internal/access.QueueRole"
+          - column: "role_permission.role"
+            go_type: "github.com/Fuwad13/quezen/internal/access.QueueRole"
+          - column: "role_permission.permission"
+            go_type: "github.com/Fuwad13/quezen/internal/access.Permission"

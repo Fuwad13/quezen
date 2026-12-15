@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
@@ -70,7 +71,7 @@ func (e *env) user(name string) uuid.UUID {
 	return id
 }
 
-func (e *env) addMember(queueID int64, userID uuid.UUID, role string) {
+func (e *env) addMember(queueID int64, userID uuid.UUID, role access.QueueRole) {
 	e.t.Helper()
 	if err := repo.New(e.pool).AddQueueMember(context.Background(), repo.AddQueueMemberParams{
 		QueueID: queueID, UserID: userID, Role: role,
@@ -217,7 +218,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if got, want := res.header.Get("Location"), "/api/v1/queues/"+strconv.FormatInt(q.ID, 10); got != want {
 		t.Errorf("Location = %q, want %q", got, want)
 	}
-	if q.Name != "Main counter" || q.State != StateOpen || q.Version != 1 {
+	if q.Name != "Main counter" || q.State != access.QueueOpen || q.Version != 1 {
 		t.Errorf("queue = %+v", q)
 	}
 	if q.Description != nil || q.Cap != nil || q.NearFrontThreshold != 3 || q.DefaultServiceMin != 5 || q.TimeZone != "UTC" || q.ShowFullPhone {
@@ -229,7 +230,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if q.NumberingEpoch != 1 || q.NextNumber != 1 {
 		t.Errorf("numbering = %d/%d", q.NumberingEpoch, q.NextNumber)
 	}
-	if q.MyAccess.Role != RoleHost || len(q.MyAccess.Permissions) != 7 {
+	if q.MyAccess.Role != access.RoleHost || len(q.MyAccess.Permissions) != 7 {
 		t.Errorf("my_access = %+v", q.MyAccess)
 	}
 	var raw map[string]any
@@ -416,7 +417,7 @@ func TestListQueues(t *testing.T) {
 	res = e.do(call{method: http.MethodGet, path: "/queues?limit=2&cursor=" + *page.NextCursor, user: host})
 	page = queueSummaryPage{}
 	res.json(t, &page)
-	if len(page.Items) != 1 || page.Items[0].ID != a.ID || page.Items[0].ActiveCount != 2 || page.Items[0].MyRole != RoleHost || page.NextCursor != nil {
+	if len(page.Items) != 1 || page.Items[0].ID != a.ID || page.Items[0].ActiveCount != 2 || page.Items[0].MyRole != access.RoleHost || page.NextCursor != nil {
 		t.Fatalf("page 2 = %+v", page)
 	}
 	var raw map[string]any
@@ -458,18 +459,13 @@ func TestGetQueue(t *testing.T) {
 	path := fmt.Sprintf("/queues/%d", q.ID)
 
 	res := e.do(call{method: http.MethodGet, path: path, user: staff})
-	if res.status != http.StatusOK || res.header.Get("ETag") != `"v1"` {
+	if res.status != http.StatusOK || res.header.Get("ETag") != "" {
 		t.Fatalf("status %d etag %q", res.status, res.header.Get("ETag"))
 	}
 	var got queueResponse
 	res.json(t, &got)
 	if got.MyAccess.Role != "staff" || fmt.Sprint(got.MyAccess.Permissions) != "[queue.view ticket.operate]" {
 		t.Errorf("staff my_access = %+v", got.MyAccess)
-	}
-
-	res = e.do(call{method: http.MethodGet, path: path, user: staff, header: map[string]string{"If-None-Match": `"v1"`}})
-	if res.status != http.StatusNotModified || len(res.body) != 0 {
-		t.Errorf("If-None-Match: status %d", res.status)
 	}
 
 	for name, c := range map[string]call{
@@ -495,18 +491,18 @@ func TestStateTransitions(t *testing.T) {
 		action string
 		body   any
 		status int
-		state  string
+		state  access.QueueState
 	}{
-		{"resume", nil, http.StatusConflict, StateOpen},
-		{"reopen", nil, http.StatusConflict, StateOpen},
-		{"pause", nil, http.StatusOK, StatePaused},
-		{"pause", nil, http.StatusConflict, StatePaused},
-		{"resume", nil, http.StatusOK, StateOpen},
-		{"pause", nil, http.StatusOK, StatePaused},
-		{"close", map[string]any{"active_tickets": "keep_serving"}, http.StatusOK, StateClosed},
-		{"close", map[string]any{"active_tickets": "keep_serving"}, http.StatusConflict, StateClosed},
-		{"pause", nil, http.StatusConflict, StateClosed},
-		{"reopen", nil, http.StatusOK, StateOpen},
+		{"resume", nil, http.StatusConflict, access.QueueOpen},
+		{"reopen", nil, http.StatusConflict, access.QueueOpen},
+		{"pause", nil, http.StatusOK, access.QueuePaused},
+		{"pause", nil, http.StatusConflict, access.QueuePaused},
+		{"resume", nil, http.StatusOK, access.QueueOpen},
+		{"pause", nil, http.StatusOK, access.QueuePaused},
+		{"close", map[string]any{"active_tickets": "keep_serving"}, http.StatusOK, access.QueueClosed},
+		{"close", map[string]any{"active_tickets": "keep_serving"}, http.StatusConflict, access.QueueClosed},
+		{"pause", nil, http.StatusConflict, access.QueueClosed},
+		{"reopen", nil, http.StatusOK, access.QueueOpen},
 	}
 	version := int64(1)
 	for i, s := range steps {
@@ -522,9 +518,9 @@ func TestStateTransitions(t *testing.T) {
 			continue
 		}
 		version++
-		var out commandResult
+		var out queueResponse
 		res.json(t, &out)
-		if out.Version != version || out.Queue.Version != version || out.Queue.State != s.state || out.Queue.MyAccess.Role != RoleHost {
+		if out.Version != version || out.State != s.state || out.MyAccess.Role != access.RoleHost {
 			t.Errorf("step %d: result %+v", i, out)
 		}
 	}
@@ -594,13 +590,13 @@ func TestPermissions(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		call call
-		perm string
+		perm access.Permission
 	}{
-		{"staff pause", call{method: http.MethodPost, path: path + "/pause", user: staff, key: key()}, PermUpdate},
-		{"staff patch", call{method: http.MethodPatch, path: path, user: staff, key: key(), body: map[string]any{"name": "X"}}, PermUpdate},
-		{"staff close", call{method: http.MethodPost, path: path + "/close", user: staff, key: key(), body: map[string]any{"active_tickets": "cancel_all"}}, PermUpdate},
-		{"manager delete", call{method: http.MethodDelete, path: path, user: manager, key: key()}, PermDelete},
-		{"staff delete", call{method: http.MethodDelete, path: path, user: staff, key: key()}, PermDelete},
+		{"staff pause", call{method: http.MethodPost, path: path + "/pause", user: staff, key: key()}, access.QueueUpdate},
+		{"staff patch", call{method: http.MethodPatch, path: path, user: staff, key: key(), body: map[string]any{"name": "X"}}, access.QueueUpdate},
+		{"staff close", call{method: http.MethodPost, path: path + "/close", user: staff, key: key(), body: map[string]any{"active_tickets": "cancel_all"}}, access.QueueUpdate},
+		{"manager delete", call{method: http.MethodDelete, path: path, user: manager, key: key()}, access.QueueDelete},
+		{"staff delete", call{method: http.MethodDelete, path: path, user: staff, key: key()}, access.QueueDelete},
 	} {
 		res := e.do(c.call)
 		if res.status != http.StatusForbidden {
@@ -616,10 +612,10 @@ func TestPermissions(t *testing.T) {
 	if res.status != http.StatusOK {
 		t.Fatalf("manager pause: %d", res.status)
 	}
-	var out commandResult
+	var out queueResponse
 	res.json(t, &out)
-	if out.Queue.MyAccess.Role != "manager" {
-		t.Errorf("manager my_access = %+v", out.Queue.MyAccess)
+	if out.MyAccess.Role != access.RoleManager {
+		t.Errorf("manager my_access = %+v", out.MyAccess)
 	}
 	if got := e.events(q.ID); len(got) != 2 {
 		t.Errorf("refused commands must write nothing: %d events", len(got))
@@ -640,7 +636,7 @@ func TestUpdateQueue(t *testing.T) {
 	}
 	var got queueResponse
 	res.json(t, &got)
-	if got.Name != "New name" || got.Description != nil || got.Cap != nil || got.TimeZone != "Europe/Berlin" || got.NearFrontThreshold != 3 || got.Version != 2 || got.MyAccess.Role != RoleHost {
+	if got.Name != "New name" || got.Description != nil || got.Cap != nil || got.TimeZone != "Europe/Berlin" || got.NearFrontThreshold != 3 || got.Version != 2 || got.MyAccess.Role != access.RoleHost {
 		t.Errorf("updated = %+v", got)
 	}
 	evs := e.events(q.ID)
@@ -704,7 +700,7 @@ func TestDeleteQueue(t *testing.T) {
 	}
 	var state string
 	var deleted pgtype.Timestamptz
-	if err := e.pool.QueryRow(context.Background(), `SELECT state, deleted_at FROM queue WHERE id = $1`, q.ID).Scan(&state, &deleted); err != nil || state != StateClosed || !deleted.Valid {
+	if err := e.pool.QueryRow(context.Background(), `SELECT state, deleted_at FROM queue WHERE id = $1`, q.ID).Scan(&state, &deleted); err != nil || access.QueueState(state) != access.QueueClosed || !deleted.Valid {
 		t.Errorf("row: state %q deleted %v err %v", state, deleted, err)
 	}
 	if evs := e.events(q.ID); evs[len(evs)-1].Type != "queue_deleted" {
@@ -723,7 +719,7 @@ func TestReplayedCommandReturnsFirstAnswer(t *testing.T) {
 	if first.status != http.StatusOK || second.status != http.StatusOK {
 		t.Fatalf("statuses %d %d (%s)", first.status, second.status, second.body)
 	}
-	var a, b commandResult
+	var a, b queueResponse
 	first.json(t, &a)
 	second.json(t, &b)
 	if a.Version != 2 || b.Version != 2 {

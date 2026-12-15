@@ -92,7 +92,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Create a queue
 // @Description	Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 `host_queue_limit`.
-// @Description	Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `show_full_phone` false. `cap` is at most 500.
+// @Description	Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `show_full_phone` false. `cap` is at most 500. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			queues
 // @Accept			json
@@ -138,23 +138,19 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Get a queue
 // @Description	The queue's settings, its `join_url`, and `my_access`: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs `queue.view` (every member).
-// @Description	A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. The answer carries `ETag: "v{version}"`; send it back in `If-None-Match` to get 304 when nothing changed.
+// @Description	A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			queues
 // @Produce		json,application/problem+json
 // @Security		BearerAuth
-// @Param			queueId			path		int		true	"Queue id"	minimum(1)
-// @Param			If-None-Match	header		string	false	"ETag from an earlier answer"
-// @Success		200				{object}	queueResponse
-// @Header			200				{string}	ETag	"\"v{version}\""
-// @Success		304				"Not modified"
-// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
-// @Failure		403				{object}	httpx.Problem	"forbidden"
-// @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		429				{object}	httpx.Problem	"rate_limited"
-// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
-// @Failure		500				{object}	httpx.Problem	"internal_error"
-// @Failure		503				{object}	httpx.Problem	"timeout"
+// @Param			queueId	path		int	true	"Queue id"	minimum(1)
+// @Success		200		{object}	queueResponse
+// @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		404		{object}	httpx.Problem	"not_found"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
 // @Router			/queues/{queueId} [get]
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	queueID, ok := h.queueID(w, r)
@@ -166,17 +162,12 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, r, err)
 		return
 	}
-	etag := `"v` + strconv.FormatInt(view.Version, 10) + `"`
-	w.Header().Set("ETag", etag)
-	if r.Header.Get("If-None-Match") == etag {
-		w.WriteHeader(http.StatusNotModified)
-		return
-	}
 	_ = httpx.Write(w, http.StatusOK, view)
 }
 
 // @Summary		Edit queue settings
-// @Description	JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Needs `queue.update` (host or manager).
+// @Description	JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Answers with the updated queue. Needs `queue.update` (host or manager).
+// @Description	Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`, which belongs to the whole form; `null` for a field that cannot be cleared gives `not_allowed`; an unknown `time_zone` (it must be an IANA zone name such as `Asia/Dhaka`) gives `invalid_format`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
 // @Tags			queues
 // @Accept			json,application/merge-patch+json
@@ -221,7 +212,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	commandResult
+// @Success		200				{object}	queueResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -246,7 +237,7 @@ func (h *Handler) pause(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	commandResult
+// @Success		200				{object}	queueResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -273,7 +264,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int					true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
 // @Param			body			body		closeQueueRequest	true	"What happens to active tickets"
-// @Success		200				{object}	commandResult
+// @Success		200				{object}	queueResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -310,7 +301,7 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	commandResult
+// @Success		200				{object}	queueResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"

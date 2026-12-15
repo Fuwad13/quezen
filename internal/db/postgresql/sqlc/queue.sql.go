@@ -8,6 +8,7 @@ package repo
 import (
 	"context"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -20,10 +21,10 @@ VALUES
 `
 
 type AddQueueMemberParams struct {
-	QueueID int64      `json:"queue_id"`
-	UserID  uuid.UUID  `json:"user_id"`
-	Role    string     `json:"role"`
-	AddedBy *uuid.UUID `json:"added_by"`
+	QueueID int64            `json:"queue_id"`
+	UserID  uuid.UUID        `json:"user_id"`
+	Role    access.QueueRole `json:"role"`
+	AddedBy *uuid.UUID       `json:"added_by"`
 }
 
 func (q *Queries) AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error {
@@ -219,9 +220,9 @@ type GetMemberRoleParams struct {
 	UserID  uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (string, error) {
+func (q *Queries) GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error) {
 	row := q.db.QueryRow(ctx, getMemberRole, arg.QueueID, arg.UserID)
-	var role string
+	var role access.QueueRole
 	err := row.Scan(&role)
 	return role, err
 }
@@ -241,9 +242,9 @@ WHERE
 `
 
 type GetQueueWithPermissionParams struct {
-	UserID     uuid.UUID `json:"user_id"`
-	Permission string    `json:"permission"`
-	QueueID    int64     `json:"queue_id"`
+	UserID     uuid.UUID         `json:"user_id"`
+	Permission access.Permission `json:"permission"`
+	QueueID    int64             `json:"queue_id"`
 }
 
 func (q *Queries) GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error) {
@@ -344,13 +345,13 @@ type ListMyQueuesParams struct {
 }
 
 type ListMyQueuesRow struct {
-	ID          int64  `json:"id"`
-	Slug        string `json:"slug"`
-	Name        string `json:"name"`
-	State       string `json:"state"`
-	Version     int64  `json:"version"`
-	Role        string `json:"role"`
-	ActiveCount int32  `json:"active_count"`
+	ID          int64             `json:"id"`
+	Slug        string            `json:"slug"`
+	Name        string            `json:"name"`
+	State       access.QueueState `json:"state"`
+	Version     int64             `json:"version"`
+	Role        access.QueueRole  `json:"role"`
+	ActiveCount int32             `json:"active_count"`
 }
 
 func (q *Queries) ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error) {
@@ -392,15 +393,15 @@ ORDER BY
     permission
 `
 
-func (q *Queries) ListRolePermissions(ctx context.Context, role string) ([]string, error) {
+func (q *Queries) ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error) {
 	rows, err := q.db.Query(ctx, listRolePermissions, role)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []access.Permission
 	for rows.Next() {
-		var permission string
+		var permission access.Permission
 		if err := rows.Scan(&permission); err != nil {
 			return nil, err
 		}
@@ -439,9 +440,9 @@ FOR UPDATE OF
 `
 
 type LockQueueWithPermissionParams struct {
-	UserID     uuid.UUID `json:"user_id"`
-	Permission string    `json:"permission"`
-	QueueID    int64     `json:"queue_id"`
+	UserID     uuid.UUID         `json:"user_id"`
+	Permission access.Permission `json:"permission"`
+	QueueID    int64             `json:"queue_id"`
 }
 
 func (q *Queries) LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error) {
@@ -509,8 +510,8 @@ RETURNING
 `
 
 type SetQueueStateParams struct {
-	ID    int64  `json:"id"`
-	State string `json:"state"`
+	ID    int64             `json:"id"`
+	State access.QueueState `json:"state"`
 }
 
 func (q *Queries) SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error) {

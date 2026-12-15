@@ -3,19 +3,11 @@ package queue
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/Fuwad13/quezen/internal/access"
 )
 
 const (
-	StateOpen   = "open"
-	StatePaused = "paused"
-	StateClosed = "closed"
-
-	RoleHost = "host"
-
-	PermView   = "queue.view"
-	PermUpdate = "queue.update"
-	PermDelete = "queue.delete"
-
 	CloseKeepServing = "keep_serving"
 	CloseCancelAll   = "cancel_all"
 )
@@ -60,42 +52,37 @@ type closeQueueRequest struct {
 } //@name QueueClose
 
 type myAccess struct {
-	Role        string   `json:"role" enums:"host,manager,staff"`
-	Permissions []string `json:"permissions" enums:"queue.view,queue.update,queue.delete,queue.manage_members,queue.manage_channels,ticket.operate,ticket.view_phone"`
+	Role        access.QueueRole    `json:"role"`
+	Permissions []access.Permission `json:"permissions"`
 } //@name MyAccess
 
 type queueResponse struct {
-	ID                 int64     `json:"id" minimum:"1" example:"42"`
-	Slug               string    `json:"slug" example:"a1B2c3D4e5F6"`
-	JoinURL            string    `json:"join_url" format:"uri" example:"https://quezen.app/q/a1B2c3D4e5F6"`
-	Name               string    `json:"name"`
-	Description        *string   `json:"description" extensions:"x-nullable"`
-	State              string    `json:"state" enums:"open,paused,closed"`
-	Cap                *int32    `json:"cap" extensions:"x-nullable"`
-	NearFrontThreshold int32     `json:"near_front_threshold"`
-	DefaultServiceMin  int32     `json:"default_service_min"`
-	TimeZone           string    `json:"time_zone" example:"Asia/Dhaka"`
-	ShowFullPhone      bool      `json:"show_full_phone"`
-	NumberingEpoch     int32     `json:"numbering_epoch" minimum:"1"`
-	NextNumber         int32     `json:"next_number" minimum:"1"`
-	Version            int64     `json:"version" minimum:"1"`
-	MyAccess           myAccess  `json:"my_access"`
-	CreatedAt          time.Time `json:"created_at" format:"date-time"`
+	ID                 int64             `json:"id" minimum:"1" example:"42"`
+	Slug               string            `json:"slug" example:"a1B2c3D4e5F6"`
+	JoinURL            string            `json:"join_url" format:"uri" example:"https://quezen.app/q/a1B2c3D4e5F6"`
+	Name               string            `json:"name"`
+	Description        *string           `json:"description" extensions:"x-nullable"`
+	State              access.QueueState `json:"state"`
+	Cap                *int32            `json:"cap" extensions:"x-nullable"`
+	NearFrontThreshold int32             `json:"near_front_threshold"`
+	DefaultServiceMin  int32             `json:"default_service_min"`
+	TimeZone           string            `json:"time_zone" example:"Asia/Dhaka"`
+	ShowFullPhone      bool              `json:"show_full_phone"`
+	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
+	NextNumber         int32             `json:"next_number" minimum:"1"`
+	Version            int64             `json:"version" minimum:"1"`
+	MyAccess           myAccess          `json:"my_access"`
+	CreatedAt          time.Time         `json:"created_at" format:"date-time"`
 } //@name Queue
 
-type commandResult struct {
-	Version int64         `json:"version" minimum:"1"`
-	Queue   queueResponse `json:"queue"`
-} //@name QueueCommandResult
-
 type queueSummary struct {
-	ID          int64  `json:"id" minimum:"1" example:"42"`
-	Slug        string `json:"slug" example:"a1B2c3D4e5F6"`
-	Name        string `json:"name"`
-	State       string `json:"state" enums:"open,paused,closed"`
-	ActiveCount int32  `json:"active_count" minimum:"0"`
-	Version     int64  `json:"version" minimum:"1"`
-	MyRole      string `json:"my_role" enums:"host,manager,staff"`
+	ID          int64             `json:"id" minimum:"1" example:"42"`
+	Slug        string            `json:"slug" example:"a1B2c3D4e5F6"`
+	Name        string            `json:"name"`
+	State       access.QueueState `json:"state"`
+	ActiveCount int32             `json:"active_count" minimum:"0"`
+	Version     int64             `json:"version" minimum:"1"`
+	MyRole      access.QueueRole  `json:"my_role"`
 } //@name QueueSummary
 
 type queueSummaryPage struct {

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -98,7 +99,7 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 	if err := q.AddQueueMember(ctx, repo.AddQueueMemberParams{
 		QueueID: row.ID,
 		UserID:  userID,
-		Role:    RoleHost,
+		Role:    access.RoleHost,
 		AddedBy: &userID,
 	}); err != nil {
 		return 0, nil, fmt.Errorf("add host: %w", err)
@@ -106,7 +107,7 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 	if err := insertEvent(ctx, q, row, userID, "queue_created", nil); err != nil {
 		return 0, nil, err
 	}
-	view, err := s.view(ctx, q, row, RoleHost)
+	view, err := s.view(ctx, q, row, access.RoleHost)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -117,11 +118,11 @@ func (s *Service) Get(ctx context.Context, userID uuid.UUID, queueID int64) (que
 	q := repo.New(s.pool)
 	row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
-		Permission: PermView,
+		Permission: access.QueueView,
 		QueueID:    queueID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return queueResponse{}, refusal(ctx, q, queueID, userID, PermView)
+		return queueResponse{}, refusal(ctx, q, queueID, userID, access.QueueView)
 	}
 	if err != nil {
 		return queueResponse{}, fmt.Errorf("get queue: %w", err)
@@ -176,7 +177,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem Idempotency
 	if err := checkPatch(req); err != nil {
 		return Response{}, err
 	}
-	return s.runCommand(ctx, userID, idem, queueID, PermUpdate, false, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
 		params, changed := applyPatch(row, req)
 		updated, err := q.UpdateQueueSettings(ctx, params)
 		if err != nil {
@@ -187,20 +188,20 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem Idempotency
 }
 
 func (s *Service) Pause(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64) (Response, error) {
-	return s.transition(ctx, userID, idem, queueID, []string{StateOpen}, StatePaused, "queue_paused")
+	return s.transition(ctx, userID, idem, queueID, []access.QueueState{access.QueueOpen}, access.QueuePaused, "queue_paused")
 }
 
 func (s *Service) Resume(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64) (Response, error) {
-	return s.transition(ctx, userID, idem, queueID, []string{StatePaused}, StateOpen, "queue_resumed")
+	return s.transition(ctx, userID, idem, queueID, []access.QueueState{access.QueuePaused}, access.QueueOpen, "queue_resumed")
 }
 
 func (s *Service) Reopen(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64) (Response, error) {
-	return s.transition(ctx, userID, idem, queueID, []string{StateClosed}, StateOpen, "queue_reopened")
+	return s.transition(ctx, userID, idem, queueID, []access.QueueState{access.QueueClosed}, access.QueueOpen, "queue_reopened")
 }
 
 func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, mode string) (Response, error) {
-	return s.command(ctx, userID, idem, queueID, PermUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
-		if row.State != StateOpen && row.State != StatePaused {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+		if row.State != access.QueueOpen && row.State != access.QueuePaused {
 			return repo.Queue{}, "", nil, invalidTransition(row.State)
 		}
 		var cancelled int64
@@ -211,7 +212,7 @@ func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem Idempotency,
 			}
 			cancelled = n
 		}
-		updated, err := q.SetQueueState(ctx, repo.SetQueueStateParams{ID: row.ID, State: StateClosed})
+		updated, err := q.SetQueueState(ctx, repo.SetQueueStateParams{ID: row.ID, State: access.QueueClosed})
 		if err != nil {
 			return repo.Queue{}, "", nil, fmt.Errorf("close queue: %w", err)
 		}
@@ -221,7 +222,7 @@ func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem Idempotency,
 
 func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64) (Response, error) {
 	return s.idempotent(ctx, userID, idem, func(q *repo.Queries) (int, any, error) {
-		row, err := lockQueue(ctx, q, queueID, userID, PermDelete)
+		row, err := lockQueue(ctx, q, queueID, userID, access.QueueDelete)
 		if err != nil {
 			return 0, nil, err
 		}
@@ -240,8 +241,8 @@ func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem Idempotency
 	})
 }
 
-func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, from []string, to, event string) (Response, error) {
-	return s.command(ctx, userID, idem, queueID, PermUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, from []access.QueueState, to access.QueueState, event string) (Response, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
 		allowed := false
 		for _, state := range from {
 			allowed = allowed || row.State == state
@@ -259,11 +260,7 @@ func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem Idempot
 
 type commandFunc func(q *repo.Queries, row repo.Queue) (updated repo.Queue, event string, payload any, err error)
 
-func (s *Service) command(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, permission string, fn commandFunc) (Response, error) {
-	return s.runCommand(ctx, userID, idem, queueID, permission, true, fn)
-}
-
-func (s *Service) runCommand(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, permission string, wrap bool, fn commandFunc) (Response, error) {
+func (s *Service) command(ctx context.Context, userID uuid.UUID, idem Idempotency, queueID int64, permission access.Permission, fn commandFunc) (Response, error) {
 	return s.idempotent(ctx, userID, idem, func(q *repo.Queries) (int, any, error) {
 		row, err := lockQueue(ctx, q, queueID, userID, permission)
 		if err != nil {
@@ -284,10 +281,7 @@ func (s *Service) runCommand(ctx context.Context, userID uuid.UUID, idem Idempot
 		if err != nil {
 			return 0, nil, err
 		}
-		if !wrap {
-			return http.StatusOK, view, nil
-		}
-		return http.StatusOK, commandResult{Version: updated.Version, Queue: view}, nil
+		return http.StatusOK, view, nil
 	})
 }
 
@@ -339,7 +333,7 @@ func (s *Service) idempotent(ctx context.Context, userID uuid.UUID, idem Idempot
 	return resp, err
 }
 
-func lockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission string) (repo.Queue, error) {
+func lockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) (repo.Queue, error) {
 	row, err := q.LockQueueWithPermission(ctx, repo.LockQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: permission,
@@ -354,7 +348,7 @@ func lockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 	return row, nil
 }
 
-func refusal(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission string) error {
+func refusal(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) error {
 	_, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: queueID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
@@ -385,7 +379,7 @@ func insertEvent(ctx context.Context, q *repo.Queries, row repo.Queue, userID uu
 	return nil
 }
 
-func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, role string) (queueResponse, error) {
+func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, role access.QueueRole) (queueResponse, error) {
 	perms, err := q.ListRolePermissions(ctx, role)
 	if err != nil {
 		return queueResponse{}, fmt.Errorf("list permissions: %w", err)

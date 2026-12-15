@@ -78,7 +78,7 @@ Routes that change a queue need an `Idempotency-Key` header: a UUID the client m
 | `GET`    | `/api/v1/me`                                                  | access            | The signed-in user                                                                                       |
 | `GET`    | `/api/v1/queues`                                              | access            | Queues the user is a member of, newest first, paged with `limit` and `cursor`                            |
 | `POST`   | `/api/v1/queues`                                              | access            | Create a queue; the caller becomes its host (at most 10 hosted queues)                                   |
-| `GET`    | `/api/v1/queues/{queueId}`                                    | access            | A queue's settings, join link and the caller's role and permissions, with an `ETag`                      |
+| `GET`    | `/api/v1/queues/{queueId}`                                    | access            | A queue's settings, join link and the caller's role and permissions                                      |
 | `PATCH`  | `/api/v1/queues/{queueId}`                                    | access            | Edit settings (merge patch); host or manager                                                             |
 | `DELETE` | `/api/v1/queues/{queueId}`                                    | access            | Delete a queue and cancel its active tickets; host only                                                  |
 | `POST`   | `/api/v1/queues/{queueId}/pause`, `resume`, `close`, `reopen` | access            | Change the queue's state; host or manager                                                                |
