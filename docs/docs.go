@@ -445,6 +445,144 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "JSON merge patch on the signed-in user: send ` + "`" + `display_name` + "`" + ` to change it. Answers with the updated user, as GET /me does. Tickets the user already holds keep the name they were created with.\nThe name is trimmed and runs of whitespace become one space; it must then be 3 to 80 characters. Field errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `; ` + "`" + `null` + "`" + ` gives ` + "`" + `not_allowed` + "`" + ` (the name cannot be cleared); ` + "`" + `too_short` + "`" + `, ` + "`" + `too_long` + "`" + `, and ` + "`" + `invalid_format` + "`" + ` for control characters; a field other than ` + "`" + `display_name` + "`" + ` gives ` + "`" + `unknown_field` + "`" + `.\nNeeds an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie); cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. No ` + "`" + `Idempotency-Key` + "`" + ` is needed: sending the same name again gives the same answer.",
+                "consumes": [
+                    "application/json",
+                    "application/merge-patch+json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Change the display name",
+                "parameters": [
+                    {
+                        "description": "Fields to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/UserUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/User"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/meta": {
+            "get": {
+                "description": "What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "meta"
+                ],
+                "summary": "Instance configuration",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Meta"
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "type": "string",
+                                "description": "public, max-age=300"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
             }
         },
         "/public/queues/{slug}": {
@@ -1819,6 +1957,75 @@ const docTemplate = `{
                 }
             }
         },
+        "Meta": {
+            "type": "object",
+            "required": [
+                "api_version",
+                "channels",
+                "limits",
+                "web_push_public_key"
+            ],
+            "properties": {
+                "api_version": {
+                    "type": "string",
+                    "example": "1.0.0"
+                },
+                "channels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "web_push",
+                            "sms"
+                        ]
+                    }
+                },
+                "limits": {
+                    "$ref": "#/definitions/MetaLimits"
+                },
+                "web_push_public_key": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "MetaLimits": {
+            "type": "object",
+            "required": [
+                "active_tickets_per_queue",
+                "members_per_queue",
+                "pending_invitations_per_queue",
+                "queues_per_host",
+                "retention_days"
+            ],
+            "properties": {
+                "active_tickets_per_queue": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 500
+                },
+                "members_per_queue": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 20
+                },
+                "pending_invitations_per_queue": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 20
+                },
+                "queues_per_host": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 10
+                },
+                "retention_days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 7
+                }
+            }
+        },
         "MyAccess": {
             "type": "object",
             "required": [
@@ -2338,6 +2545,17 @@ const docTemplate = `{
                             "admin"
                         ]
                     }
+                }
+            }
+        },
+        "UserUpdate": {
+            "type": "object",
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "minLength": 3,
+                    "example": "Ada Lovelace"
                 }
             }
         }

@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/health"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -44,6 +45,7 @@ type application struct {
 	auth        *auth.Handler
 	queues      *queue.Handler
 	tickets     *ticket.Handler
+	meta        *meta.Handler
 	rateLimiter ratelimiter.RateLimiter
 }
 
@@ -56,6 +58,7 @@ func newApplication(
 	authHandler *auth.Handler,
 	queueHandler *queue.Handler,
 	ticketHandler *ticket.Handler,
+	metaHandler *meta.Handler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -67,6 +70,7 @@ func newApplication(
 		auth:        authHandler,
 		queues:      queueHandler,
 		tickets:     ticketHandler,
+		meta:        metaHandler,
 		rateLimiter: rateLimiter,
 	}
 }
@@ -112,6 +116,9 @@ func (app *application) mount() {
 				}
 				if app.tickets != nil {
 					app.tickets.Routes(r)
+				}
+				if app.meta != nil {
+					app.meta.Routes(r)
 				}
 			})
 		})

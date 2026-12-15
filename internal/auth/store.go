@@ -17,6 +17,7 @@ type Queries interface {
 	GetUserByEmail(ctx context.Context, email string) (repo.AppUser, error)
 	CreateUser(ctx context.Context, arg repo.CreateUserParams) (repo.AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
+	UpdateUserDisplayName(ctx context.Context, arg repo.UpdateUserDisplayNameParams) (repo.AppUser, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	CreateAuthSession(ctx context.Context, arg repo.CreateAuthSessionParams) (repo.AuthSession, error)
 	GetAuthSession(ctx context.Context, id int64) (repo.AuthSession, error)
