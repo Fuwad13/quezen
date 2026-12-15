@@ -1,0 +1,46 @@
+package meta
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+)
+
+func TestMeta(t *testing.T) {
+	r := chi.NewRouter()
+	NewHandler("1.2.3").Routes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/meta", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "public, max-age=300" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q", got)
+	}
+
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"api_version":         `"1.2.3"`,
+		"web_push_public_key": `null`,
+		"channels":            `[]`,
+		"limits":              `{"queues_per_host":10,"members_per_queue":20,"pending_invitations_per_queue":20,"active_tickets_per_queue":500,"retention_days":7}`,
+	}
+	if len(body) != len(want) {
+		t.Errorf("fields = %d, want %d: %s", len(body), len(want), rec.Body)
+	}
+	for k, v := range want {
+		if got, ok := body[k]; !ok || string(got) != v {
+			t.Errorf("%s = %s, want %s", k, got, v)
+		}
+	}
+}

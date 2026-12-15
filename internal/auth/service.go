@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
@@ -474,6 +475,31 @@ func (s *Service) PlatformRoles(ctx context.Context, userID uuid.UUID) ([]string
 		roles = []string{}
 	}
 	return roles, nil
+}
+
+func (s *Service) UpdateDisplayName(ctx context.Context, userID uuid.UUID, name string) (repo.AppUser, error) {
+	user, err := s.store.Queries().UpdateUserDisplayName(ctx, repo.UpdateUserDisplayNameParams{ID: userID, DisplayName: name})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return repo.AppUser{}, ErrUnauthenticated
+	}
+	if err != nil {
+		return repo.AppUser{}, fmt.Errorf("update display name: %w", err)
+	}
+	return user, nil
+}
+
+func cleanDisplayName(raw string) (string, string) {
+	name := strings.Join(strings.Fields(raw), " ")
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return "", "invalid_format"
+	}
+	switch n := utf8.RuneCountInString(name); {
+	case n < minDisplayNameLen:
+		return "", "too_short"
+	case n > maxDisplayNameLen:
+		return "", "too_long"
+	}
+	return name, ""
 }
 
 func (s *Service) tokens(userID uuid.UUID, sessionID int64, refresh string, sessionExpiresAt, now time.Time) (Tokens, error) {
