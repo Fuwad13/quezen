@@ -14,6 +14,7 @@ For every new or changed handler:
 - Document response headers the client relies on with `@Header`, for example `Set-Cookie`, `Location` and `Retry-After`.
 - Give request and response types a schema name with `//@name Name` after the struct. Fields are required unless `omitempty`. Mark fields that can be JSON null with `extensions:"x-nullable"`, and add `format` (`uuid`, `date-time`, `email`, `uri`), `enums` and `example` tags where they apply.
 - Return every error through `httpx.WriteProblem` with a stable snake_case `code`. Add new codes to the `enums` tag on `httpx.Problem.Code`, and prefer codes from the plan's `ErrorCode` list.
+- Every response is `Cache-Control: no-store` by default. A route that may be cached sets its own `Cache-Control` and says so in its description; never cache a response that depends on the caller or sets cookies.
 - Run `make gen-docs` and commit `docs/` with the change. CI fails if `docs/` is out of date. Never edit `docs/` by hand.
 - Check the result in `/api/v1/docs` or `docs/swagger.json`: required fields, nullable fields, and every status code are there.
 

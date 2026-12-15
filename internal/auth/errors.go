@@ -23,6 +23,7 @@ const (
 	errEmailNotVerified signInError = "email_not_verified"
 	errSignInDisabled   signInError = "account_disabled"
 	errAccountConflict  signInError = "account_conflict"
+	errInvalidHandoff   signInError = "invalid_handoff"
 	errSignInInternal   signInError = "internal_error"
 )
 

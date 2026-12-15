@@ -1,7 +1,7 @@
 {
     "swagger": "2.0",
     "info": {
-        "description": "Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.\n\nThe web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer \u003ctoken\u003e`.\n\nEvery error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.",
+        "description": "Open-source queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.\n\nThe web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer \u003ctoken\u003e`.\n\nResponses send `Cache-Control: no-store` unless a route says otherwise.\n\nEvery error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.",
         "title": "Quezen API",
         "contact": {},
         "license": {
@@ -13,7 +13,7 @@
     "paths": {
         "/auth/google/callback": {
             "get": {
-                "description": "Google's redirect target, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. On failure it redirects to `{APP_URL}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict` or `internal_error`.",
+                "description": "Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. When sign-in started on another allowed origin, it sets no cookies and instead redirects to `{origin}/api/v1/auth/handoff?code={code}`. On failure it redirects to `{origin}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict`, `invalid_handoff` or `internal_error`. The sign-in page should handle all of them.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -48,11 +48,11 @@
                         "headers": {
                             "Location": {
                                 "type": "string",
-                                "description": "The app page to land on, or its sign-in page with ?error={code}"
+                                "description": "The app page to land on, /auth/handoff on the origin that started sign-in, or the sign-in page with ?error={code}"
                             },
                             "Set-Cookie": {
                                 "type": "string",
-                                "description": "On success, __Host-qa_at and __Secure-qa_rt"
+                                "description": "On success on APP_URL, __Host-qa_at and __Secure-qa_rt"
                             }
                         }
                     },
@@ -73,7 +73,7 @@
         },
         "/auth/google/start": {
             "get": {
-                "description": "Open as a browser navigation, not with fetch. Sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. If sign-in cannot start, redirects to `{APP_URL}/sign-in?error=internal_error` instead.",
+                "description": "Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a `__Secure-qa_handoff` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to `{origin}/sign-in?error={code}` instead.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -88,6 +88,12 @@
                         "description": "Same-origin path to land on after sign-in, such as /queues. Missing or unsafe values land on /",
                         "name": "return_to",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Set by the API when sign-in started on another allowed origin; clients don't send it",
+                        "name": "handoff",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -97,6 +103,55 @@
                             "Location": {
                                 "type": "string",
                                 "description": "Google's authorization URL, or the app's sign-in page on error"
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds until the rate limit resets"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/auth/handoff": {
+            "get": {
+                "description": "Reached by redirect from the Google callback when sign-in started on an origin in APP_EXTRA_ORIGINS, not called by the app. Checks the one-minute code against the request's origin and the `__Secure-qa_handoff` cookie set when sign-in started, then sets the `__Host-qa_at` and `__Secure-qa_rt` cookies on this origin and redirects to `{origin}{return_to}`. On failure it redirects to `{origin}/sign-in?error={code}`, with code `invalid_handoff`, `account_disabled` or `internal_error`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "auth"
+                ],
+                "summary": "Finish sign-in on another origin",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Handoff code from the Google callback",
+                        "name": "code",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "302": {
+                        "description": "Found",
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "The app page to land on, or the sign-in page with ?error={code}"
+                            },
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "On success, __Host-qa_at and __Secure-qa_rt; always clears __Secure-qa_handoff"
                             }
                         }
                     },
@@ -247,7 +302,7 @@
         },
         "/auth/refresh": {
             "post": {
-                "description": "Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh cookies. Send it with credentials from the app's origin: the Origin header must match APP_URL. Each refresh token works once; reusing an old one ends the session.",
+                "description": "Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh cookies. Send it with credentials from the app's origin: the Origin header must be APP_URL or match APP_EXTRA_ORIGINS. Each refresh token works once; reusing an old one ends the session.",
                 "produces": [
                     "application/json",
                     "application/problem+json"

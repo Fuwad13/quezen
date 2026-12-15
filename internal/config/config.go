@@ -10,7 +10,10 @@ import (
 	"time"
 )
 
-const signInCookieKeyLen = 32
+const (
+	signInCookieKeyLen = 32
+	minProxySecretLen  = 32
+)
 
 type Config struct {
 	App         AppConfig
@@ -27,8 +30,10 @@ type AppConfig struct {
 	APIVersion         string
 	ExternalURL        string
 	AppURL             string
+	ExtraOrigins       []string
 	CORSAllowedOrigins []string
 	TrustedProxies     []string
+	ProxySecrets       []string
 	ShutdownTimeout    time.Duration
 }
 
@@ -82,7 +87,9 @@ func Load() (*Config, error) {
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
 			AppURL:             GetString("APP_URL", "http://localhost:3000"),
 			CORSAllowedOrigins: GetStringArray("CORS_ALLOWED_ORIGINS", []string{"http://localhost:3000"}),
+			ExtraOrigins:       GetStringArray("APP_EXTRA_ORIGINS", nil),
 			TrustedProxies:     GetStringArray("TRUSTED_PROXIES", nil),
+			ProxySecrets:       GetStringArray("PROXY_SECRETS", nil),
 			ShutdownTimeout:    read(&errs, "SHUTDOWN_TIMEOUT", 10*time.Second, GetDuration),
 		},
 		DB: DBConfig{
@@ -144,6 +151,12 @@ func (c *Config) Validate() error {
 	}
 	if err := validateOrigin(c.App.AppURL); err != nil {
 		errs = append(errs, fmt.Errorf("APP_URL %w", err))
+	}
+	for _, s := range c.App.ProxySecrets {
+		if len(s) < minProxySecretLen {
+			errs = append(errs, fmt.Errorf("PROXY_SECRETS: each secret must be at least %d characters", minProxySecretLen))
+			break
+		}
 	}
 	if c.Google.ClientID == "" {
 		errs = append(errs, errors.New("GOOGLE_CLIENT_ID is required"))

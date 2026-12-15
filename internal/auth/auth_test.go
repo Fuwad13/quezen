@@ -23,10 +23,13 @@ import (
 )
 
 const (
-	testAppURL   = "https://app.test"
-	testKeyID    = "test-key"
-	testIssuer   = "quezen-test"
-	testAudience = "quezen-test-aud"
+	testAppURL         = "https://app.test"
+	testPreviewPattern = "https://web-*-team.preview.test"
+	testPreviewHost    = "web-abc123-team.preview.test"
+	testPreviewOrigin  = "https://" + testPreviewHost
+	testKeyID          = "test-key"
+	testIssuer         = "quezen-test"
+	testAudience       = "quezen-test-aud"
 )
 
 type clock struct {
@@ -81,10 +84,11 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	svc.now = c.now
-	h, err := NewHandler(svc, testAppURL, zap.NewNop().Sugar())
+	origins, err := httpx.NewOrigins(testAppURL, []string{testPreviewPattern})
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := NewHandler(svc, origins, zap.NewNop().Sugar())
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
 	return &testEnv{t: t, clock: c, store: store, idp: idp, svc: svc, signer: signer, router: r}
@@ -773,5 +777,164 @@ func TestInternalErrorAnswersTimeoutAfterDeadline(t *testing.T) {
 	}
 	if code := problemCode(t, rec); code != "internal_error" {
 		t.Fatalf("code = %q, want internal_error", code)
+	}
+}
+
+func previewHeader() map[string]string { return map[string]string{"X-Forwarded-Host": testPreviewHost} }
+
+type previewSignIn struct {
+	binding  *http.Cookie
+	authURL  string
+	signIn   *http.Cookie
+	callback *httptest.ResponseRecorder
+	code     string
+}
+
+func (e *testEnv) startPreviewSignIn(returnTo string) previewSignIn {
+	e.t.Helper()
+	rec := e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/start?return_to=" + url.QueryEscape(returnTo), header: previewHeader()})
+	loc := rec.Header().Get("Location")
+	if rec.Code != http.StatusFound || !strings.HasPrefix(loc, testAppURL+googleStartPath+"?handoff=") {
+		e.t.Fatalf("preview start = %d %s", rec.Code, loc)
+	}
+	binding := cookie(rec, handoffCookie)
+	if binding == nil || binding.Path != handoffPath || cookie(rec, signInCookie) != nil {
+		e.t.Fatalf("preview start cookies = %v", rec.Result().Cookies())
+	}
+
+	u, _ := url.Parse(loc)
+	rec = e.do(req{method: http.MethodGet, path: u.RequestURI()})
+	if rec.Code != http.StatusFound {
+		e.t.Fatalf("home start = %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	authURL := rec.Header().Get("Location")
+	return previewSignIn{binding: binding, authURL: authURL, signIn: cookie(rec, signInCookie)}
+}
+
+func (e *testEnv) finishGoogle(p *previewSignIn) {
+	e.t.Helper()
+	p.callback = e.callback(p.authURL, p.signIn, nil)
+	loc := p.callback.Header().Get("Location")
+	prefix := testPreviewOrigin + handoffPath + "?code="
+	if p.callback.Code != http.StatusFound || !strings.HasPrefix(loc, prefix) {
+		e.t.Fatalf("callback = %d %s", p.callback.Code, loc)
+	}
+	if cookie(p.callback, accessCookie) != nil || cookie(p.callback, refreshCookie) != nil {
+		e.t.Fatal("callback set token cookies on the home origin during a handoff")
+	}
+	p.code, _ = url.QueryUnescape(strings.TrimPrefix(loc, prefix))
+}
+
+func (e *testEnv) handoff(code string, binding *http.Cookie, header map[string]string) *httptest.ResponseRecorder {
+	return e.do(req{method: http.MethodGet, path: handoffPath + "?code=" + url.QueryEscape(code), cookies: []*http.Cookie{binding}, header: header})
+}
+
+func TestPreviewSignInHandsOffToThePreviewOrigin(t *testing.T) {
+	e := newTestEnv(t)
+	p := e.startPreviewSignIn("/queues/7")
+	e.finishGoogle(&p)
+
+	rec := e.handoff(p.code, p.binding, previewHeader())
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != testPreviewOrigin+"/queues/7" {
+		t.Fatalf("handoff = %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	access, refresh := cookie(rec, accessCookie), cookie(rec, refreshCookie)
+	if access == nil || refresh == nil {
+		t.Fatal("handoff did not set both token cookies")
+	}
+	if c := cookie(rec, handoffCookie); c == nil || c.MaxAge >= 0 {
+		t.Fatal("handoff did not clear the binding cookie")
+	}
+	if rec := e.do(req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{access}}); rec.Code != http.StatusOK {
+		t.Fatalf("me after handoff = %d", rec.Code)
+	}
+	if rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{refresh}, header: map[string]string{"Origin": testPreviewOrigin}}); rec.Code != http.StatusOK {
+		t.Fatalf("refresh from preview origin = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestHandoffRejections(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder
+		want string
+	}{
+		{"missing binding cookie", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			return e.handoff(p.code, nil, previewHeader())
+		}, testPreviewOrigin + "/sign-in?error=invalid_handoff"},
+		{"wrong binding cookie", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			return e.handoff(p.code, &http.Cookie{Name: handoffCookie, Value: "guess"}, previewHeader())
+		}, testPreviewOrigin + "/sign-in?error=invalid_handoff"},
+		{"code used on another origin", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			return e.handoff(p.code, p.binding, nil)
+		}, testAppURL + "/sign-in?error=invalid_handoff"},
+		{"expired code", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			e.clock.advance(handoffCodeTTL + time.Second)
+			return e.handoff(p.code, p.binding, previewHeader())
+		}, testPreviewOrigin + "/sign-in?error=invalid_handoff"},
+		{"tampered code", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			return e.handoff(p.code[:len(p.code)-2]+"AA", p.binding, previewHeader())
+		}, testPreviewOrigin + "/sign-in?error=invalid_handoff"},
+		{"disabled account", func(e *testEnv, p previewSignIn) *httptest.ResponseRecorder {
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+			return e.handoff(p.code, p.binding, previewHeader())
+		}, testPreviewOrigin + "/sign-in?error=account_disabled"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			p := e.startPreviewSignIn("/queues/7")
+			e.finishGoogle(&p)
+			_, _, before := e.store.counts()
+
+			rec := tt.run(e, p)
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != tt.want {
+				t.Fatalf("handoff = %d %s, want %s", rec.Code, rec.Header().Get("Location"), tt.want)
+			}
+			if cookie(rec, accessCookie) != nil {
+				t.Fatal("rejected handoff set token cookies")
+			}
+			if _, _, after := e.store.counts(); after != before {
+				t.Fatalf("sessions %d -> %d after a rejected handoff", before, after)
+			}
+		})
+	}
+}
+
+func TestPreviewSignInErrorsReturnToThePreview(t *testing.T) {
+	e := newTestEnv(t)
+	p := e.startPreviewSignIn("/")
+	rec := e.callback(p.authURL, p.signIn, func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") })
+	if want := testPreviewOrigin + "/sign-in?error=access_denied"; rec.Header().Get("Location") != want {
+		t.Fatalf("callback error = %s, want %s", rec.Header().Get("Location"), want)
+	}
+}
+
+func TestTamperedHandoffRequestIsRejectedAtStart(t *testing.T) {
+	e := newTestEnv(t)
+	rec := e.do(req{method: http.MethodGet, path: googleStartPath + "?handoff=bogus"})
+	if want := testAppURL + "/sign-in?error=invalid_handoff"; rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+		t.Fatalf("start = %d %s, want %s", rec.Code, rec.Header().Get("Location"), want)
+	}
+	if cookie(rec, signInCookie) != nil {
+		t.Fatal("rejected start set a sign-in cookie")
+	}
+}
+
+func TestOriginCheckAcceptsExtraOrigins(t *testing.T) {
+	for origin, want := range map[string]int{
+		testAppURL:                          http.StatusOK,
+		testPreviewOrigin:                   http.StatusOK,
+		"https://web-abc-evil.preview.test": http.StatusForbidden,
+		"https://evil.test":                 http.StatusForbidden,
+	} {
+		e := newTestEnv(t)
+		s := e.signIn()
+		rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: map[string]string{"Origin": origin}})
+		if rec.Code != want {
+			t.Errorf("refresh with Origin %s = %d, want %d", origin, rec.Code, want)
+		}
 	}
 }

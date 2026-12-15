@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"fmt"
@@ -27,6 +28,10 @@ const (
 	reasonRefreshReuse    = "refresh_reuse"
 	reasonAccountDisabled = "account_disabled"
 	signInFlowTTL         = 10 * time.Minute
+	handoffCodeTTL        = time.Minute
+	sealHandoffRequest    = "handoff_request"
+	sealHandoffCode       = "handoff_code"
+	maxHandoffLen         = 4096
 	defaultReturnTo       = "/"
 	maxReturnToLen        = 512
 	maxCodeLen            = 2048
@@ -51,11 +56,37 @@ type Principal struct {
 }
 
 type signInFlow struct {
-	State     string `json:"s"`
-	Nonce     string `json:"n"`
-	Verifier  string `json:"v"`
+	State     string   `json:"s"`
+	Nonce     string   `json:"n"`
+	Verifier  string   `json:"v"`
+	ReturnTo  string   `json:"r"`
+	ExpiresAt int64    `json:"e"`
+	Handoff   *handoff `json:"h,omitempty"`
+}
+
+type handoff struct {
+	Origin  string `json:"o"`
+	Binding []byte `json:"b"`
+}
+
+type handoffRequest struct {
+	handoff
 	ReturnTo  string `json:"r"`
 	ExpiresAt int64  `json:"e"`
+}
+
+type handoffCode struct {
+	handoff
+	UserID    uuid.UUID `json:"u"`
+	ReturnTo  string    `json:"r"`
+	ExpiresAt int64     `json:"e"`
+}
+
+type SignInResult struct {
+	Tokens      Tokens
+	Origin      string
+	ReturnTo    string
+	HandoffCode string
 }
 
 type Service struct {
@@ -74,13 +105,33 @@ func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey
 	return &Service{store: store, google: google, signer: signer, sealer: s, now: time.Now}, nil
 }
 
-func (s *Service) StartGoogle(returnTo string) (authURL, sealedFlow string, err error) {
+func (s *Service) HandoffRequest(origin, binding, returnTo string) (string, error) {
+	sealed, err := s.sealer.seal(sealHandoffRequest, handoffRequest{
+		handoff:   handoff{Origin: origin, Binding: bindingHash(binding)},
+		ReturnTo:  safeReturnTo(returnTo),
+		ExpiresAt: s.now().Add(signInFlowTTL).Unix(),
+	})
+	if err != nil {
+		return "", fmt.Errorf("seal handoff request: %w", err)
+	}
+	return sealed, nil
+}
+
+func (s *Service) StartGoogle(returnTo, sealedHandoff string) (authURL, sealedFlow string, err error) {
 	flow := signInFlow{
 		State:     rand.Text(),
 		Nonce:     rand.Text(),
 		Verifier:  oauth2.GenerateVerifier(),
 		ReturnTo:  safeReturnTo(returnTo),
 		ExpiresAt: s.now().Add(signInFlowTTL).Unix(),
+	}
+	if sealedHandoff != "" {
+		var req handoffRequest
+		if len(sealedHandoff) > maxHandoffLen || s.sealer.open(sealHandoffRequest, sealedHandoff, &req) != nil || s.now().Unix() > req.ExpiresAt {
+			return "", "", errInvalidHandoff
+		}
+		flow.Handoff = &req.handoff
+		flow.ReturnTo = safeReturnTo(req.ReturnTo)
 	}
 	sealed, err := s.sealer.seal(signInCookie, flow)
 	if err != nil {
@@ -89,34 +140,102 @@ func (s *Service) StartGoogle(returnTo string) (authURL, sealedFlow string, err 
 	return s.google.authCodeURL(flow.State, flow.Nonce, flow.Verifier), sealed, nil
 }
 
-func (s *Service) CompleteGoogle(ctx context.Context, sealedFlow string, query url.Values, userAgent string) (Tokens, string, error) {
+func (s *Service) CompleteGoogle(ctx context.Context, sealedFlow string, query url.Values, userAgent string) (SignInResult, error) {
 	var flow signInFlow
 	if sealedFlow == "" || s.sealer.open(signInCookie, sealedFlow, &flow) != nil || s.now().Unix() > flow.ExpiresAt {
-		return Tokens{}, "", errInvalidState
+		return SignInResult{}, errInvalidState
+	}
+	res := SignInResult{ReturnTo: safeReturnTo(flow.ReturnTo)}
+	if flow.Handoff != nil {
+		res.Origin = flow.Handoff.Origin
 	}
 	if e := query.Get("error"); e != "" {
 		if e == "access_denied" {
-			return Tokens{}, "", errAccessDenied
+			return res, errAccessDenied
 		}
-		return Tokens{}, "", errProviderError
+		return res, errProviderError
 	}
 	state, code := query.Get("state"), query.Get("code")
 	if len(state) > maxStateLen || subtle.ConstantTimeCompare([]byte(state), []byte(flow.State)) != 1 {
-		return Tokens{}, "", errInvalidState
+		return res, errInvalidState
 	}
 	if code == "" || len(code) > maxCodeLen {
-		return Tokens{}, "", errInvalidRequest
+		return res, errInvalidRequest
 	}
 
 	profile, err := s.google.exchange(ctx, code, flow.Verifier, flow.Nonce)
 	if err != nil {
-		return Tokens{}, "", err
+		return res, err
 	}
-	tokens, err := s.signIn(ctx, profile, userAgent)
+
+	if flow.Handoff == nil {
+		res.Tokens, err = s.signIn(ctx, profile, userAgent)
+		return res, err
+	}
+
+	var user repo.AppUser
+	err = s.store.InTx(ctx, func(q Queries) error {
+		var err error
+		user, err = findOrCreateUser(ctx, q, profile)
+		if err != nil {
+			return err
+		}
+		if user.Status != statusActive {
+			return errSignInDisabled
+		}
+		return nil
+	})
+	if err != nil {
+		return res, err
+	}
+	res.HandoffCode, err = s.sealer.seal(sealHandoffCode, handoffCode{
+		handoff:   *flow.Handoff,
+		UserID:    user.ID,
+		ReturnTo:  res.ReturnTo,
+		ExpiresAt: s.now().Add(handoffCodeTTL).Unix(),
+	})
+	if err != nil {
+		return res, fmt.Errorf("seal handoff code: %w", err)
+	}
+	return res, nil
+}
+
+func (s *Service) CompleteHandoff(ctx context.Context, sealedCode, binding, origin, userAgent string) (Tokens, string, error) {
+	var code handoffCode
+	if sealedCode == "" || len(sealedCode) > maxHandoffLen || s.sealer.open(sealHandoffCode, sealedCode, &code) != nil || s.now().Unix() > code.ExpiresAt {
+		return Tokens{}, "", errInvalidHandoff
+	}
+	if code.Origin != origin || binding == "" || subtle.ConstantTimeCompare(bindingHash(binding), code.Binding) != 1 {
+		return Tokens{}, "", errInvalidHandoff
+	}
+
+	now := s.now()
+	refresh, hash := newRefreshToken()
+	var session repo.AuthSession
+	err := s.store.InTx(ctx, func(q Queries) error {
+		user, err := q.GetUserByID(ctx, code.UserID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errInvalidHandoff
+		}
+		if err != nil {
+			return fmt.Errorf("load user: %w", err)
+		}
+		if user.Status != statusActive {
+			return errSignInDisabled
+		}
+		session, err = startSession(ctx, q, user.ID, userAgent, hash, now)
+		return err
+	})
 	if err != nil {
 		return Tokens{}, "", err
 	}
-	return tokens, safeReturnTo(flow.ReturnTo), nil
+	tokens, err := s.tokens(session.UserID, session.ID, refresh, session.ExpiresAt, now)
+	return tokens, safeReturnTo(code.ReturnTo), err
+}
+
+func bindingHash(binding string) []byte {
+	sum := sha256.Sum256([]byte(binding))
+	return sum[:]
 }
 
 func (s *Service) signIn(ctx context.Context, p googleProfile, userAgent string) (Tokens, error) {
@@ -132,30 +251,35 @@ func (s *Service) signIn(ctx context.Context, p googleProfile, userAgent string)
 		if user.Status != statusActive {
 			return errSignInDisabled
 		}
-		if err := q.UpdateUserLastLogin(ctx, user.ID); err != nil {
-			return fmt.Errorf("update last login: %w", err)
-		}
-		session, err = q.CreateAuthSession(ctx, repo.CreateAuthSessionParams{
-			UserID:    user.ID,
-			UserAgent: userAgentText(userAgent),
-			ExpiresAt: now.Add(SessionTTL),
-		})
-		if err != nil {
-			return fmt.Errorf("create session: %w", err)
-		}
-		if err := q.CreateRefreshToken(ctx, repo.CreateRefreshTokenParams{
-			SessionID: session.ID,
-			TokenHash: hash,
-			ExpiresAt: session.ExpiresAt,
-		}); err != nil {
-			return fmt.Errorf("create refresh token: %w", err)
-		}
-		return nil
+		session, err = startSession(ctx, q, user.ID, userAgent, hash, now)
+		return err
 	})
 	if err != nil {
 		return Tokens{}, err
 	}
 	return s.tokens(session.UserID, session.ID, refresh, session.ExpiresAt, now)
+}
+
+func startSession(ctx context.Context, q Queries, userID uuid.UUID, userAgent string, refreshHash []byte, now time.Time) (repo.AuthSession, error) {
+	if err := q.UpdateUserLastLogin(ctx, userID); err != nil {
+		return repo.AuthSession{}, fmt.Errorf("update last login: %w", err)
+	}
+	session, err := q.CreateAuthSession(ctx, repo.CreateAuthSessionParams{
+		UserID:    userID,
+		UserAgent: userAgentText(userAgent),
+		ExpiresAt: now.Add(SessionTTL),
+	})
+	if err != nil {
+		return repo.AuthSession{}, fmt.Errorf("create session: %w", err)
+	}
+	if err := q.CreateRefreshToken(ctx, repo.CreateRefreshTokenParams{
+		SessionID: session.ID,
+		TokenHash: refreshHash,
+		ExpiresAt: session.ExpiresAt,
+	}); err != nil {
+		return repo.AuthSession{}, fmt.Errorf("create refresh token: %w", err)
+	}
+	return session, nil
 }
 
 func findOrCreateUser(ctx context.Context, q Queries, p googleProfile) (repo.AppUser, error) {

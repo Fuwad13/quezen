@@ -21,6 +21,8 @@ import (
 //	@description
 //	@description	The web app authenticates with cookies set at sign-in: `__Host-qa_at` (access token) and `__Secure-qa_rt` (refresh token, sent only to /auth). Send requests with credentials; requests that change data and rely on cookies must come from the app's origin, or they get 403 `origin_mismatch`. Other clients can send the access token as `Authorization: Bearer <token>`.
 //	@description
+//	@description	Responses send `Cache-Control: no-store` unless a route says otherwise.
+//	@description
 //	@description	Every error is an RFC 9457 problem (`application/problem+json`) with a stable `code` to branch on. Routes other than /health and /ready can return 429 `rate_limited` with a Retry-After header.
 
 //	@license.name	MIT
@@ -81,10 +83,11 @@ func main() {
 	if err != nil {
 		logger.Fatalw("unable to set up auth", "error", err)
 	}
-	authHandler, err := auth.NewHandler(authService, cfg.App.AppURL, logger)
+	origins, err := httpx.NewOrigins(cfg.App.AppURL, cfg.App.ExtraOrigins)
 	if err != nil {
-		logger.Fatalw("unable to set up auth", "error", err)
+		logger.Fatalw("invalid app origins", "error", err)
 	}
+	authHandler := auth.NewHandler(authService, origins, logger)
 
 	var rateLimiter ratelimiter.RateLimiter
 	if cfg.RateLimiter.Enabled {
