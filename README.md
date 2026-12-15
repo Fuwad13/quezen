@@ -84,6 +84,11 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `PATCH`  | `/api/v1/queues/{queueId}`                                    | access            | Edit settings (merge patch); host or manager                                                                 |
 | `DELETE` | `/api/v1/queues/{queueId}`                                    | access            | Delete a queue and cancel its active tickets; host only                                                      |
 | `POST`   | `/api/v1/queues/{queueId}/pause`, `resume`, `close`, `reopen` | access            | Change the queue's state; host or manager                                                                    |
+| `GET`    | `/api/v1/queues/{queueId}/invitations`                        | access            | The queue's pending invitations, expired ones marked; host only                                              |
+| `POST`   | `/api/v1/queues/{queueId}/invitations`                        | access            | Invite an email as manager or staff for 7 days (at most 20 members and 20 pending invitations); host only    |
+| `DELETE` | `/api/v1/queues/{queueId}/invitations/{invitationId}`         | access            | Revoke a pending invitation; host only                                                                       |
+| `GET`    | `/api/v1/me/invitations`                                      | access            | Pending invitations to the signed-in user's email                                                            |
+| `POST`   | `/api/v1/me/invitations/{invitationId}/accept`, `decline`     | access            | Accept (join the queue in the offered role) or decline an invitation                                         |
 | `GET`    | `/api/v1/public/queues/{slug}`                                | –                 | A queue's public page: state, whether it takes joins, waiting count and expected wait                        |
 | `POST`   | `/api/v1/public/queues/{slug}/tickets`                        | –                 | Join as a guest; answers the ticket and its private `token` (5 a minute per queue and 30 an hour per client) |
 
