@@ -20,12 +20,16 @@ import (
 )
 
 func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger) func(http.Handler) http.Handler {
+	return RateLimitBy(rl, logger, RemoteClientIP)
+}
+
+func RateLimitBy(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger, key func(*http.Request) string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		if rl == nil {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			allow, retryAfter, err := rl.Allow(r.Context(), clientIP(r))
+			allow, retryAfter, err := rl.Allow(r.Context(), key(r))
 			if err != nil {
 				logger.Warnw("rate limiter failed, allowing request",
 					"error", err,
@@ -105,7 +109,7 @@ func RequestLogger(logger *zap.SugaredLogger) func(http.Handler) http.Handler {
 					"bytes", ww.BytesWritten(),
 					"duration", time.Since(start),
 					"request_id", middleware.GetReqID(r.Context()),
-					"remote_ip", clientIP(r),
+					"remote_ip", RemoteClientIP(r),
 				)
 			}()
 
@@ -167,7 +171,7 @@ func NoStore(next http.Handler) http.Handler {
 	})
 }
 
-func clientIP(r *http.Request) string {
+func RemoteClientIP(r *http.Request) string {
 	if ip, ok := r.Context().Value(proxiedClientIPKey{}).(string); ok {
 		return ip
 	}

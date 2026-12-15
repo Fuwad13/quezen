@@ -151,7 +151,7 @@ func TestClientIP(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var got, forwardedSecret string
 			h := ClientIP(tt.trusted, tt.secrets)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				got = clientIP(r)
+				got = RemoteClientIP(r)
 				forwardedSecret = r.Header.Get(ProxySecretHeader)
 			}))
 

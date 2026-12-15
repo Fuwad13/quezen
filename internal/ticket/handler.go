@@ -1,0 +1,102 @@
+package ticket
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/go-chi/chi/v5"
+	"go.uber.org/zap"
+)
+
+const (
+	JoinsPerQueueLimit  = 5
+	JoinsPerQueueWindow = time.Minute
+	JoinsPerIPLimit     = 30
+	JoinsPerIPWindow    = time.Hour
+)
+
+type Handler struct {
+	svc          *Service
+	logger       *zap.SugaredLogger
+	joinPerQueue ratelimiter.RateLimiter
+	joinPerIP    ratelimiter.RateLimiter
+}
+
+func NewHandler(svc *Service, logger *zap.SugaredLogger, joinPerQueue, joinPerIP ratelimiter.RateLimiter) *Handler {
+	return &Handler{svc: svc, logger: logger, joinPerQueue: joinPerQueue, joinPerIP: joinPerIP}
+}
+
+func (h *Handler) Routes(r chi.Router) {
+	r.Route("/public/queues/{slug}", func(r chi.Router) {
+		r.Get("/", h.publicQueue)
+		r.With(
+			httpx.RateLimitBy(h.joinPerQueue, h.logger, func(r *http.Request) string {
+				return httpx.RemoteClientIP(r) + "|" + chi.URLParam(r, "slug")
+			}),
+			httpx.RateLimitBy(h.joinPerIP, h.logger, httpx.RemoteClientIP),
+		).Post("/tickets", h.join)
+	})
+}
+
+// @Summary		Get a queue's public page
+// @Description	What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.
+// @Description	`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels` are both false until notifications exist.
+// @Tags			public
+// @Produce		json,application/problem+json
+// @Param			slug	path		string	true	"The queue's public slug"
+// @Success		200		{object}	publicQueue
+// @Failure		404		{object}	httpx.Problem	"not_found"
+// @Failure		410		{object}	httpx.Problem	"queue_deleted"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
+// @Router			/public/queues/{slug} [get]
+func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
+	view, err := h.svc.PublicQueue(r.Context(), chi.URLParam(r, "slug"))
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, view)
+}
+
+// @Summary		Join a queue as a guest
+// @Description	Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
+// @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered.
+// @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
+// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.
+// @Tags			public
+// @Accept			json
+// @Produce		json,application/problem+json
+// @Param			slug			path		string			true	"The queue's public slug"
+// @Param			Idempotency-Key	header		string			true	"UUID made by the client for this join"	format(uuid)
+// @Param			body			body		joinRequest		true	"Who is joining"
+// @Success		200				{object}	joinResponse	"A retry of an earlier join: the same ticket as it is now"
+// @Success		201				{object}	joinResponse	"Joined"
+// @Failure		400				{object}	httpx.Problem	"idempotency_key_required, malformed_request"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"queue_paused, queue_closed, queue_full"
+// @Failure		410				{object}	httpx.Problem	"queue_deleted"
+// @Failure		422				{object}	httpx.Problem	"validation_failed, sms_not_enabled, idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/public/queues/{slug}/tickets [post]
+func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
+	idem, ok := queuecmd.ReadIdempotency(w, r)
+	if !ok {
+		return
+	}
+	var req joinRequest
+	if !httpx.ReadBody(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req)
+	queuecmd.Respond(w, r, h.logger, resp, err)
+}

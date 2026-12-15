@@ -1,0 +1,99 @@
+-- name: GetQueueBySlug :one
+SELECT
+    *
+FROM
+    queue
+WHERE
+    slug = $1;
+
+-- name: LockQueueForJoin :one
+SELECT
+    *
+FROM
+    queue
+WHERE
+    id = $1
+FOR UPDATE;
+
+-- name: CountActiveTickets :one
+SELECT
+    (
+        count(*) FILTER (
+            WHERE
+                state = 'waiting'
+        )
+    )::integer AS waiting,
+    count(*)::integer AS active
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state IN ('waiting', 'called');
+
+-- name: MaxWaitingOrderKey :one
+SELECT
+    COALESCE(max(order_key), 0)::bigint
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state = 'waiting';
+
+-- name: TakeTicketNumber :one
+UPDATE queue
+SET
+    next_number = next_number + 1,
+    version = version + 1,
+    updated_at = now()
+WHERE
+    id = $1
+    AND deleted_at IS NULL
+RETURNING
+    *;
+
+-- name: InsertTicket :one
+INSERT INTO
+    ticket (
+        queue_id,
+        number_epoch,
+        number,
+        display_name,
+        token_hash,
+        order_key
+    )
+VALUES
+    ($1, $2, $3, $4, $5, $6)
+RETURNING
+    *;
+
+-- name: GetTicketByTokenHash :one
+SELECT
+    *
+FROM
+    ticket
+WHERE
+    token_hash = $1;
+
+-- name: CountWaitingAhead :one
+SELECT
+    count(*)::integer
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state = 'waiting'
+    AND order_key < $2;
+
+-- name: ListEstimatorEvents :many
+SELECT
+    type,
+    at
+FROM
+    queue_event
+WHERE
+    queue_id = $1
+    AND type IN ('ticket_called', 'queue_paused', 'queue_resumed')
+    AND at >= sqlc.arg (since)
+ORDER BY
+    at,
+    version;

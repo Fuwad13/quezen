@@ -31,3 +31,26 @@ func WithTx(ctx context.Context, db TxBeginner, fn func(q *repo.Queries) error) 
 	}
 	return nil
 }
+
+type SnapshotBeginner interface {
+	BeginTx(ctx context.Context, opts pgx.TxOptions) (pgx.Tx, error)
+}
+
+var _ SnapshotBeginner = (*pgxpool.Pool)(nil)
+
+func WithSnapshot(ctx context.Context, db SnapshotBeginner, fn func(q *repo.Queries) error) error {
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return fmt.Errorf("begin snapshot: %w", err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
+
+	if err := fn(repo.New(tx)); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit snapshot: %w", err)
+	}
+	return nil
+}

@@ -1,0 +1,289 @@
+package ticket
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	maxDisplayName = 40
+	orderKeyStep   = 1024
+)
+
+type Service struct {
+	pool   *pgxpool.Pool
+	appURL string
+	secret []byte
+	now    func() time.Time
+}
+
+func NewService(pool *pgxpool.Pool, appURL string, secret []byte) *Service {
+	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), secret: secret, now: time.Now}
+}
+
+func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, error) {
+	var view publicQueue
+	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+		row, err := s.queueBySlug(ctx, q, slug)
+		if err != nil {
+			return err
+		}
+		counts, err := q.CountActiveTickets(ctx, row.ID)
+		if err != nil {
+			return fmt.Errorf("count tickets: %w", err)
+		}
+		interval, err := s.interval(ctx, q, row)
+		if err != nil {
+			return err
+		}
+		view = publicQueue{
+			Version:         row.Version,
+			Slug:            row.Slug,
+			Name:            row.Name,
+			State:           row.State,
+			WaitingCount:    counts.Waiting,
+			Channels:        channels{},
+			PhoneVisibility: phoneMasked,
+		}
+		if row.Description.Valid {
+			view.Description = &row.Description.String
+		}
+		if row.ShowFullPhone {
+			view.PhoneVisibility = phoneFull
+		}
+		if reason := blockedReason(row, counts.Active); reason != "" {
+			view.BlockedReason = &reason
+		}
+		view.AcceptsJoins = view.BlockedReason == nil
+		view.EWT = ewt{Status: ewtNone}
+		if row.State != access.QueueClosed {
+			view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
+		}
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest) (queuecmd.Response, error) {
+	name, err := checkJoin(req)
+	if err != nil {
+		return queuecmd.Response{}, err
+	}
+	row, err := s.queueBySlug(ctx, repo.New(s.pool), slug)
+	if err != nil {
+		return queuecmd.Response{}, err
+	}
+	token := deriveToken(s.secret, row.ID, idem.Key)
+	hash := hashToken(token)
+	scope := fmt.Sprintf("join:%d", row.ID)
+	return queuecmd.RunUnstored(ctx, s.pool, scope, idem,
+		func(q *repo.Queries) (int, any, error) {
+			return s.join(ctx, q, row.ID, name, token, hash)
+		},
+		func(q *repo.Queries) (int, any, error) {
+			return s.replayJoin(ctx, q, slug, token, hash)
+		},
+	)
+}
+
+func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name, token string, hash []byte) (int, any, error) {
+	row, err := q.LockQueueForJoin(ctx, queueID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("lock queue: %w", err)
+	}
+	if row.DeletedAt != nil {
+		return 0, nil, errQueueDeleted
+	}
+	switch row.State {
+	case access.QueuePaused:
+		return 0, nil, errQueuePaused
+	case access.QueueClosed:
+		return 0, nil, errQueueClosed
+	}
+	counts, err := q.CountActiveTickets(ctx, row.ID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("count tickets: %w", err)
+	}
+	if isFull(row, counts.Active) {
+		return 0, nil, errQueueFull
+	}
+	updated, err := q.TakeTicketNumber(ctx, row.ID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("take ticket number: %w", err)
+	}
+	last, err := q.MaxWaitingOrderKey(ctx, row.ID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("find last order key: %w", err)
+	}
+	t, err := q.InsertTicket(ctx, repo.InsertTicketParams{
+		QueueID:     row.ID,
+		NumberEpoch: updated.NumberEpoch,
+		Number:      updated.NextNumber - 1,
+		DisplayName: name,
+		TokenHash:   hash,
+		OrderKey:    last + orderKeyStep,
+	})
+	if err != nil {
+		return 0, nil, fmt.Errorf("insert ticket: %w", err)
+	}
+	if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
+		Type:     "ticket_joined",
+		Actor:    queuecmd.JoinerActor(),
+		TicketID: &t.ID,
+		Payload:  map[string]any{"number": t.Number},
+	}); err != nil {
+		return 0, nil, err
+	}
+	resp, err := s.joinResponse(ctx, q, updated, t, token)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusCreated, resp, nil
+}
+
+func (s *Service) replayJoin(ctx context.Context, q *repo.Queries, slug, token string, hash []byte) (int, any, error) {
+	row, err := s.queueBySlug(ctx, q, slug)
+	if err != nil {
+		return 0, nil, err
+	}
+	t, err := q.GetTicketByTokenHash(ctx, hash)
+	if err != nil {
+		return 0, nil, fmt.Errorf("find joined ticket: %w", err)
+	}
+	resp, err := s.joinResponse(ctx, q, row, t, token)
+	if err != nil {
+		return 0, nil, err
+	}
+	return http.StatusOK, resp, nil
+}
+
+func (s *Service) joinResponse(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, token string) (joinResponse, error) {
+	info, err := s.ticketInfo(ctx, q, row, t)
+	if err != nil {
+		return joinResponse{}, err
+	}
+	return joinResponse{
+		Token:      token,
+		StatusURL:  s.appURL + "/t/" + token,
+		Version:    row.Version,
+		ServerTime: s.now().UTC(),
+		Ticket:     info,
+		Queue: joinerQueue{
+			Slug:     row.Slug,
+			Name:     row.Name,
+			State:    row.State,
+			Channels: channels{},
+		},
+	}, nil
+}
+
+func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
+	info := joinerTicketInfo{
+		Ref:             ticketRef(t.TokenHash),
+		Number:          t.Number,
+		State:           t.State,
+		EWT:             ewt{Status: ewtNone},
+		JoinedAt:        t.JoinedAt.UTC(),
+		CalledAt:        utc(t.CalledAt),
+		EndedAt:         utc(t.EndedAt),
+		NotificationsOn: t.NotificationsOn,
+		HasPhone:        t.Phone.Valid,
+	}
+	switch t.State {
+	case stateCalled:
+		zero := int32(0)
+		info.PeopleAhead = &zero
+	case stateWaiting:
+		ahead, err := q.CountWaitingAhead(ctx, repo.CountWaitingAheadParams{QueueID: t.QueueID, OrderKey: t.OrderKey})
+		if err != nil {
+			return joinerTicketInfo{}, fmt.Errorf("count people ahead: %w", err)
+		}
+		position := ahead + 1
+		info.PeopleAhead, info.Position = &ahead, &position
+		interval, err := s.interval(ctx, q, row)
+		if err != nil {
+			return joinerTicketInfo{}, err
+		}
+		info.EWT = estimate(row.State == access.QueuePaused, ahead, interval)
+	}
+	return info, nil
+}
+
+func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue) (time.Duration, error) {
+	now := s.now()
+	rows, err := q.ListEstimatorEvents(ctx, repo.ListEstimatorEventsParams{QueueID: row.ID, Since: now.Add(-estimatorWindow)})
+	if err != nil {
+		return 0, fmt.Errorf("list estimator events: %w", err)
+	}
+	events := make([]estimatorEvent, len(rows))
+	for i, r := range rows {
+		events[i] = estimatorEvent{Type: r.Type, At: r.At}
+	}
+	interval, _ := serviceInterval(events, now, row.DefaultServiceMin)
+	return interval, nil
+}
+
+func (s *Service) queueBySlug(ctx context.Context, q *repo.Queries, slug string) (repo.Queue, error) {
+	row, err := q.GetQueueBySlug(ctx, slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return repo.Queue{}, queuecmd.ErrNotFound
+	}
+	if err != nil {
+		return repo.Queue{}, fmt.Errorf("get queue: %w", err)
+	}
+	if row.DeletedAt != nil {
+		return repo.Queue{}, errQueueDeleted
+	}
+	return row, nil
+}
+
+func checkJoin(req joinRequest) (string, error) {
+	name := strings.TrimSpace(req.DisplayName)
+	switch n := utf8.RuneCountInString(name); {
+	case n == 0:
+		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "required", Message: "is required"})
+	case n > maxDisplayName:
+		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "too_long", Message: "must be at most 40 characters"})
+	}
+	if req.Phone != nil && strings.TrimSpace(*req.Phone) != "" {
+		return "", errSMSDisabled
+	}
+	return name, nil
+}
+
+func blockedReason(row repo.Queue, active int32) string {
+	switch {
+	case row.State == access.QueuePaused:
+		return blockedPaused
+	case row.State == access.QueueClosed:
+		return blockedClosed
+	case isFull(row, active):
+		return blockedFull
+	}
+	return ""
+}
+
+func isFull(row repo.Queue, active int32) bool {
+	return active >= queuecmd.MaxActiveTickets || (row.Cap.Valid && active >= row.Cap.Int32)
+}
+
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}

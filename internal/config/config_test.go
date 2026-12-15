@@ -17,6 +17,7 @@ func validConfig() *Config {
 		DB:          DBConfig{DSN: "host=localhost", MaxConns: 25, MinConns: 5},
 		Google:      GoogleConfig{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://localhost:3000/api/v1/auth/google/callback"},
 		JWT:         JWTConfig{Issuer: "quezen", Audience: "quezen", KeyID: "k1", PrivateKey: pk, SignInCookieKey: make([]byte, 32)},
+		Ticket:      TicketConfig{TokenSecret: make([]byte, 32)},
 		RateLimiter: RateLimiterConfig{Enabled: true, RequestPerTimeFrame: 100, TimeFrame: time.Minute},
 	}
 }
@@ -30,6 +31,7 @@ func setAuthEnv(t *testing.T) {
 	t.Setenv("JWT_KEY_ID", "k1")
 	t.Setenv("JWT_PRIVATE_KEY", base64.StdEncoding.EncodeToString(make([]byte, ed25519.SeedSize)))
 	t.Setenv("SIGNIN_COOKIE_KEY", base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	t.Setenv("TICKET_TOKEN_SECRET", base64.StdEncoding.EncodeToString(make([]byte, 32)))
 }
 
 func TestValidate(t *testing.T) {
@@ -43,6 +45,8 @@ func TestValidate(t *testing.T) {
 		{"missing key", func(c *Config) { c.JWT.PrivateKey = nil }, "JWT_PRIVATE_KEY"},
 		{"missing kid", func(c *Config) { c.JWT.KeyID = "" }, "JWT_KEY_ID"},
 		{"short cookie key", func(c *Config) { c.JWT.SignInCookieKey = make([]byte, 16) }, "SIGNIN_COOKIE_KEY"},
+		{"short ticket secret", func(c *Config) { c.Ticket.TokenSecret = make([]byte, 16) }, "TICKET_TOKEN_SECRET"},
+		{"missing ticket secret", func(c *Config) { c.Ticket.TokenSecret = nil }, "TICKET_TOKEN_SECRET"},
 		{"missing google client", func(c *Config) { c.Google.ClientID = "" }, "GOOGLE_CLIENT_ID"},
 		{"relative redirect", func(c *Config) { c.Google.RedirectURL = "/callback" }, "GOOGLE_REDIRECT_URL"},
 		{"app url with path", func(c *Config) { c.App.AppURL = "http://localhost:3000/app" }, "APP_URL"},

@@ -35,6 +35,7 @@ func (f *fakeTx) Rollback(context.Context) error {
 type fakeDB struct {
 	tx       *fakeTx
 	beginErr error
+	opts     pgx.TxOptions
 }
 
 func (f *fakeDB) Begin(context.Context) (pgx.Tx, error) {
@@ -118,6 +119,37 @@ func TestWithTxRollsBackOnPanic(t *testing.T) {
 		_ = WithTx(context.Background(), db, func(*repo.Queries) error { panic("boom") })
 	}()
 
+	if db.tx.committed || !db.tx.rolledBack {
+		t.Fatalf("committed = %v, rolledBack = %v; want rollback only", db.tx.committed, db.tx.rolledBack)
+	}
+}
+
+func (f *fakeDB) BeginTx(_ context.Context, opts pgx.TxOptions) (pgx.Tx, error) {
+	f.opts = opts
+	return f.Begin(context.Background())
+}
+
+func TestWithSnapshotReadsOneSnapshot(t *testing.T) {
+	db := &fakeDB{tx: &fakeTx{}}
+
+	if err := WithSnapshot(context.Background(), db, func(*repo.Queries) error { return nil }); err != nil {
+		t.Fatalf("WithSnapshot() error = %v", err)
+	}
+	if db.opts.IsoLevel != pgx.RepeatableRead || db.opts.AccessMode != pgx.ReadOnly {
+		t.Fatalf("options = %+v, want repeatable read, read only", db.opts)
+	}
+	if !db.tx.committed {
+		t.Fatal("snapshot was not committed")
+	}
+}
+
+func TestWithSnapshotRollsBackOnError(t *testing.T) {
+	db := &fakeDB{tx: &fakeTx{}}
+	fnErr := errors.New("boom")
+
+	if err := WithSnapshot(context.Background(), db, func(*repo.Queries) error { return fnErr }); !errors.Is(err, fnErr) {
+		t.Fatalf("WithSnapshot() error = %v, want %v", err, fnErr)
+	}
 	if db.tx.committed || !db.tx.rolledBack {
 		t.Fatalf("committed = %v, rolledBack = %v; want rollback only", db.tx.committed, db.tx.rolledBack)
 	}
