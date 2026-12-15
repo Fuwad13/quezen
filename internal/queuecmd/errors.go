@@ -16,7 +16,7 @@ type Error struct {
 	Title              string
 	Detail             string
 	RequiredPermission access.Permission
-	CurrentState       access.QueueState
+	CurrentState       string
 	Fields             []httpx.FieldError
 }
 
@@ -52,6 +52,15 @@ func InvalidTransition(state access.QueueState) *Error {
 		Status:       http.StatusConflict,
 		Code:         "invalid_transition",
 		Title:        "Not allowed in the queue's current state",
+		CurrentState: string(state),
+	}
+}
+
+func TicketInvalidTransition(state string) *Error {
+	return &Error{
+		Status:       http.StatusConflict,
+		Code:         "invalid_transition",
+		Title:        "Not allowed in the ticket's current state",
 		CurrentState: state,
 	}
 }

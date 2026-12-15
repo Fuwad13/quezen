@@ -97,3 +97,41 @@ WHERE
 ORDER BY
     at,
     version;
+
+-- name: GetQueue :one
+SELECT
+    *
+FROM
+    queue
+WHERE
+    id = $1;
+
+-- name: LockQueueByTokenHash :one
+SELECT
+    q.*
+FROM
+    queue q
+    JOIN ticket t ON t.queue_id = q.id
+WHERE
+    t.token_hash = $1
+FOR UPDATE OF
+    q;
+
+-- name: LockTicketByTokenHash :one
+SELECT
+    *
+FROM
+    ticket
+WHERE
+    token_hash = $1
+FOR UPDATE;
+
+-- name: EndTicket :one
+UPDATE ticket
+SET
+    state = $2,
+    ended_at = now()
+WHERE
+    id = $1
+RETURNING
+    *;

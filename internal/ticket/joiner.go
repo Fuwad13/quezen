@@ -1,0 +1,191 @@
+package ticket
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	ticketPath = "/api/v1/tickets/"
+	stateLeft  = "left"
+)
+
+var errTicketNotFound = &queuecmd.Error{Status: http.StatusNotFound, Code: "not_found", Title: "Ticket not found"}
+
+type joinerTicket struct {
+	Version    int64            `json:"version" minimum:"1"`
+	ServerTime time.Time        `json:"server_time" format:"date-time"`
+	Ticket     joinerTicketInfo `json:"ticket"`
+	Queue      joinerQueue      `json:"queue"`
+} //@name JoinerTicket
+
+type ticketBefore struct {
+	State    string     `json:"state"`
+	OrderKey int64      `json:"order_key"`
+	CalledAt *time.Time `json:"called_at"`
+}
+
+func beforeOf(t repo.Ticket) ticketBefore {
+	return ticketBefore{State: t.State, OrderKey: t.OrderKey, CalledAt: utc(t.CalledAt)}
+}
+
+func validToken(token string) bool {
+	if len(token) != tokenLen {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if strings.IndexByte(tokenAlphabet, token[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) Ticket(ctx context.Context, token string) (joinerTicket, error) {
+	if !validToken(token) {
+		return joinerTicket{}, errTicketNotFound
+	}
+	var view joinerTicket
+	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+		t, err := q.GetTicketByTokenHash(ctx, hashToken(token))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errTicketNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("get ticket: %w", err)
+		}
+		row, err := q.GetQueue(ctx, t.QueueID)
+		if err != nil {
+			return fmt.Errorf("get queue: %w", err)
+		}
+		if row.DeletedAt != nil {
+			return errQueueDeleted
+		}
+		view, err = s.joinerView(ctx, q, row, t)
+		return err
+	})
+	return view, err
+}
+
+func (s *Service) Leave(ctx context.Context, token string) (queuecmd.Response, error) {
+	if !validToken(token) {
+		return queuecmd.Response{}, errTicketNotFound
+	}
+	hash := hashToken(token)
+	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+		row, err := q.LockQueueByTokenHash(ctx, hash)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errTicketNotFound
+		}
+		if err != nil {
+			return 0, nil, fmt.Errorf("lock queue: %w", err)
+		}
+		if row.DeletedAt != nil {
+			return 0, nil, errQueueDeleted
+		}
+		t, err := q.LockTicketByTokenHash(ctx, hash)
+		if err != nil {
+			return 0, nil, fmt.Errorf("lock ticket: %w", err)
+		}
+		switch t.State {
+		case stateLeft:
+			view, err := s.joinerView(ctx, q, row, t)
+			return http.StatusOK, view, err
+		case stateWaiting, stateCalled:
+		default:
+			return 0, nil, queuecmd.TicketInvalidTransition(t.State)
+		}
+		ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: stateLeft})
+		if err != nil {
+			return 0, nil, fmt.Errorf("end ticket: %w", err)
+		}
+		updated, err := q.BumpQueueVersion(ctx, row.ID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("bump queue version: %w", err)
+		}
+		if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
+			Type:     "ticket_left",
+			Actor:    queuecmd.JoinerActor(),
+			TicketID: &t.ID,
+			Payload:  map[string]any{"number": t.Number, "before": beforeOf(t)},
+		}); err != nil {
+			return 0, nil, err
+		}
+		view, err := s.joinerView(ctx, q, updated, ended)
+		return http.StatusOK, view, err
+	})
+}
+
+func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicket, error) {
+	info, err := s.ticketInfo(ctx, q, row, t)
+	if err != nil {
+		return joinerTicket{}, err
+	}
+	return joinerTicket{
+		Version:    row.Version,
+		ServerTime: s.now().UTC(),
+		Ticket:     info,
+		Queue: joinerQueue{
+			Slug:     row.Slug,
+			Name:     row.Name,
+			State:    row.State,
+			Channels: channels{},
+		},
+	}, nil
+}
+
+// @Summary		Get a ticket
+// @Description	The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
+// @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
+// @Description	A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
+// @Tags			public
+// @Produce		json,application/problem+json
+// @Param			ticketToken	path		string	true	"The ticket's private token from the join answer"	minLength(22)	maxLength(22)
+// @Success		200			{object}	joinerTicket
+// @Failure		404			{object}	httpx.Problem	"not_found"
+// @Failure		410			{object}	httpx.Problem	"queue_deleted"
+// @Failure		429			{object}	httpx.Problem	"rate_limited"
+// @Header			429			{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500			{object}	httpx.Problem	"internal_error"
+// @Failure		503			{object}	httpx.Problem	"timeout"
+// @Router			/tickets/{ticketToken} [get]
+func (h *Handler) ticket(w http.ResponseWriter, r *http.Request) {
+	view, err := h.svc.Ticket(r.Context(), chi.URLParam(r, "ticketToken"))
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, view)
+}
+
+// @Summary		Leave the queue
+// @Description	Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.
+// @Description	Works while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.
+// @Tags			public
+// @Produce		json,application/problem+json
+// @Param			ticketToken	path		string			true	"The ticket's private token from the join answer"	minLength(22)	maxLength(22)
+// @Success		200			{object}	joinerTicket	"The ticket after leaving"
+// @Failure		404			{object}	httpx.Problem	"not_found"
+// @Failure		409			{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		410			{object}	httpx.Problem	"queue_deleted"
+// @Failure		429			{object}	httpx.Problem	"rate_limited"
+// @Header			429			{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500			{object}	httpx.Problem	"internal_error"
+// @Failure		503			{object}	httpx.Problem	"queue_busy (retry), timeout"
+// @Header			503			{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/tickets/{ticketToken}/leave [post]
+func (h *Handler) leave(w http.ResponseWriter, r *http.Request) {
+	resp, err := h.svc.Leave(r.Context(), chi.URLParam(r, "ticketToken"))
+	queuecmd.Respond(w, r, h.logger, resp, err)
+}

@@ -28,11 +28,13 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
 	DeclineInvitation(ctx context.Context, id int64) error
+	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
+	GetQueue(ctx context.Context, id int64) (Queue, error)
 	GetQueueBySlug(ctx context.Context, slug string) (Queue, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
@@ -54,8 +56,10 @@ type Querier interface {
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
 	LockMyInvitation(ctx context.Context, arg LockMyInvitationParams) (LockMyInvitationRow, error)
 	LockMyInvitationForDecline(ctx context.Context, arg LockMyInvitationForDeclineParams) (LockMyInvitationForDeclineRow, error)
+	LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Queue, error)
 	LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
+	LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)

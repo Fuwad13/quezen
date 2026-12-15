@@ -43,6 +43,22 @@ func RunUnstored(ctx context.Context, pool *pgxpool.Pool, scope string, idem Ide
 	return run(ctx, pool, scope, idem, fn, replay)
 }
 
+func RunLocked(ctx context.Context, pool *pgxpool.Pool, fn CommandFunc) (Response, error) {
+	var resp Response
+	err := postgresql.WithTx(ctx, pool, func(q *repo.Queries) error {
+		if err := q.SetLockTimeout(ctx); err != nil {
+			return fmt.Errorf("set lock timeout: %w", err)
+		}
+		var err error
+		resp, err = encode(fn(q))
+		return err
+	})
+	if IsLockTimeout(err) {
+		return Response{}, ErrQueueBusy
+	}
+	return resp, err
+}
+
 func run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
 	var resp Response
 	err := postgresql.WithTx(ctx, pool, func(q *repo.Queries) error {

@@ -199,6 +199,24 @@ definitions:
     - slug
     - state
     type: object
+  JoinerTicket:
+    properties:
+      queue:
+        $ref: '#/definitions/JoinerQueue'
+      server_time:
+        format: date-time
+        type: string
+      ticket:
+        $ref: '#/definitions/JoinerTicketInfo'
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - queue
+    - server_time
+    - ticket
+    - version
+    type: object
   JoinerTicketInfo:
     properties:
       called_at:
@@ -357,7 +375,18 @@ definitions:
         - internal_error
         type: string
       current_state:
-        $ref: '#/definitions/QueueState'
+        enum:
+        - open
+        - paused
+        - closed
+        - waiting
+        - called
+        - served
+        - no_show
+        - left
+        - removed
+        - cancelled
+        type: string
       detail:
         type: string
       errors:
@@ -1269,7 +1298,7 @@ paths:
       - application/json
       description: |-
         Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
-        The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered.
+        The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.
         `display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
         Limited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.
       parameters:
@@ -1296,10 +1325,18 @@ paths:
       responses:
         "200":
           description: 'A retry of an earlier join: the same ticket as it is now'
+          headers:
+            Location:
+              description: /api/v1/tickets/{token}, the ticket in the API
+              type: string
           schema:
             $ref: '#/definitions/JoinResponse'
         "201":
           description: Joined
+          headers:
+            Location:
+              description: /api/v1/tickets/{token}, the ticket in the API
+              type: string
           schema:
             $ref: '#/definitions/JoinResponse'
         "400":
@@ -2221,6 +2258,111 @@ paths:
       summary: Readiness check
       tags:
       - health
+  /tickets/{ticketToken}:
+    get:
+      description: |-
+        The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
+        `position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
+        A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/JoinerTicket'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Get a ticket
+      tags:
+      - public
+  /tickets/{ticketToken}/leave:
+    post:
+      description: |-
+        Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.
+        Works while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: The ticket after leaving
+          schema:
+            $ref: '#/definitions/JoinerTicket'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Leave the queue
+      tags:
+      - public
 securityDefinitions:
   BearerAuth:
     description: Type "Bearer" followed by a space and JWT token.
