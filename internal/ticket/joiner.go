@@ -140,9 +140,13 @@ func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queu
 	if err != nil {
 		return joinerTicket{}, err
 	}
+	return joinerViewOf(row, info, chans, s.now()), nil
+}
+
+func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, now time.Time) joinerTicket {
 	return joinerTicket{
 		Version:    row.Version,
-		ServerTime: s.now().UTC(),
+		ServerTime: now.UTC(),
 		Ticket:     info,
 		Queue: joinerQueue{
 			Slug:     row.Slug,
@@ -150,7 +154,7 @@ func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queu
 			State:    row.State,
 			Channels: chans,
 		},
-	}, nil
+	}
 }
 
 // @Summary		Get a ticket

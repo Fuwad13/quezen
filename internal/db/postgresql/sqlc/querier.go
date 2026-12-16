@@ -66,6 +66,7 @@ type Querier interface {
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
+	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
 	ListUndoableEvents(ctx context.Context, arg ListUndoableEventsParams) ([]QueueEvent, error)
 	ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) ([]Ticket, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
@@ -86,6 +87,7 @@ type Querier interface {
 	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
+	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
 	RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error)

@@ -56,5 +56,8 @@ func InsertEvent(ctx context.Context, q *repo.Queries, queueID, version int64, e
 	if err := q.InsertQueueEvent(ctx, params); err != nil {
 		return fmt.Errorf("insert queue event: %w", err)
 	}
+	if err := q.NotifyQueueChanged(ctx, repo.NotifyQueueChangedParams{QueueID: queueID, Version: version}); err != nil {
+		return fmt.Errorf("notify queue changed: %w", err)
+	}
 	return nil
 }

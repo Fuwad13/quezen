@@ -14,6 +14,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/invitation"
+	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/queue"
@@ -116,7 +117,11 @@ func main() {
 
 	channelHandler := channel.NewHandler(channel.NewService(pool, cfg.VAPID.Enabled()), authHandler.RequireUser, validate, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, rateLimiter)
+	hub := live.NewHub(ctx)
+	go live.NewListener(pool.Config().ConnConfig, hub, logger).Run(ctx)
+	streamHandler := ticket.NewStreamHandler(ticketService, hub, logger)
+
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

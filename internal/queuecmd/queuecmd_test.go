@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
@@ -271,5 +272,93 @@ func TestRunLockedAnswersQueueBusy(t *testing.T) {
 	})
 	if !errors.Is(err, ErrQueueBusy) {
 		t.Fatalf("err = %v, want ErrQueueBusy", err)
+	}
+}
+
+func listen(t *testing.T, f fixture) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.ConnectConfig(context.Background(), f.pool.Config().ConnConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
+	if _, err := conn.Exec(context.Background(), "LISTEN queue_changed"); err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func notified(t *testing.T, conn *pgx.Conn) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	n, err := conn.WaitForNotification(ctx)
+	if err != nil {
+		return ""
+	}
+	return n.Payload
+}
+
+func TestCommandsNotifyAfterCommit(t *testing.T) {
+	f := newFixture(t)
+	conn := listen(t, f)
+	ctx := context.Background()
+	event := Event{Type: "queue_paused", Actor: UserActor(f.user)}
+	bump := func(q *repo.Queries) (int, any, error) {
+		row, err := q.BumpQueueVersion(ctx, f.queue.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, nil, InsertEvent(ctx, q, row.ID, row.Version, event)
+	}
+	want := func(version int64) string { return fmt.Sprintf("%d:%d", f.queue.ID, version) }
+
+	idem := Idempotency{Key: uuid.New(), RequestHash: make([]byte, 32)}
+	if _, err := Run(ctx, f.pool, "s", idem, bump); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, conn); got != want(f.queue.Version+1) {
+		t.Fatalf("Run notified %q, want %q", got, want(f.queue.Version+1))
+	}
+	if _, err := Run(ctx, f.pool, "s", idem, bump); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, conn); got != "" {
+		t.Fatalf("a replay notified %q", got)
+	}
+
+	replay := func(q *repo.Queries) (int, any, error) { return http.StatusOK, nil, nil }
+	unstored := Idempotency{Key: uuid.New(), RequestHash: make([]byte, 32)}
+	if _, err := RunUnstored(ctx, f.pool, "s", unstored, bump, replay); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, conn); got != want(f.queue.Version+2) {
+		t.Fatalf("RunUnstored notified %q, want %q", got, want(f.queue.Version+2))
+	}
+	if _, err := RunUnstored(ctx, f.pool, "s", unstored, bump, replay); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, conn); got != "" {
+		t.Fatalf("an unstored replay notified %q", got)
+	}
+
+	if _, err := RunLocked(ctx, f.pool, bump); err != nil {
+		t.Fatal(err)
+	}
+	if got := notified(t, conn); got != want(f.queue.Version+3) {
+		t.Fatalf("RunLocked notified %q, want %q", got, want(f.queue.Version+3))
+	}
+
+	failing := func(q *repo.Queries) (int, any, error) {
+		if _, _, err := bump(q); err != nil {
+			return 0, nil, err
+		}
+		return 0, nil, ErrNotFound
+	}
+	if _, err := RunLocked(ctx, f.pool, failing); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := notified(t, conn); got != "" {
+		t.Fatalf("a rolled-back command notified %q", got)
 	}
 }
