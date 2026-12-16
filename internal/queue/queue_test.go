@@ -153,13 +153,13 @@ func (e *env) do(c call) result {
 
 func key() string { return uuid.NewString() }
 
-func (e *env) createQueue(user uuid.UUID, body any) queueResponse {
+func (e *env) createQueue(user uuid.UUID, body any) View {
 	e.t.Helper()
 	res := e.do(call{method: http.MethodPost, path: "/queues", user: user, key: key(), body: body})
 	if res.status != http.StatusCreated {
 		e.t.Fatalf("create status = %d, body %s", res.status, res.body)
 	}
-	var q queueResponse
+	var q View
 	res.json(e.t, &q)
 	return q
 }
@@ -213,7 +213,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if res.status != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", res.status, res.body)
 	}
-	var q queueResponse
+	var q View
 	res.json(t, &q)
 	if got, want := res.header.Get("Location"), "/api/v1/queues/"+strconv.FormatInt(q.ID, 10); got != want {
 		t.Errorf("Location = %q, want %q", got, want)
@@ -314,7 +314,7 @@ func TestCreateQueueReplaysRetries(t *testing.T) {
 	if first.status != http.StatusCreated || second.status != http.StatusCreated {
 		t.Fatalf("statuses %d %d", first.status, second.status)
 	}
-	var a, b queueResponse
+	var a, b View
 	first.json(t, &a)
 	second.json(t, &b)
 	if a.ID != b.ID || a.Slug != b.Slug || second.header.Get("Location") != first.header.Get("Location") {
@@ -348,7 +348,7 @@ func TestConcurrentRetriesCreateOneQueue(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			res := e.do(call{method: http.MethodPost, path: "/queues", user: host, key: k, body: map[string]any{"name": "Q"}})
-			var q queueResponse
+			var q View
 			if res.status == http.StatusCreated && json.Unmarshal(res.body, &q) == nil {
 				ids[i] = q.ID
 			}
@@ -365,7 +365,7 @@ func TestConcurrentRetriesCreateOneQueue(t *testing.T) {
 func TestHostQueueLimit(t *testing.T) {
 	e := newEnv(t)
 	host := e.user("Host")
-	var last queueResponse
+	var last View
 	for range MaxHostedQueues {
 		last = e.createQueue(host, map[string]any{"name": "Q"})
 	}
@@ -462,7 +462,7 @@ func TestGetQueue(t *testing.T) {
 	if res.status != http.StatusOK || res.header.Get("ETag") != "" {
 		t.Fatalf("status %d etag %q", res.status, res.header.Get("ETag"))
 	}
-	var got queueResponse
+	var got View
 	res.json(t, &got)
 	if got.MyAccess.Role != "staff" || fmt.Sprint(got.MyAccess.Permissions) != "[queue.view ticket.operate]" {
 		t.Errorf("staff my_access = %+v", got.MyAccess)
@@ -518,7 +518,7 @@ func TestStateTransitions(t *testing.T) {
 			continue
 		}
 		version++
-		var out queueResponse
+		var out View
 		res.json(t, &out)
 		if out.Version != version || out.State != s.state || out.MyAccess.Role != access.RoleHost {
 			t.Errorf("step %d: result %+v", i, out)
@@ -612,7 +612,7 @@ func TestPermissions(t *testing.T) {
 	if res.status != http.StatusOK {
 		t.Fatalf("manager pause: %d", res.status)
 	}
-	var out queueResponse
+	var out View
 	res.json(t, &out)
 	if out.MyAccess.Role != access.RoleManager {
 		t.Errorf("manager my_access = %+v", out.MyAccess)
@@ -634,7 +634,7 @@ func TestUpdateQueue(t *testing.T) {
 	if res.status != http.StatusOK {
 		t.Fatalf("status %d body %s", res.status, res.body)
 	}
-	var got queueResponse
+	var got View
 	res.json(t, &got)
 	if got.Name != "New name" || got.Description != nil || got.Cap != nil || got.TimeZone != "Europe/Berlin" || got.NearFrontThreshold != 3 || got.Version != 2 || got.MyAccess.Role != access.RoleHost {
 		t.Errorf("updated = %+v", got)
@@ -645,7 +645,7 @@ func TestUpdateQueue(t *testing.T) {
 	}
 
 	res = e.do(call{method: http.MethodPatch, path: path, user: host, key: key(), body: `{"cap":25,"show_full_phone":true}`})
-	got = queueResponse{}
+	got = View{}
 	res.json(t, &got)
 	if got.Cap == nil || *got.Cap != 25 || !got.ShowFullPhone || got.Name != "New name" {
 		t.Errorf("second patch = %+v", got)
@@ -719,7 +719,7 @@ func TestReplayedCommandReturnsFirstAnswer(t *testing.T) {
 	if first.status != http.StatusOK || second.status != http.StatusOK {
 		t.Fatalf("statuses %d %d (%s)", first.status, second.status, second.body)
 	}
-	var a, b queueResponse
+	var a, b View
 	first.json(t, &a)
 	second.json(t, &b)
 	if a.Version != 2 || b.Version != 2 {

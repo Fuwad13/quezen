@@ -45,7 +45,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return fmt.Errorf("count tickets: %w", err)
 		}
-		interval, err := s.interval(ctx, q, row)
+		interval, _, err := s.interval(ctx, q, row)
 		if err != nil {
 			return err
 		}
@@ -222,7 +222,7 @@ func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queu
 		}
 		position := ahead + 1
 		info.PeopleAhead, info.Position = &ahead, &position
-		interval, err := s.interval(ctx, q, row)
+		interval, _, err := s.interval(ctx, q, row)
 		if err != nil {
 			return joinerTicketInfo{}, err
 		}
@@ -231,18 +231,18 @@ func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queu
 	return info, nil
 }
 
-func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue) (time.Duration, error) {
+func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue) (time.Duration, bool, error) {
 	now := s.now()
 	rows, err := q.ListEstimatorEvents(ctx, repo.ListEstimatorEventsParams{QueueID: row.ID, Since: now.Add(-estimatorWindow)})
 	if err != nil {
-		return 0, fmt.Errorf("list estimator events: %w", err)
+		return 0, false, fmt.Errorf("list estimator events: %w", err)
 	}
 	events := make([]estimatorEvent, len(rows))
 	for i, r := range rows {
 		events[i] = estimatorEvent{Type: r.Type, At: r.At}
 	}
-	interval, _ := serviceInterval(events, now, row.DefaultServiceMin)
-	return interval, nil
+	interval, history := serviceInterval(events, now, row.DefaultServiceMin)
+	return interval, history, nil
 }
 
 func (s *Service) queueBySlug(ctx context.Context, q *repo.Queries, slug string) (repo.Queue, error) {
