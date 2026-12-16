@@ -2251,6 +2251,78 @@
                 }
             }
         },
+        "/queues/{queueId}/dashboard": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\n`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.\n`tickets` lists every active ticket (at most 500): called first, oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Get a queue's dashboard",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Dashboard"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/invitations": {
             "get": {
                 "security": [
@@ -4338,6 +4410,77 @@
                 }
             }
         },
+        "Dashboard": {
+            "type": "object",
+            "required": [
+                "channels",
+                "counts",
+                "ewt",
+                "queue",
+                "server_time",
+                "service_interval",
+                "tickets",
+                "version"
+            ],
+            "properties": {
+                "channels": {
+                    "$ref": "#/definitions/Channels"
+                },
+                "counts": {
+                    "$ref": "#/definitions/DashboardCounts"
+                },
+                "ewt": {
+                    "$ref": "#/definitions/Ewt"
+                },
+                "queue": {
+                    "$ref": "#/definitions/Queue"
+                },
+                "server_time": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "service_interval": {
+                    "$ref": "#/definitions/ServiceInterval"
+                },
+                "tickets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MemberTicket"
+                    }
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "DashboardCounts": {
+            "type": "object",
+            "required": [
+                "active",
+                "called",
+                "served_today",
+                "waiting"
+            ],
+            "properties": {
+                "active": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "called": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "served_today": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "waiting": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "Ewt": {
             "type": "object",
             "required": [
@@ -5547,6 +5690,26 @@
                         "ok",
                         "unavailable"
                     ]
+                }
+            }
+        },
+        "ServiceInterval": {
+            "type": "object",
+            "required": [
+                "basis",
+                "seconds"
+            ],
+            "properties": {
+                "basis": {
+                    "type": "string",
+                    "enum": [
+                        "history",
+                        "default"
+                    ]
+                },
+                "seconds": {
+                    "type": "integer",
+                    "minimum": 0
                 }
             }
         },

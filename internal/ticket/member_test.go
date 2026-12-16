@@ -31,6 +31,7 @@ type memberEnv struct {
 	*env
 	host, manager, staff, stranger uuid.UUID
 	q                              repo.Queue
+	svc                            *Service
 }
 
 func newMemberEnv(t *testing.T) *memberEnv {
@@ -59,7 +60,7 @@ func newMemberEnv(t *testing.T) *memberEnv {
 		tickets.Routes(r)
 		members.Routes(r)
 	})
-	e := &memberEnv{env: &env{t: t, pool: pool, router: r}}
+	e := &memberEnv{env: &env{t: t, pool: pool, router: r}, svc: svc}
 	e.q = e.queue(0)
 	e.host = e.member(e.q.ID, access.RoleHost)
 	e.manager = e.member(e.q.ID, access.RoleManager)

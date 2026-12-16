@@ -125,7 +125,7 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 			}
 		}
 		if waiting > 0 {
-			if snap.interval, err = s.interval(ctx, q, row); err != nil {
+			if snap.interval, _, err = s.interval(ctx, q, row); err != nil {
 				return err
 			}
 		}

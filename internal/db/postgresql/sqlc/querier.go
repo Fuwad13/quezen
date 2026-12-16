@@ -18,6 +18,7 @@ type Querier interface {
 	CallTicket(ctx context.Context, id int64) (Ticket, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
 	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
+	CountDashboardTickets(ctx context.Context, arg CountDashboardTicketsParams) (CountDashboardTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountInvitationQueueMembers(ctx context.Context, queueID int64) (int64, error)
 	CountPendingInvitations(ctx context.Context, queueID int64) (int64, error)
