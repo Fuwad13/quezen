@@ -75,6 +75,14 @@ func (h *MemberHandler) dashboard(w http.ResponseWriter, r *http.Request) {
 	_ = httpx.Write(w, http.StatusOK, view)
 }
 
+type dashboardBase struct {
+	row     repo.Queue
+	deleted bool
+	view    dashboard
+	masked  []memberTicket
+	full    []memberTicket
+}
+
 func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64) (dashboard, error) {
 	var view dashboard
 	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
@@ -90,35 +98,47 @@ func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64
 		if err != nil {
 			return err
 		}
-		now := s.now()
-		since, err := startOfDay(now, row.TimeZone)
-		if err != nil {
-			return err
-		}
-		counts, err := q.CountDashboardTickets(ctx, repo.CountDashboardTicketsParams{QueueID: row.ID, ServedSince: since})
-		if err != nil {
-			return fmt.Errorf("count tickets: %w", err)
-		}
-		interval, history, err := s.interval(ctx, q, row)
-		if err != nil {
-			return err
-		}
 		fullPhone, err := showFullPhone(ctx, q, row, userID)
 		if err != nil {
 			return err
 		}
-		chans, err := s.queueChannels(ctx, q, row)
+		base, err := s.dashboardBase(ctx, q, row)
 		if err != nil {
 			return err
 		}
-		rows, err := q.ListActiveTickets(ctx, repo.ListActiveTicketsParams{QueueID: row.ID, RowLimit: queuecmd.MaxActiveTickets})
-		if err != nil {
-			return fmt.Errorf("list tickets: %w", err)
-		}
-		view = dashboard{
+		view = base.forCaller(queueView, fullPhone)
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Queue) (dashboardBase, error) {
+	now := s.now()
+	since, err := startOfDay(now, row.TimeZone)
+	if err != nil {
+		return dashboardBase{}, err
+	}
+	counts, err := q.CountDashboardTickets(ctx, repo.CountDashboardTicketsParams{QueueID: row.ID, ServedSince: since})
+	if err != nil {
+		return dashboardBase{}, fmt.Errorf("count tickets: %w", err)
+	}
+	interval, history, err := s.interval(ctx, q, row)
+	if err != nil {
+		return dashboardBase{}, err
+	}
+	chans, err := s.queueChannels(ctx, q, row)
+	if err != nil {
+		return dashboardBase{}, err
+	}
+	rows, err := q.ListActiveTickets(ctx, repo.ListActiveTicketsParams{QueueID: row.ID, RowLimit: queuecmd.MaxActiveTickets})
+	if err != nil {
+		return dashboardBase{}, fmt.Errorf("list tickets: %w", err)
+	}
+	base := dashboardBase{
+		row: row,
+		view: dashboard{
 			Version:    row.Version,
 			ServerTime: now.UTC(),
-			Queue:      queueView,
 			Counts: dashboardCounts{
 				Waiting:     counts.Waiting,
 				Called:      counts.Called,
@@ -127,31 +147,46 @@ func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64
 			},
 			EWT:             ewt{Status: ewtNone},
 			ServiceInterval: serviceIntervalView{Seconds: int32(math.Round(interval.Seconds())), Basis: basisDefault},
-			Tickets:         make([]memberTicket, 0, len(rows)),
 			Channels:        chans,
+		},
+		masked: make([]memberTicket, 0, len(rows)),
+	}
+	if base.view.Undo, err = latestUndo(ctx, q, row.ID, now); err != nil {
+		return dashboardBase{}, err
+	}
+	if history {
+		base.view.ServiceInterval.Basis = basisHistory
+	}
+	if row.State != access.QueueClosed {
+		base.view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
+	}
+	if row.ShowFullPhone {
+		base.full = make([]memberTicket, 0, len(rows))
+	}
+	var position int32
+	for _, t := range rows {
+		var p *int32
+		if t.State == stateWaiting {
+			position++
+			n := position
+			p = &n
 		}
-		if view.Undo, err = latestUndo(ctx, q, row.ID, now); err != nil {
-			return err
+		base.masked = append(base.masked, newMemberTicket(t, p, false))
+		if row.ShowFullPhone {
+			base.full = append(base.full, newMemberTicket(t, p, true))
 		}
-		if history {
-			view.ServiceInterval.Basis = basisHistory
-		}
-		if row.State != access.QueueClosed {
-			view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
-		}
-		var position int32
-		for _, t := range rows {
-			var p *int32
-			if t.State == stateWaiting {
-				position++
-				n := position
-				p = &n
-			}
-			view.Tickets = append(view.Tickets, newMemberTicket(t, p, fullPhone))
-		}
-		return nil
-	})
-	return view, err
+	}
+	return base, nil
+}
+
+func (b dashboardBase) forCaller(queueView queue.View, fullPhone bool) dashboard {
+	view := b.view
+	view.Queue = queueView
+	view.Tickets = b.masked
+	if fullPhone {
+		view.Tickets = b.full
+	}
+	return view
 }
 
 func startOfDay(now time.Time, zone string) (time.Time, error) {
