@@ -17,6 +17,7 @@ type Error struct {
 	Detail             string
 	RequiredPermission access.Permission
 	CurrentState       string
+	TicketRef          string
 	Fields             []httpx.FieldError
 }
 

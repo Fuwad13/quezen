@@ -77,10 +77,13 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 	return view, err
 }
 
-func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest) (queuecmd.Response, string, error) {
-	name, err := checkJoin(req)
+func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest, acct *account) (queuecmd.Response, string, error) {
+	name, err := checkJoin(req, acct)
 	if err != nil {
 		return queuecmd.Response{}, "", err
+	}
+	if acct != nil {
+		idem.RequestHash = acct.requestHash(idem.RequestHash)
 	}
 	row, err := s.queueBySlug(ctx, repo.New(s.pool), slug)
 	if err != nil {
@@ -91,7 +94,7 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	scope := fmt.Sprintf("join:%d", row.ID)
 	resp, err := queuecmd.RunUnstored(ctx, s.pool, scope, idem,
 		func(q *repo.Queries) (int, any, error) {
-			return s.join(ctx, q, row.ID, name, token, hash)
+			return s.join(ctx, q, row.ID, name, token, hash, acct)
 		},
 		func(q *repo.Queries) (int, any, error) {
 			return s.replayJoin(ctx, q, slug, token, hash)
@@ -103,13 +106,16 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	return resp, token, nil
 }
 
-func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name, token string, hash []byte) (int, any, error) {
+func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name, token string, hash []byte, acct *account) (int, any, error) {
 	row, err := q.LockQueueForJoin(ctx, queueID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("lock queue: %w", err)
 	}
 	if row.DeletedAt != nil {
 		return 0, nil, errQueueDeleted
+	}
+	if err := checkNoActiveTicket(ctx, q, row.ID, acct); err != nil {
+		return 0, nil, err
 	}
 	switch row.State {
 	case access.QueuePaused:
@@ -139,7 +145,11 @@ func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name
 		DisplayName: name,
 		TokenHash:   hash,
 		OrderKey:    last + orderKeyStep,
+		UserID:      acct.userID(),
 	})
+	if queuecmd.IsUniqueViolation(err, "ticket_user_active_key") {
+		return 0, nil, alreadyInQueue("")
+	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("insert ticket: %w", err)
 	}
@@ -256,8 +266,11 @@ func (s *Service) queueBySlug(ctx context.Context, q *repo.Queries, slug string)
 	return row, nil
 }
 
-func checkJoin(req joinRequest) (string, error) {
+func checkJoin(req joinRequest, acct *account) (string, error) {
 	name := strings.TrimSpace(req.DisplayName)
+	if name == "" && acct != nil {
+		name = acct.defaultName()
+	}
 	switch n := utf8.RuneCountInString(name); {
 	case n == 0:
 		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "required", Message: "is required"})

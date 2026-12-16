@@ -18,3 +18,12 @@ var (
 		Detail: "join without a phone number",
 	}
 )
+
+func alreadyInQueue(ref string) *queuecmd.Error {
+	return &queuecmd.Error{
+		Status:    http.StatusConflict,
+		Code:      "already_in_queue",
+		Title:     "You already have a ticket in this queue",
+		TicketRef: ref,
+	}
+}
