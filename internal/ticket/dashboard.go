@@ -1,0 +1,160 @@
+package ticket
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queue"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/google/uuid"
+)
+
+const (
+	basisHistory = "history"
+	basisDefault = "default"
+)
+
+type dashboardCounts struct {
+	Waiting     int32 `json:"waiting" minimum:"0"`
+	Called      int32 `json:"called" minimum:"0"`
+	Active      int32 `json:"active" minimum:"0"`
+	ServedToday int32 `json:"served_today" minimum:"0"`
+} //@name DashboardCounts
+
+type serviceIntervalView struct {
+	Seconds int32  `json:"seconds" minimum:"0"`
+	Basis   string `json:"basis" enums:"history,default"`
+} //@name ServiceInterval
+
+type dashboard struct {
+	Version         int64               `json:"version" minimum:"1"`
+	ServerTime      time.Time           `json:"server_time" format:"date-time"`
+	Queue           queue.View          `json:"queue"`
+	Counts          dashboardCounts     `json:"counts"`
+	EWT             ewt                 `json:"ewt"`
+	ServiceInterval serviceIntervalView `json:"service_interval"`
+	Tickets         []memberTicket      `json:"tickets"`
+	Channels        channels            `json:"channels"`
+} //@name Dashboard
+
+// @Summary		Get a queue's dashboard
+// @Description	Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
+// @Description	`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
+// @Description	`tickets` lists every active ticket (at most 500): called first, oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId	path		int	true	"Queue id"	minimum(1)
+// @Success		200		{object}	dashboard
+// @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		404		{object}	httpx.Problem	"not_found"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
+// @Router			/queues/{queueId}/dashboard [get]
+func (h *MemberHandler) dashboard(w http.ResponseWriter, r *http.Request) {
+	queueID, ok := h.queueID(w, r)
+	if !ok {
+		return
+	}
+	view, err := h.svc.Dashboard(r.Context(), memberID(r), queueID)
+	if err != nil {
+		h.writeError(w, r, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, view)
+}
+
+func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64) (dashboard, error) {
+	var view dashboard
+	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+		row, err := viewQueue(ctx, q, queueID, userID)
+		if err != nil {
+			return err
+		}
+		role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: row.ID, UserID: userID})
+		if err != nil {
+			return fmt.Errorf("get member role: %w", err)
+		}
+		queueView, err := queue.NewView(ctx, q, s.appURL, row, role)
+		if err != nil {
+			return err
+		}
+		now := s.now()
+		since, err := startOfDay(now, row.TimeZone)
+		if err != nil {
+			return err
+		}
+		counts, err := q.CountDashboardTickets(ctx, repo.CountDashboardTicketsParams{QueueID: row.ID, ServedSince: since})
+		if err != nil {
+			return fmt.Errorf("count tickets: %w", err)
+		}
+		interval, history, err := s.interval(ctx, q, row)
+		if err != nil {
+			return err
+		}
+		fullPhone, err := showFullPhone(ctx, q, row, userID)
+		if err != nil {
+			return err
+		}
+		chans, err := s.queueChannels(ctx, q, row)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListActiveTickets(ctx, repo.ListActiveTicketsParams{QueueID: row.ID, RowLimit: queuecmd.MaxActiveTickets})
+		if err != nil {
+			return fmt.Errorf("list tickets: %w", err)
+		}
+		view = dashboard{
+			Version:    row.Version,
+			ServerTime: now.UTC(),
+			Queue:      queueView,
+			Counts: dashboardCounts{
+				Waiting:     counts.Waiting,
+				Called:      counts.Called,
+				Active:      counts.Waiting + counts.Called,
+				ServedToday: counts.ServedToday,
+			},
+			EWT:             ewt{Status: ewtNone},
+			ServiceInterval: serviceIntervalView{Seconds: int32(math.Round(interval.Seconds())), Basis: basisDefault},
+			Tickets:         make([]memberTicket, 0, len(rows)),
+			Channels:        chans,
+		}
+		if history {
+			view.ServiceInterval.Basis = basisHistory
+		}
+		if row.State != access.QueueClosed {
+			view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
+		}
+		var position int32
+		for _, t := range rows {
+			var p *int32
+			if t.State == stateWaiting {
+				position++
+				n := position
+				p = &n
+			}
+			view.Tickets = append(view.Tickets, newMemberTicket(t, p, fullPhone))
+		}
+		return nil
+	})
+	return view, err
+}
+
+func startOfDay(now time.Time, zone string) (time.Time, error) {
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("load time zone: %w", err)
+	}
+	local := now.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UTC(), nil
+}
