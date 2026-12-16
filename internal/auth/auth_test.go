@@ -92,6 +92,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	h := NewHandler(svc, origins, zap.NewNop().Sugar())
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
+	r.With(h.OptionalUser).HandleFunc("/optional", optionalProbe)
 	return &testEnv{t: t, clock: c, store: store, idp: idp, svc: svc, signer: signer, router: r}
 }
 
@@ -628,6 +629,81 @@ func TestRequireUser(t *testing.T) {
 			}
 			if tt.wantCode != "" && problemCode(t, rec) != tt.wantCode {
 				t.Fatalf("code mismatch, want %s", tt.wantCode)
+			}
+		})
+	}
+}
+
+func optionalProbe(w http.ResponseWriter, r *http.Request) {
+	p, ok := PrincipalFromContext(r.Context())
+	if !ok {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	_, _ = io.WriteString(w, p.User.ID.String())
+}
+
+func TestOptionalUser(t *testing.T) {
+	tests := []struct {
+		name       string
+		prepare    func(e *testEnv, s session) req
+		wantStatus int
+		wantCode   string
+	}{
+		{"no credentials is a guest", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional"}
+		}, 204, ""},
+		{"bearer", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Bearer " + s.access.Value}}
+		}, 200, ""},
+		{"cookie read without origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodGet, path: "/optional", cookies: []*http.Cookie{s.access}}
+		}, 200, ""},
+		{"cookie write from app origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", cookies: []*http.Cookie{s.access}, header: sameOriginHeader()}
+		}, 200, ""},
+		{"cookie write without origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", cookies: []*http.Cookie{s.access}}
+		}, 403, "origin_mismatch"},
+		{"cookie write from another origin", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", cookies: []*http.Cookie{s.access}, header: map[string]string{"Origin": "https://evil.test"}}
+		}, 403, "origin_mismatch"},
+		{"bearer write skips origin check", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Bearer " + s.access.Value, "Origin": "https://evil.test"}}
+		}, 200, ""},
+		{"expired", func(e *testEnv, s session) req {
+			e.clock.advance(AccessTokenTTL + time.Second)
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Bearer " + s.access.Value}}
+		}, 401, "token_expired"},
+		{"disabled account", func(e *testEnv, s session) req {
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Bearer " + s.access.Value}}
+		}, 401, "account_disabled"},
+		{"garbage token", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Bearer not-a-jwt"}}
+		}, 401, "unauthenticated"},
+		{"malformed authorization header", func(e *testEnv, s session) req {
+			return req{method: http.MethodPost, path: "/optional", header: map[string]string{"Authorization": "Basic " + s.access.Value}}
+		}, 401, "unauthenticated"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			rec := e.do(tt.prepare(e, s))
+			if rec.Code != tt.wantStatus {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tt.wantStatus, rec.Body)
+			}
+			if tt.wantCode != "" && problemCode(t, rec) != tt.wantCode {
+				t.Fatalf("code mismatch, want %s", tt.wantCode)
+			}
+			if tt.wantStatus == http.StatusOK {
+				if _, err := uuid.Parse(rec.Body.String()); err != nil {
+					t.Fatalf("principal not set: %q", rec.Body)
+				}
 			}
 		})
 	}

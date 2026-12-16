@@ -453,29 +453,48 @@ func (h *Handler) RequireUser(next http.Handler) http.Handler {
 			writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
 			return
 		}
-		if fromCookie && !isSafeMethod(r.Method) && !h.sameOrigin(r) {
-			writeProblem(w, r, http.StatusForbidden, "origin_mismatch", "Request origin not allowed")
-			return
+		if p, ok := h.authenticate(w, r, token, fromCookie); ok {
+			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
 		}
-
-		p, err := h.svc.Authenticate(r.Context(), token)
-		switch {
-		case errors.Is(err, ErrTokenExpired):
-			writeProblem(w, r, http.StatusUnauthorized, "token_expired", "Access token expired")
-			return
-		case errors.Is(err, ErrAccountDisabled):
-			writeProblem(w, r, http.StatusUnauthorized, "account_disabled", "Account disabled")
-			return
-		case errors.Is(err, ErrUnauthenticated):
-			writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
-			return
-		case err != nil:
-			h.internalError(w, r, "authenticate", err)
-			return
-		}
-
-		next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
 	})
+}
+
+func (h *Handler) OptionalUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, fromCookie, ok := accessTokenFrom(r)
+		if !ok {
+			if r.Header.Get("Authorization") != "" {
+				writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		if p, ok := h.authenticate(w, r, token, fromCookie); ok {
+			next.ServeHTTP(w, r.WithContext(ContextWithPrincipal(r.Context(), p)))
+		}
+	})
+}
+
+func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, token string, fromCookie bool) (Principal, bool) {
+	if fromCookie && !isSafeMethod(r.Method) && !h.sameOrigin(r) {
+		writeProblem(w, r, http.StatusForbidden, "origin_mismatch", "Request origin not allowed")
+		return Principal{}, false
+	}
+	p, err := h.svc.Authenticate(r.Context(), token)
+	switch {
+	case errors.Is(err, ErrTokenExpired):
+		writeProblem(w, r, http.StatusUnauthorized, "token_expired", "Access token expired")
+	case errors.Is(err, ErrAccountDisabled):
+		writeProblem(w, r, http.StatusUnauthorized, "account_disabled", "Account disabled")
+	case errors.Is(err, ErrUnauthenticated):
+		writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
+	case err != nil:
+		h.internalError(w, r, "authenticate", err)
+	default:
+		return p, true
+	}
+	return Principal{}, false
 }
 
 func accessTokenFrom(r *http.Request) (token string, fromCookie, ok bool) {
