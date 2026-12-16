@@ -9,6 +9,7 @@ import (
 
 	"github.com/Fuwad13/quezen/docs"
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/channel"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/health"
@@ -51,6 +52,7 @@ type application struct {
 	members       *member.Handler
 	invitations   *invitation.Handler
 	memberTickets *ticket.MemberHandler
+	channels      *channel.Handler
 	rateLimiter   ratelimiter.RateLimiter
 }
 
@@ -67,6 +69,7 @@ func newApplication(
 	memberHandler *member.Handler,
 	invitationHandler *invitation.Handler,
 	memberTicketHandler *ticket.MemberHandler,
+	channelHandler *channel.Handler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -82,6 +85,7 @@ func newApplication(
 		members:       memberHandler,
 		invitations:   invitationHandler,
 		memberTickets: memberTicketHandler,
+		channels:      channelHandler,
 		rateLimiter:   rateLimiter,
 	}
 }
@@ -139,6 +143,9 @@ func (app *application) mount() {
 				}
 				if app.memberTickets != nil {
 					app.memberTickets.Routes(r)
+				}
+				if app.channels != nil {
+					app.channels.Routes(r)
 				}
 			})
 		})

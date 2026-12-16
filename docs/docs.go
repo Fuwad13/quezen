@@ -809,7 +809,7 @@ const docTemplate = `{
         },
         "/meta": {
             "get": {
-                "description": "What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
+                "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n` + "`" + `web_push_public_key` + "`" + ` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as ` + "`" + `applicationServerKey` + "`" + ` when subscribing to push. It is null, and ` + "`" + `channels` + "`" + ` has no ` + "`" + `web_push` + "`" + `, while the instance has no VAPID keys. SMS is not offered yet.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -860,7 +860,7 @@ const docTemplate = `{
         },
         "/public/queues/{slug}": {
             "get": {
-                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.\n` + "`" + `blocked_reason` + "`" + ` is ` + "`" + `paused` + "`" + `, ` + "`" + `closed` + "`" + ` or ` + "`" + `full` + "`" + ` (the queue's cap or the 500 active-ticket limit), and null while ` + "`" + `accepts_joins` + "`" + ` is true. ` + "`" + `ewt.status` + "`" + ` is ` + "`" + `estimate` + "`" + ` with ` + "`" + `minutes` + "`" + `, ` + "`" + `next` + "`" + ` when nobody is waiting, ` + "`" + `paused` + "`" + ` while paused, and ` + "`" + `none` + "`" + ` when closed. ` + "`" + `channels` + "`" + ` are both false until notifications exist.",
+                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.\n` + "`" + `blocked_reason` + "`" + ` is ` + "`" + `paused` + "`" + `, ` + "`" + `closed` + "`" + ` or ` + "`" + `full` + "`" + ` (the queue's cap or the 500 active-ticket limit), and null while ` + "`" + `accepts_joins` + "`" + ` is true. ` + "`" + `ewt.status` + "`" + ` is ` + "`" + `estimate` + "`" + ` with ` + "`" + `minutes` + "`" + `, ` + "`" + `next` + "`" + ` when nobody is waiting, ` + "`" + `paused` + "`" + ` while paused, and ` + "`" + `none` + "`" + ` when closed. ` + "`" + `channels.web_push` + "`" + ` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; ` + "`" + `channels.sms` + "`" + ` is false, as SMS is not offered yet.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -1602,6 +1602,194 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/channels": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every channel the API knows, in a fixed order: ` + "`" + `web_push` + "`" + `, then ` + "`" + `sms` + "`" + `. ` + "`" + `available` + "`" + ` says whether this instance can offer the channel: Web Push needs the instance's VAPID keys, and SMS is not offered yet, so it is always ` + "`" + `false` + "`" + `. ` + "`" + `enabled` + "`" + ` is the queue's own setting: Web Push is on by default, and SMS is off. A channel is in use only when it is both available and enabled; joiners see that combined value as ` + "`" + `channels` + "`" + ` on the public queue page and their ticket. Needs ` + "`" + `queue.view` + "`" + ` (every member).\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. Every role can view a queue, so this route never answers 403.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "channels"
+                ],
+                "summary": "List a queue's notification channels",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/ChannelList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/channels/web-push": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sets whether the queue sends browser push notifications. A change raises the queue's version by one and writes a ` + "`" + `channel_updated` + "`" + ` event; sending the current value answers 200 and changes nothing. The setting is kept even while the instance has no VAPID keys (` + "`" + `available` + "`" + ` is ` + "`" + `false` + "`" + `), and takes effect once they are set up. Allowed in every queue state. Answers with the channel after the change. Needs ` + "`" + `queue.manage_channels` + "`" + ` (host and manager).\nA missing or null ` + "`" + `enabled` + "`" + ` answers 422 with the field error ` + "`" + `{\"pointer\": \"/enabled\", \"code\": \"required\"}` + "`" + `; a value that is not a boolean answers 400 ` + "`" + `malformed_request` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "channels"
+                ],
+                "summary": "Turn Web Push on or off for a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Whether Web Push is on",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WebPushChannelUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Channel"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -3234,6 +3422,53 @@ const docTemplate = `{
                 }
             }
         },
+        "Channel": {
+            "type": "object",
+            "required": [
+                "available",
+                "channel",
+                "enabled",
+                "health"
+            ],
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                },
+                "channel": {
+                    "type": "string",
+                    "enum": [
+                        "web_push",
+                        "sms"
+                    ],
+                    "example": "web_push"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "health": {
+                    "type": "string",
+                    "enum": [
+                        "ok",
+                        "credentials_rejected"
+                    ],
+                    "example": "ok"
+                }
+            }
+        },
+        "ChannelList": {
+            "type": "object",
+            "required": [
+                "channels"
+            ],
+            "properties": {
+                "channels": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Channel"
+                    }
+                }
+            }
+        },
         "Channels": {
             "type": "object",
             "required": [
@@ -4450,6 +4685,18 @@ const docTemplate = `{
                     "maxLength": 80,
                     "minLength": 3,
                     "example": "Ada Lovelace"
+                }
+            }
+        },
+        "WebPushChannelUpdate": {
+            "type": "object",
+            "required": [
+                "enabled"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean",
+                    "example": false
                 }
             }
         }

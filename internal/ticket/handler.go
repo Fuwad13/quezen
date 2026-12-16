@@ -45,7 +45,7 @@ func (h *Handler) Routes(r chi.Router) {
 
 // @Summary		Get a queue's public page
 // @Description	What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.
-// @Description	`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels` are both false until notifications exist.
+// @Description	`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
 // @Tags			public
 // @Produce		json,application/problem+json
 // @Param			slug	path		string	true	"The queue's public slug"
