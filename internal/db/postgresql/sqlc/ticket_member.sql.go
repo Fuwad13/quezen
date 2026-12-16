@@ -388,3 +388,133 @@ func (q *Queries) LockTicketInQueue(ctx context.Context, arg LockTicketInQueuePa
 	)
 	return i, err
 }
+
+const moveTicketBack = `-- name: MoveTicketBack :one
+UPDATE ticket
+SET
+    state = 'waiting',
+    called_at = NULL,
+    order_key = $2
+WHERE
+    id = $1
+RETURNING
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+`
+
+type MoveTicketBackParams struct {
+	ID       int64 `json:"id"`
+	OrderKey int64 `json:"order_key"`
+}
+
+func (q *Queries) MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error) {
+	row := q.db.QueryRow(ctx, moveTicketBack, arg.ID, arg.OrderKey)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.QueueID,
+		&i.NumberEpoch,
+		&i.Number,
+		&i.DisplayName,
+		&i.Phone,
+		&i.TokenHash,
+		&i.LinkTokenHash,
+		&i.State,
+		&i.OrderKey,
+		&i.NearFrontArmed,
+		&i.NearFrontCrossings,
+		&i.NotificationsOn,
+		&i.SmsSent,
+		&i.LastDeliveryStatus,
+		&i.LastDeliveryAt,
+		&i.AddedBy,
+		&i.UserID,
+		&i.JoinedAt,
+		&i.CalledAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
+const neighbourOrderKeys = `-- name: NeighbourOrderKeys :many
+SELECT
+    order_key
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state = 'waiting'
+    AND id <> $2
+ORDER BY
+    order_key
+OFFSET
+    $3
+LIMIT
+    2
+`
+
+type NeighbourOrderKeysParams struct {
+	QueueID  int64 `json:"queue_id"`
+	TicketID int64 `json:"ticket_id"`
+	Skip     int32 `json:"skip"`
+}
+
+func (q *Queries) NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error) {
+	rows, err := q.db.Query(ctx, neighbourOrderKeys, arg.QueueID, arg.TicketID, arg.Skip)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var order_key int64
+		if err := rows.Scan(&order_key); err != nil {
+			return nil, err
+		}
+		items = append(items, order_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const renumberWaiting = `-- name: RenumberWaiting :exec
+UPDATE ticket t
+SET
+    order_key = r.rank * 1024
+FROM
+    (
+        SELECT
+            w.id,
+            row_number() OVER (
+                ORDER BY
+                    w.order_key DESC
+            ) AS rank
+        FROM
+            ticket w
+        WHERE
+            w.queue_id = $1
+            AND w.state = 'waiting'
+    ) r
+WHERE
+    t.id = r.id
+`
+
+func (q *Queries) RenumberWaiting(ctx context.Context, queueID int64) error {
+	_, err := q.db.Exec(ctx, renumberWaiting, queueID)
+	return err
+}
+
+const renumberWaitingNegative = `-- name: RenumberWaitingNegative :exec
+UPDATE ticket
+SET
+    order_key = - order_key
+WHERE
+    queue_id = $1
+    AND state = 'waiting'
+`
+
+func (q *Queries) RenumberWaitingNegative(ctx context.Context, queueID int64) error {
+	_, err := q.db.Exec(ctx, renumberWaitingNegative, queueID)
+	return err
+}
