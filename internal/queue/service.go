@@ -280,7 +280,7 @@ func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, rol
 	v := queueResponse{
 		ID:                 row.ID,
 		Slug:               row.Slug,
-		JoinURL:            s.appURL + "/q/" + row.Slug,
+		JoinURL:            joinURL(s.appURL, row.Slug),
 		Name:               row.Name,
 		State:              row.State,
 		NearFrontThreshold: row.NearFrontThreshold,
@@ -485,4 +485,8 @@ func decodeCursor(c string) (int64, bool) {
 	}
 	id, err := strconv.ParseInt(string(b[1:]), 10, 64)
 	return id, err == nil && id > 0
+}
+
+func joinURL(appURL, slug string) string {
+	return appURL + "/q/" + slug
 }
