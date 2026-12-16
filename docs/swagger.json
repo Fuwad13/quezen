@@ -3831,6 +3831,132 @@
                         }
                     }
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.\nSend a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.\n`display_name` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The ticket counts against the queue's cap and the 500 active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.\n`status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Add a walk-in to a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this walk-in",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Who is being added",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WalkInRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A retry of an earlier walk-in: the same ticket as it is now",
+                        "schema": {
+                            "$ref": "#/definitions/WalkInResponse"
+                        }
+                    },
+                    "201": {
+                        "description": "Added",
+                        "schema": {
+                            "$ref": "#/definitions/WalkInResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "idempotency_key_required, malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "queue_full",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
             }
         },
         "/queues/{queueId}/tickets/{ticketId}": {
@@ -6544,6 +6670,41 @@
                     "maxLength": 80,
                     "minLength": 3,
                     "example": "Ada Lovelace"
+                }
+            }
+        },
+        "WalkInRequest": {
+            "type": "object",
+            "required": [
+                "display_name"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "maxLength": 40,
+                    "example": "Rahim"
+                }
+            }
+        },
+        "WalkInResponse": {
+            "type": "object",
+            "required": [
+                "status_url",
+                "ticket",
+                "version"
+            ],
+            "properties": {
+                "status_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "example": "https://quezen.app/t/3fZq8KkR1mWc9Xo2LbYh7d"
+                },
+                "ticket": {
+                    "$ref": "#/definitions/MemberTicket"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },

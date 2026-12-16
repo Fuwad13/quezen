@@ -14,6 +14,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -128,42 +129,14 @@ func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name
 	case access.QueueClosed:
 		return 0, nil, errQueueClosed
 	}
-	counts, err := q.CountActiveTickets(ctx, row.ID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("count tickets: %w", err)
-	}
-	if isFull(row, counts.Active) {
-		return 0, nil, errQueueFull
-	}
-	updated, err := q.TakeTicketNumber(ctx, row.ID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("take ticket number: %w", err)
-	}
-	last, err := q.MaxWaitingOrderKey(ctx, row.ID)
-	if err != nil {
-		return 0, nil, fmt.Errorf("find last order key: %w", err)
-	}
-	t, err := q.InsertTicket(ctx, repo.InsertTicketParams{
-		QueueID:     row.ID,
-		NumberEpoch: updated.NumberEpoch,
-		Number:      updated.NextNumber - 1,
-		DisplayName: name,
-		TokenHash:   hash,
-		OrderKey:    last + orderKeyStep,
-		UserID:      acct.userID(),
+	updated, t, err := addTicket(ctx, q, row, newTicket{
+		Name:    name,
+		Hash:    hash,
+		UserID:  acct.userID(),
+		Actor:   queuecmd.JoinerActor(),
+		Payload: map[string]any{},
 	})
-	if queuecmd.IsUniqueViolation(err, "ticket_user_active_key") {
-		return 0, nil, alreadyInQueue("")
-	}
 	if err != nil {
-		return 0, nil, fmt.Errorf("insert ticket: %w", err)
-	}
-	if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
-		Type:     "ticket_joined",
-		Actor:    queuecmd.JoinerActor(),
-		TicketID: &t.ID,
-		Payload:  map[string]any{"number": t.Number},
-	}); err != nil {
 		return 0, nil, err
 	}
 	resp, err := s.joinResponse(ctx, q, updated, t, token)
@@ -196,12 +169,75 @@ func (s *Service) joinResponse(ctx context.Context, q *repo.Queries, row repo.Qu
 	}
 	return joinResponse{
 		Token:      token,
-		StatusURL:  s.appURL + "/t/" + token,
+		StatusURL:  s.statusURL(token),
 		Version:    view.Version,
 		ServerTime: view.ServerTime,
 		Ticket:     view.Ticket,
 		Queue:      view.Queue,
 	}, nil
+}
+
+func (s *Service) statusURL(token string) string {
+	return s.appURL + "/t/" + token
+}
+
+type newTicket struct {
+	Name    string
+	Hash    []byte
+	UserID  *uuid.UUID
+	AddedBy *uuid.UUID
+	Actor   queuecmd.Actor
+	Payload map[string]any
+}
+
+func addTicket(ctx context.Context, q *repo.Queries, row repo.Queue, in newTicket) (repo.Queue, repo.Ticket, error) {
+	counts, err := q.CountActiveTickets(ctx, row.ID)
+	if err != nil {
+		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("count tickets: %w", err)
+	}
+	if isFull(row, counts.Active) {
+		return repo.Queue{}, repo.Ticket{}, errQueueFull
+	}
+	updated, err := q.TakeTicketNumber(ctx, row.ID)
+	if err != nil {
+		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("take ticket number: %w", err)
+	}
+	last, err := q.MaxWaitingOrderKey(ctx, row.ID)
+	if err != nil {
+		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("find last order key: %w", err)
+	}
+	t, err := q.InsertTicket(ctx, repo.InsertTicketParams{
+		QueueID:     row.ID,
+		NumberEpoch: updated.NumberEpoch,
+		Number:      updated.NextNumber - 1,
+		DisplayName: in.Name,
+		TokenHash:   in.Hash,
+		OrderKey:    last + orderKeyStep,
+		UserID:      in.UserID,
+		AddedBy:     in.AddedBy,
+	})
+	if queuecmd.IsUniqueViolation(err, "ticket_user_active_key") {
+		return repo.Queue{}, repo.Ticket{}, alreadyInQueue("")
+	}
+	if queuecmd.IsUniqueViolation(err, "ticket_token_hash_key") {
+		return repo.Queue{}, repo.Ticket{}, queuecmd.ErrKeyReused
+	}
+	if err != nil {
+		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("insert ticket: %w", err)
+	}
+	payload := map[string]any{"number": t.Number}
+	for k, v := range in.Payload {
+		payload[k] = v
+	}
+	if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
+		Type:     "ticket_joined",
+		Actor:    in.Actor,
+		TicketID: &t.ID,
+		Payload:  payload,
+	}); err != nil {
+		return repo.Queue{}, repo.Ticket{}, err
+	}
+	return updated, t, nil
 }
 
 func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
@@ -276,16 +312,23 @@ func checkJoin(req joinRequest, acct *account) (string, error) {
 	if name == "" && acct != nil {
 		name = acct.defaultName()
 	}
-	switch n := utf8.RuneCountInString(name); {
-	case n == 0:
-		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "required", Message: "is required"})
-	case n > maxDisplayName:
-		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "too_long", Message: "must be at most 40 characters"})
+	if err := checkDisplayName(name); err != nil {
+		return "", err
 	}
 	if req.Phone != nil && strings.TrimSpace(*req.Phone) != "" {
 		return "", errSMSDisabled
 	}
 	return name, nil
+}
+
+func checkDisplayName(name string) error {
+	switch n := utf8.RuneCountInString(name); {
+	case n == 0:
+		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "required", Message: "is required"})
+	case n > maxDisplayName:
+		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/display_name", Code: "too_long", Message: "must be at most 40 characters"})
+	}
+	return nil
 }
 
 func blockedReason(row repo.Queue, active int32) string {

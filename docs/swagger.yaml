@@ -1187,6 +1187,31 @@ definitions:
         minLength: 3
         type: string
     type: object
+  WalkInRequest:
+    properties:
+      display_name:
+        example: Rahim
+        maxLength: 40
+        type: string
+    required:
+    - display_name
+    type: object
+  WalkInResponse:
+    properties:
+      status_url:
+        example: https://quezen.app/t/3fZq8KkR1mWc9Xo2LbYh7d
+        format: uri
+        type: string
+      ticket:
+        $ref: '#/definitions/MemberTicket'
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - status_url
+    - ticket
+    - version
+    type: object
   WebPushChannelUpdate:
     properties:
       enabled:
@@ -3883,6 +3908,94 @@ paths:
       security:
       - BearerAuth: []
       summary: List a queue's tickets
+      tags:
+      - tickets
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.
+        Send a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.
+        `display_name` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The ticket counts against the queue's cap and the 500 active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.
+        `status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this walk-in
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Who is being added
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/WalkInRequest'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: 'A retry of an earlier walk-in: the same ticket as it is now'
+          schema:
+            $ref: '#/definitions/WalkInResponse'
+        "201":
+          description: Added
+          schema:
+            $ref: '#/definitions/WalkInResponse'
+        "400":
+          description: idempotency_key_required, malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: queue_full
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Add a walk-in to a queue
       tags:
       - tickets
   /queues/{queueId}/tickets/{ticketId}:

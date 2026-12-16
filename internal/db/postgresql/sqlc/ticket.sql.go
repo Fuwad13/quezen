@@ -223,10 +223,20 @@ INSERT INTO
         display_name,
         token_hash,
         order_key,
-        user_id
+        user_id,
+        added_by
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, $7)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
 RETURNING
     id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
 `
@@ -239,6 +249,7 @@ type InsertTicketParams struct {
 	TokenHash   []byte     `json:"token_hash"`
 	OrderKey    int64      `json:"order_key"`
 	UserID      *uuid.UUID `json:"user_id"`
+	AddedBy     *uuid.UUID `json:"added_by"`
 }
 
 func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) (Ticket, error) {
@@ -250,6 +261,7 @@ func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) (Tic
 		arg.TokenHash,
 		arg.OrderKey,
 		arg.UserID,
+		arg.AddedBy,
 	)
 	var i Ticket
 	err := row.Scan(
