@@ -21,10 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const (
-	testUserHeader = "X-Test-User"
-	testAuthHeader = "X-Test-Auth"
-)
+const testAuthHeader = "X-Test-Auth"
 
 func fakeAuth(pool *pgxpool.Pool, required bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
