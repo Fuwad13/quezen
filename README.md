@@ -162,7 +162,7 @@ internal/
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
   member/                      queue members: list, change role, remove, leave
-  notify/                      notification planner: queue commands add notification jobs in their own transaction
+  notify/                      notifications: the planner adds jobs inside queue commands; the worker sends them by Web Push
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
   live/                        live updates: queue change listener, broadcaster, server-sent event writer
@@ -290,6 +290,8 @@ openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
 openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 -w0 | tr '+/' '-_' | tr -d '='           # VAPID_PUBLIC_KEY
 openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '='      # VAPID_PRIVATE_KEY
 ```
+
+With the three `VAPID_*` variables set, the API also runs the notification worker in the same process. It sends due notification jobs as encrypted Web Push messages signed with this key, retries a temporary failure after 10 s, 40 s and 160 s, deletes a subscription the push service reports gone (404 or 410), and records each ticket's last delivery result. It only connects to push endpoints on public IP addresses, and it stops with the server on shutdown.
 
 The rate limiter keeps its counts in memory, so each instance limits on its own. `/api/v1/health` and `/api/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
 

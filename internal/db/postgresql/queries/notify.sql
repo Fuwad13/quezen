@@ -188,3 +188,158 @@ WHERE
     )
     AND notification_job.ticket_id = sqlc.arg (ticket_id)
     AND status = 'pending';
+
+-- name: ReleaseExpiredNotificationJobs :execrows
+UPDATE notification_job
+SET
+    status = 'pending',
+    lease_until = NULL
+WHERE
+    status = 'running'
+    AND lease_until < now();
+
+-- name: ClaimNotificationJobs :many
+UPDATE notification_job
+SET
+    status = 'running',
+    lease_until = now() + sqlc.arg (lease_seconds)::integer * interval '1 second'
+WHERE
+    id IN (
+        SELECT
+            id
+        FROM
+            notification_job
+        WHERE
+            status = 'pending'
+            AND run_at <= now()
+        ORDER BY
+            run_at
+        LIMIT
+            sqlc.arg (batch)::integer
+        FOR UPDATE
+            SKIP LOCKED
+    )
+RETURNING
+    id,
+    ticket_id,
+    trigger,
+    channel,
+    params,
+    attempts,
+    max_attempts,
+    lease_until;
+
+-- name: GetSendTarget :one
+SELECT
+    t.queue_id,
+    t.number,
+    t.token_hash,
+    t.state,
+    t.notifications_on,
+    t.near_front_armed,
+    t.near_front_crossings,
+    q.name AS queue_name,
+    q.state AS queue_state,
+    (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
+    NOT EXISTS (
+        SELECT
+            1
+        FROM
+            channel_setting cs
+        WHERE
+            cs.queue_id = t.queue_id
+            AND cs.channel = sqlc.arg (channel)::text
+            AND NOT cs.enabled
+    ) AS channel_on
+FROM
+    ticket t
+    JOIN queue q ON q.id = t.queue_id
+WHERE
+    t.id = sqlc.arg (ticket_id);
+
+-- name: ListTicketPushSubscriptions :many
+SELECT
+    id,
+    endpoint,
+    p256dh,
+    auth
+FROM
+    push_subscription
+WHERE
+    ticket_id = $1
+ORDER BY
+    id;
+
+-- name: DeleteGonePushSubscription :exec
+DELETE FROM push_subscription
+WHERE
+    id = $1;
+
+-- name: MarkNotificationJobStale :execrows
+UPDATE notification_job
+SET
+    status = 'stale',
+    lease_until = NULL,
+    finished_at = now()
+WHERE
+    id = $1
+    AND status = 'running'
+    AND lease_until = $2;
+
+-- name: RetryNotificationJob :execrows
+UPDATE notification_job
+SET
+    status = 'pending',
+    lease_until = NULL,
+    attempts = attempts + 1,
+    run_at = now() + sqlc.arg (delay_seconds)::integer * interval '1 second',
+    last_error_code = sqlc.narg (error_code)
+WHERE
+    id = sqlc.arg (id)
+    AND status = 'running'
+    AND lease_until = sqlc.arg (lease_until);
+
+-- name: FinishNotificationJob :execrows
+UPDATE notification_job
+SET
+    status = sqlc.arg (status),
+    lease_until = NULL,
+    attempts = attempts + 1,
+    finished_at = now(),
+    last_error_code = sqlc.narg (error_code)
+WHERE
+    id = sqlc.arg (id)
+    AND status = 'running'
+    AND lease_until = sqlc.arg (lease_until);
+
+-- name: InsertNotificationAttempt :exec
+INSERT INTO
+    notification_attempt (
+        job_id,
+        attempt,
+        outcome,
+        error_code,
+        provider_status
+    )
+VALUES
+    ($1, $2, $3, $4, $5);
+
+-- name: LockTicketQueue :one
+SELECT
+    q.id,
+    (q.deleted_at IS NULL)::boolean AS live
+FROM
+    queue q
+    JOIN ticket t ON t.queue_id = q.id
+WHERE
+    t.id = $1
+FOR UPDATE OF
+    q;
+
+-- name: SetTicketDeliveryStatus :exec
+UPDATE ticket
+SET
+    last_delivery_status = $2,
+    last_delivery_at = now()
+WHERE
+    id = $1;

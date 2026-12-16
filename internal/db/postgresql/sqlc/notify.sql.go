@@ -9,6 +9,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -120,6 +121,128 @@ func (q *Queries) CancelPendingTicketJobs(ctx context.Context, arg CancelPending
 	return result.RowsAffected(), nil
 }
 
+const claimNotificationJobs = `-- name: ClaimNotificationJobs :many
+UPDATE notification_job
+SET
+    status = 'running',
+    lease_until = now() + $1::integer * interval '1 second'
+WHERE
+    id IN (
+        SELECT
+            id
+        FROM
+            notification_job
+        WHERE
+            status = 'pending'
+            AND run_at <= now()
+        ORDER BY
+            run_at
+        LIMIT
+            $2::integer
+        FOR UPDATE
+            SKIP LOCKED
+    )
+RETURNING
+    id,
+    ticket_id,
+    trigger,
+    channel,
+    params,
+    attempts,
+    max_attempts,
+    lease_until
+`
+
+type ClaimNotificationJobsParams struct {
+	LeaseSeconds int32 `json:"lease_seconds"`
+	Batch        int32 `json:"batch"`
+}
+
+type ClaimNotificationJobsRow struct {
+	ID          int64      `json:"id"`
+	TicketID    int64      `json:"ticket_id"`
+	Trigger     string     `json:"trigger"`
+	Channel     string     `json:"channel"`
+	Params      []byte     `json:"params"`
+	Attempts    int32      `json:"attempts"`
+	MaxAttempts int32      `json:"max_attempts"`
+	LeaseUntil  *time.Time `json:"lease_until"`
+}
+
+func (q *Queries) ClaimNotificationJobs(ctx context.Context, arg ClaimNotificationJobsParams) ([]ClaimNotificationJobsRow, error) {
+	rows, err := q.db.Query(ctx, claimNotificationJobs, arg.LeaseSeconds, arg.Batch)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimNotificationJobsRow
+	for rows.Next() {
+		var i ClaimNotificationJobsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TicketID,
+			&i.Trigger,
+			&i.Channel,
+			&i.Params,
+			&i.Attempts,
+			&i.MaxAttempts,
+			&i.LeaseUntil,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteGonePushSubscription = `-- name: DeleteGonePushSubscription :exec
+DELETE FROM push_subscription
+WHERE
+    id = $1
+`
+
+func (q *Queries) DeleteGonePushSubscription(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteGonePushSubscription, id)
+	return err
+}
+
+const finishNotificationJob = `-- name: FinishNotificationJob :execrows
+UPDATE notification_job
+SET
+    status = $1,
+    lease_until = NULL,
+    attempts = attempts + 1,
+    finished_at = now(),
+    last_error_code = $2
+WHERE
+    id = $3
+    AND status = 'running'
+    AND lease_until = $4
+`
+
+type FinishNotificationJobParams struct {
+	Status     string      `json:"status"`
+	ErrorCode  pgtype.Text `json:"error_code"`
+	ID         int64       `json:"id"`
+	LeaseUntil *time.Time  `json:"lease_until"`
+}
+
+func (q *Queries) FinishNotificationJob(ctx context.Context, arg FinishNotificationJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishNotificationJob,
+		arg.Status,
+		arg.ErrorCode,
+		arg.ID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getJoinedEventID = `-- name: GetJoinedEventID :one
 SELECT
     id
@@ -200,6 +323,105 @@ func (q *Queries) GetPlanTicket(ctx context.Context, id int64) (GetPlanTicketRow
 	var i GetPlanTicketRow
 	err := row.Scan(&i.ID, &i.State, &i.CalledAt)
 	return i, err
+}
+
+const getSendTarget = `-- name: GetSendTarget :one
+SELECT
+    t.queue_id,
+    t.number,
+    t.token_hash,
+    t.state,
+    t.notifications_on,
+    t.near_front_armed,
+    t.near_front_crossings,
+    q.name AS queue_name,
+    q.state AS queue_state,
+    (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
+    NOT EXISTS (
+        SELECT
+            1
+        FROM
+            channel_setting cs
+        WHERE
+            cs.queue_id = t.queue_id
+            AND cs.channel = $1::text
+            AND NOT cs.enabled
+    ) AS channel_on
+FROM
+    ticket t
+    JOIN queue q ON q.id = t.queue_id
+WHERE
+    t.id = $2
+`
+
+type GetSendTargetParams struct {
+	Channel  string `json:"channel"`
+	TicketID int64  `json:"ticket_id"`
+}
+
+type GetSendTargetRow struct {
+	QueueID            int64             `json:"queue_id"`
+	Number             int32             `json:"number"`
+	TokenHash          []byte            `json:"token_hash"`
+	State              string            `json:"state"`
+	NotificationsOn    bool              `json:"notifications_on"`
+	NearFrontArmed     bool              `json:"near_front_armed"`
+	NearFrontCrossings int32             `json:"near_front_crossings"`
+	QueueName          string            `json:"queue_name"`
+	QueueState         access.QueueState `json:"queue_state"`
+	QueueDeleted       bool              `json:"queue_deleted"`
+	ChannelOn          bool              `json:"channel_on"`
+}
+
+func (q *Queries) GetSendTarget(ctx context.Context, arg GetSendTargetParams) (GetSendTargetRow, error) {
+	row := q.db.QueryRow(ctx, getSendTarget, arg.Channel, arg.TicketID)
+	var i GetSendTargetRow
+	err := row.Scan(
+		&i.QueueID,
+		&i.Number,
+		&i.TokenHash,
+		&i.State,
+		&i.NotificationsOn,
+		&i.NearFrontArmed,
+		&i.NearFrontCrossings,
+		&i.QueueName,
+		&i.QueueState,
+		&i.QueueDeleted,
+		&i.ChannelOn,
+	)
+	return i, err
+}
+
+const insertNotificationAttempt = `-- name: InsertNotificationAttempt :exec
+INSERT INTO
+    notification_attempt (
+        job_id,
+        attempt,
+        outcome,
+        error_code,
+        provider_status
+    )
+VALUES
+    ($1, $2, $3, $4, $5)
+`
+
+type InsertNotificationAttemptParams struct {
+	JobID          int64       `json:"job_id"`
+	Attempt        int32       `json:"attempt"`
+	Outcome        string      `json:"outcome"`
+	ErrorCode      pgtype.Text `json:"error_code"`
+	ProviderStatus pgtype.Int4 `json:"provider_status"`
+}
+
+func (q *Queries) InsertNotificationAttempt(ctx context.Context, arg InsertNotificationAttemptParams) error {
+	_, err := q.db.Exec(ctx, insertNotificationAttempt,
+		arg.JobID,
+		arg.Attempt,
+		arg.Outcome,
+		arg.ErrorCode,
+		arg.ProviderStatus,
+	)
+	return err
 }
 
 const insertNotificationJobs = `-- name: InsertNotificationJobs :execrows
@@ -309,6 +531,52 @@ func (q *Queries) ListCancelledNowTicketIDs(ctx context.Context, queueID int64) 
 	return items, nil
 }
 
+const listTicketPushSubscriptions = `-- name: ListTicketPushSubscriptions :many
+SELECT
+    id,
+    endpoint,
+    p256dh,
+    auth
+FROM
+    push_subscription
+WHERE
+    ticket_id = $1
+ORDER BY
+    id
+`
+
+type ListTicketPushSubscriptionsRow struct {
+	ID       int64  `json:"id"`
+	Endpoint string `json:"endpoint"`
+	P256dh   []byte `json:"p256dh"`
+	Auth     []byte `json:"auth"`
+}
+
+func (q *Queries) ListTicketPushSubscriptions(ctx context.Context, ticketID int64) ([]ListTicketPushSubscriptionsRow, error) {
+	rows, err := q.db.Query(ctx, listTicketPushSubscriptions, ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTicketPushSubscriptionsRow
+	for rows.Next() {
+		var i ListTicketPushSubscriptionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Endpoint,
+			&i.P256dh,
+			&i.Auth,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWaitingTicketIDs = `-- name: ListWaitingTicketIDs :many
 SELECT
     id
@@ -341,6 +609,108 @@ func (q *Queries) ListWaitingTicketIDs(ctx context.Context, queueID int64) ([]in
 	return items, nil
 }
 
+const lockTicketQueue = `-- name: LockTicketQueue :one
+SELECT
+    q.id,
+    (q.deleted_at IS NULL)::boolean AS live
+FROM
+    queue q
+    JOIN ticket t ON t.queue_id = q.id
+WHERE
+    t.id = $1
+FOR UPDATE OF
+    q
+`
+
+type LockTicketQueueRow struct {
+	ID   int64 `json:"id"`
+	Live bool  `json:"live"`
+}
+
+func (q *Queries) LockTicketQueue(ctx context.Context, id int64) (LockTicketQueueRow, error) {
+	row := q.db.QueryRow(ctx, lockTicketQueue, id)
+	var i LockTicketQueueRow
+	err := row.Scan(&i.ID, &i.Live)
+	return i, err
+}
+
+const markNotificationJobStale = `-- name: MarkNotificationJobStale :execrows
+UPDATE notification_job
+SET
+    status = 'stale',
+    lease_until = NULL,
+    finished_at = now()
+WHERE
+    id = $1
+    AND status = 'running'
+    AND lease_until = $2
+`
+
+type MarkNotificationJobStaleParams struct {
+	ID         int64      `json:"id"`
+	LeaseUntil *time.Time `json:"lease_until"`
+}
+
+func (q *Queries) MarkNotificationJobStale(ctx context.Context, arg MarkNotificationJobStaleParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markNotificationJobStale, arg.ID, arg.LeaseUntil)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const releaseExpiredNotificationJobs = `-- name: ReleaseExpiredNotificationJobs :execrows
+UPDATE notification_job
+SET
+    status = 'pending',
+    lease_until = NULL
+WHERE
+    status = 'running'
+    AND lease_until < now()
+`
+
+func (q *Queries) ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseExpiredNotificationJobs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryNotificationJob = `-- name: RetryNotificationJob :execrows
+UPDATE notification_job
+SET
+    status = 'pending',
+    lease_until = NULL,
+    attempts = attempts + 1,
+    run_at = now() + $1::integer * interval '1 second',
+    last_error_code = $2
+WHERE
+    id = $3
+    AND status = 'running'
+    AND lease_until = $4
+`
+
+type RetryNotificationJobParams struct {
+	DelaySeconds int32       `json:"delay_seconds"`
+	ErrorCode    pgtype.Text `json:"error_code"`
+	ID           int64       `json:"id"`
+	LeaseUntil   *time.Time  `json:"lease_until"`
+}
+
+func (q *Queries) RetryNotificationJob(ctx context.Context, arg RetryNotificationJobParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryNotificationJob,
+		arg.DelaySeconds,
+		arg.ErrorCode,
+		arg.ID,
+		arg.LeaseUntil,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setNearFrontQuietly = `-- name: SetNearFrontQuietly :exec
 UPDATE ticket t
 SET
@@ -364,5 +734,24 @@ WHERE
 
 func (q *Queries) SetNearFrontQuietly(ctx context.Context, id int64) error {
 	_, err := q.db.Exec(ctx, setNearFrontQuietly, id)
+	return err
+}
+
+const setTicketDeliveryStatus = `-- name: SetTicketDeliveryStatus :exec
+UPDATE ticket
+SET
+    last_delivery_status = $2,
+    last_delivery_at = now()
+WHERE
+    id = $1
+`
+
+type SetTicketDeliveryStatusParams struct {
+	ID                 int64       `json:"id"`
+	LastDeliveryStatus pgtype.Text `json:"last_delivery_status"`
+}
+
+func (q *Queries) SetTicketDeliveryStatus(ctx context.Context, arg SetTicketDeliveryStatusParams) error {
+	_, err := q.db.Exec(ctx, setTicketDeliveryStatus, arg.ID, arg.LastDeliveryStatus)
 	return err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	_ "time/tzdata"
 
@@ -120,7 +121,18 @@ func main() {
 	channelHandler := channel.NewHandler(channel.NewService(pool, cfg.VAPID.Enabled()), authHandler.RequireUser, validate, logger)
 
 	hub := live.NewHub(ctx)
-	go live.NewListener(pool.Config().ConnConfig, hub, logger).Run(ctx)
+	var broadcaster live.Broadcaster = hub
+	var workerWG sync.WaitGroup
+	defer func() {
+		stop()
+		workerWG.Wait()
+	}()
+	if cfg.VAPID.Enabled() {
+		worker := notify.NewWorker(pool, logger, notify.NewWebPush(pool, cfg.VAPID, notify.NewPushClient()))
+		broadcaster = worker.WakeOn(hub)
+		workerWG.Go(func() { worker.Run(ctx) })
+	}
+	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
