@@ -32,7 +32,7 @@ type account struct {
 }
 
 type myTicketList struct {
-	Items []joinerTicket `json:"items" maxItems:"200"`
+	Items []joinerTicket `json:"items"`
 } //@name MyTicketList
 
 func (h *Handler) WithAuth(optionalUser, requireUser func(http.Handler) http.Handler) *Handler {
