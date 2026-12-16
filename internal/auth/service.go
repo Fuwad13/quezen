@@ -52,8 +52,9 @@ type Tokens struct {
 }
 
 type Principal struct {
-	User      repo.AppUser
-	SessionID int64
+	User            repo.AppUser
+	SessionID       int64
+	AccessExpiresAt time.Time
 }
 
 type signInFlow struct {
@@ -419,7 +420,7 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (Principal, erro
 	if user.Status != statusActive {
 		return Principal{}, ErrAccountDisabled
 	}
-	return Principal{User: user, SessionID: token.SessionID}, nil
+	return Principal{User: user, SessionID: token.SessionID, AccessExpiresAt: token.ExpiresAt}, nil
 }
 
 func (s *Service) Logout(ctx context.Context, rawAccess, rawRefresh string) error {

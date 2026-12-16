@@ -21,6 +21,8 @@ const (
 	ReasonTicketEnded    = "ticket_ended"
 	ReasonQueueDeleted   = "queue_deleted"
 	ReasonServerShutdown = "server_shutdown"
+	ReasonTokenExpired   = "token_expired"
+	ReasonAccessRevoked  = "access_revoked"
 
 	DefaultPing        = 15 * time.Second
 	DefaultWriteWindow = 30 * time.Second
@@ -66,6 +68,10 @@ type writer struct {
 }
 
 func (st Streamer) Serve(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, first Frame, reload ReloadFunc, encode EncodeFunc) {
+	st.ServeUntil(w, r, sub, done, time.Time{}, first, reload, encode)
+}
+
+func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, until time.Time, first Frame, reload ReloadFunc, encode EncodeFunc) {
 	rc := http.NewResponseController(w)
 	out := &writer{w: w, rc: rc, window: st.WriteWindow, encode: encode}
 	if err := out.extend(); err != nil {
@@ -92,6 +98,12 @@ func (st Streamer) Serve(w http.ResponseWriter, r *http.Request, sub Subscriptio
 
 	ping := time.NewTicker(st.Ping)
 	defer ping.Stop()
+	var expired <-chan time.Time
+	if !until.IsZero() {
+		expiry := time.NewTimer(time.Until(until))
+		defer expiry.Stop()
+		expired = expiry.C
+	}
 	for {
 		select {
 		case <-r.Context().Done():
@@ -101,6 +113,9 @@ func (st Streamer) Serve(w http.ResponseWriter, r *http.Request, sub Subscriptio
 			return
 		case <-done:
 			_ = out.end(last, ReasonServerShutdown)
+			return
+		case <-expired:
+			_ = out.end(last, ReasonTokenExpired)
 			return
 		case <-ping.C:
 			if out.raw(": ping\n\n") != nil {

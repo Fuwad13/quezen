@@ -1020,3 +1020,17 @@ func TestOriginCheckAcceptsExtraOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthenticateReportsTheAccessTokenExpiry(t *testing.T) {
+	e := newTestEnv(t)
+	issued := e.clock.now()
+	s := e.signIn()
+	p, err := e.svc.Authenticate(t.Context(), s.access.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := issued.Add(AccessTokenTTL).Truncate(time.Second)
+	if !p.AccessExpiresAt.Equal(want) {
+		t.Fatalf("access expires at %s, want %s", p.AccessExpiresAt, want)
+	}
+}

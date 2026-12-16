@@ -12,6 +12,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
@@ -57,9 +58,13 @@ type StreamHandler struct {
 	snapshot       func(ctx context.Context, queueID int64) (joinerSnapshot, error)
 	publics        live.Group[publicQueue]
 	joiners        live.Group[joinerSnapshot]
+	requireUser    func(http.Handler) http.Handler
+	dashboardView  func(ctx context.Context, userID uuid.UUID, queueID int64) (dashboard, error)
+	base           func(ctx context.Context, queueID int64) (dashboardBase, error)
+	bases          live.Group[dashboardBase]
 }
 
-func NewStreamHandler(svc *Service, b live.Broadcaster, logger *zap.SugaredLogger) *StreamHandler {
+func NewStreamHandler(svc *Service, b live.Broadcaster, requireUser func(http.Handler) http.Handler, logger *zap.SugaredLogger) *StreamHandler {
 	return &StreamHandler{
 		svc:            svc,
 		b:              b,
@@ -70,12 +75,17 @@ func NewStreamHandler(svc *Service, b live.Broadcaster, logger *zap.SugaredLogge
 		publicView:     svc.PublicQueue,
 		ticketView:     svc.Ticket,
 		snapshot:       svc.joinerSnapshot,
+		requireUser:    requireUser,
+		dashboardView:  svc.Dashboard,
+		base:           svc.streamDashboardBase,
 	}
 }
 
 func (h *StreamHandler) Routes(r chi.Router) {
 	r.Get("/public/queues/{slug}/stream", h.publicStream)
 	r.Get("/tickets/{ticketToken}/stream", h.ticketStream)
+	r.With(h.requireUser).Get("/queues/{queueId}/stream", h.dashboardStream)
+	r.With(h.requireUser).Get("/me/tickets/{ticketRef}/stream", h.myTicketStream)
 }
 
 func (s *Service) queueIDBySlug(ctx context.Context, slug string) (int64, error) {
@@ -252,6 +262,12 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancel()
+	h.serveJoiner(w, r, sub, t, view, time.Time{}, func(ctx context.Context) (joinerTicket, error) {
+		return h.ticketView(ctx, token)
+	})
+}
+
+func (h *StreamHandler) serveJoiner(w http.ResponseWriter, r *http.Request, sub live.Subscription, t repo.Ticket, view joinerTicket, until time.Time, final func(ctx context.Context) (joinerTicket, error)) {
 	first := live.Frame{Version: view.Version, View: view}
 	if ticketEnded(view.Ticket.State) {
 		first.End = live.ReasonTicketEnded
@@ -272,7 +288,7 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 		if v, ok := snap.view(t.ID); ok {
 			return live.Frame{Version: v.Version, View: v}, nil
 		}
-		final, err := h.ticketView(ctx, token)
+		final, err := final(ctx)
 		if errors.Is(err, errQueueDeleted) {
 			return live.Frame{Version: notified, End: live.ReasonQueueDeleted}, nil
 		}
@@ -281,5 +297,5 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return live.Frame{Version: final.Version, View: final, End: live.ReasonTicketEnded}, nil
 	}
-	h.streamer.Serve(w, r, sub, h.b.Done(), first, reload, encodeJoiner)
+	h.streamer.ServeUntil(w, r, sub, h.b.Done(), until, first, reload, encodeJoiner)
 }
