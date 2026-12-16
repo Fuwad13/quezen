@@ -15,6 +15,7 @@ type Querier interface {
 	AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) error
 	AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error
 	BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
+	CallTicket(ctx context.Context, id int64) (Ticket, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
 	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -41,14 +42,18 @@ type Querier interface {
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
 	GetTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
+	GetTicketInQueue(ctx context.Context, arg GetTicketInQueueParams) (Ticket, error)
 	GetUserByEmail(ctx context.Context, email string) (AppUser, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
+	HasQueuePermission(ctx context.Context, arg HasQueuePermissionParams) (bool, error)
 	InsertInvitation(ctx context.Context, arg InsertInvitationParams) (InsertInvitationRow, error)
 	InsertQueueEvent(ctx context.Context, arg InsertQueueEventParams) error
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (Ticket, error)
 	InvitationEmailIsMember(ctx context.Context, arg InvitationEmailIsMemberParams) (bool, error)
 	InvitationEmailIsPending(ctx context.Context, arg InvitationEmailIsPendingParams) (bool, error)
 	InvitationExistsInQueue(ctx context.Context, arg InvitationExistsInQueueParams) (bool, error)
+	ListActiveTickets(ctx context.Context, arg ListActiveTicketsParams) ([]Ticket, error)
+	ListEndedTickets(ctx context.Context, arg ListEndedTicketsParams) ([]Ticket, error)
 	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
@@ -56,6 +61,7 @@ type Querier interface {
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
 	LockMyInvitation(ctx context.Context, arg LockMyInvitationParams) (LockMyInvitationRow, error)
 	LockMyInvitationForDecline(ctx context.Context, arg LockMyInvitationForDeclineParams) (LockMyInvitationForDeclineRow, error)
@@ -63,6 +69,7 @@ type Querier interface {
 	LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
 	LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
+	LockTicketInQueue(ctx context.Context, arg LockTicketInQueueParams) (Ticket, error)
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)

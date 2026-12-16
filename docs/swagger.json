@@ -1521,6 +1521,116 @@
                 }
             }
         },
+        "/queues/{queueId}/call-next": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).\nAnswers the queue's new `version` and the called ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Call the next ticket",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/TicketCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "nobody_waiting",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/close": {
             "post": {
                 "security": [
@@ -2608,6 +2718,308 @@
                 }
             }
         },
+        "/queues/{queueId}/tickets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The line as members see it, page by page. `status=active` (the default) lists called tickets first, oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.\n`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called ticket has 0 ahead and no position; a finished ticket has neither. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).\nPage with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "List a queue's tickets",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "active",
+                            "ended"
+                        ],
+                        "type": "string",
+                        "default": "active",
+                        "description": "Which tickets",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MemberTicketPage"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed: status unknown, limit out of range, or cursor not from this list",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/tickets/{ticketId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One ticket of the queue, as in the ticket list. Needs `queue.view` (every member), so this route never answers 403. A ticket of another queue, an unknown ticket, or a queue the caller is not a member of answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Get a ticket as a member",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Ticket id",
+                        "name": "ticketId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MemberTicket"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/tickets/{ticketId}/call": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the called ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Call a chosen ticket",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Ticket id",
+                        "name": "ticketId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/TicketCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/ready": {
             "get": {
                 "description": "Pings PostgreSQL, and Redis when enabled. Each check is `ok` or `unavailable`; any `unavailable` check makes the status `unavailable` with a 503.",
@@ -3209,6 +3621,105 @@
                 }
             }
         },
+        "MemberTicket": {
+            "type": "object",
+            "required": [
+                "added_by_member",
+                "called_at",
+                "display_name",
+                "ended_at",
+                "id",
+                "joined_at",
+                "notifications_on",
+                "number",
+                "people_ahead",
+                "position",
+                "state"
+            ],
+            "properties": {
+                "added_by_member": {
+                    "type": "boolean"
+                },
+                "called_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "display_name": {
+                    "type": "string",
+                    "example": "Rahim"
+                },
+                "ended_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "joined_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "notifications_on": {
+                    "type": "boolean"
+                },
+                "number": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "people_ahead": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "phone": {
+                    "$ref": "#/definitions/PhoneView"
+                },
+                "position": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "called",
+                        "served",
+                        "no_show",
+                        "left",
+                        "removed",
+                        "cancelled"
+                    ]
+                }
+            }
+        },
+        "MemberTicketPage": {
+            "type": "object",
+            "required": [
+                "items",
+                "next_cursor",
+                "version"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MemberTicket"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
         "MemberUpdate": {
             "type": "object",
             "required": [
@@ -3387,6 +3898,24 @@
                 "TicketViewPhone"
             ]
         },
+        "PhoneView": {
+            "type": "object",
+            "required": [
+                "last3"
+            ],
+            "properties": {
+                "full": {
+                    "type": "string",
+                    "example": "+8801712345678"
+                },
+                "last3": {
+                    "type": "string",
+                    "maxLength": 3,
+                    "minLength": 3,
+                    "example": "678"
+                }
+            }
+        },
         "Problem": {
             "type": "object",
             "required": [
@@ -3426,6 +3955,7 @@
                         "sms_not_enabled",
                         "rate_limited",
                         "queue_busy",
+                        "nobody_waiting",
                         "timeout",
                         "internal_error"
                     ]
@@ -3826,6 +4356,22 @@
                         "ok",
                         "unavailable"
                     ]
+                }
+            }
+        },
+        "TicketCommandResult": {
+            "type": "object",
+            "required": [
+                "ticket",
+                "version"
+            ],
+            "properties": {
+                "ticket": {
+                    "$ref": "#/definitions/MemberTicket"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },

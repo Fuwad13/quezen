@@ -38,19 +38,20 @@ const (
 )
 
 type application struct {
-	cfg         *config.Config
-	mux         http.Handler
-	logger      *zap.SugaredLogger
-	db          *pgxpool.Pool
-	cache       cache.CacheClient
-	validate    *validator.Validate
-	auth        *auth.Handler
-	queues      *queue.Handler
-	tickets     *ticket.Handler
-	meta        *meta.Handler
-	members     *member.Handler
-	invitations *invitation.Handler
-	rateLimiter ratelimiter.RateLimiter
+	cfg           *config.Config
+	mux           http.Handler
+	logger        *zap.SugaredLogger
+	db            *pgxpool.Pool
+	cache         cache.CacheClient
+	validate      *validator.Validate
+	auth          *auth.Handler
+	queues        *queue.Handler
+	tickets       *ticket.Handler
+	meta          *meta.Handler
+	members       *member.Handler
+	invitations   *invitation.Handler
+	memberTickets *ticket.MemberHandler
+	rateLimiter   ratelimiter.RateLimiter
 }
 
 func newApplication(
@@ -65,21 +66,23 @@ func newApplication(
 	metaHandler *meta.Handler,
 	memberHandler *member.Handler,
 	invitationHandler *invitation.Handler,
+	memberTicketHandler *ticket.MemberHandler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
-		cfg:         cfg,
-		logger:      logger,
-		db:          db,
-		cache:       cacheClient,
-		validate:    validate,
-		auth:        authHandler,
-		queues:      queueHandler,
-		tickets:     ticketHandler,
-		meta:        metaHandler,
-		members:     memberHandler,
-		invitations: invitationHandler,
-		rateLimiter: rateLimiter,
+		cfg:           cfg,
+		logger:        logger,
+		db:            db,
+		cache:         cacheClient,
+		validate:      validate,
+		auth:          authHandler,
+		queues:        queueHandler,
+		tickets:       ticketHandler,
+		meta:          metaHandler,
+		members:       memberHandler,
+		invitations:   invitationHandler,
+		memberTickets: memberTicketHandler,
+		rateLimiter:   rateLimiter,
 	}
 }
 
@@ -133,6 +136,9 @@ func (app *application) mount() {
 				}
 				if app.invitations != nil {
 					app.invitations.Routes(r)
+				}
+				if app.memberTickets != nil {
+					app.memberTickets.Routes(r)
 				}
 			})
 		})
