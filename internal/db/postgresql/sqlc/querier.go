@@ -60,6 +60,7 @@ type Querier interface {
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
+	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
@@ -73,6 +74,7 @@ type Querier interface {
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
+	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)

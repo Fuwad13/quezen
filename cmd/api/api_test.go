@@ -23,7 +23,7 @@ func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
 
 func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	var rec *httptest.ResponseRecorder
@@ -85,7 +85,7 @@ func TestServeCancelsRequestContextsOnShutdown(t *testing.T) {
 
 func TestHealthIsNotRateLimited(t *testing.T) {
 	cfg := &config.Config{}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	for i := range 3 {
@@ -99,7 +99,7 @@ func TestHealthIsNotRateLimited(t *testing.T) {
 
 func TestEveryResponseIsNoStore(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
 	app.mount()
 
 	for _, path := range []string{"/api/v1/health", "/api/v1/docs", "/api/v1/docs/doc.json", "/api/v1/nope"} {
@@ -121,7 +121,7 @@ func TestEveryResponseIsNoStore(t *testing.T) {
 
 func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3"), nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3"), nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	rec := httptest.NewRecorder()
