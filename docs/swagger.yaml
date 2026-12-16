@@ -697,6 +697,8 @@ definitions:
         - already_in_queue
         - rate_limited
         - queue_busy
+        - channel_disabled
+        - subscription_limit
         - nobody_waiting
         - already_last
         - undo_not_allowed
@@ -813,6 +815,42 @@ definitions:
     required:
     - type
     - version
+    type: object
+  PushSubscriptionId:
+    properties:
+      id:
+        minimum: 1
+        type: integer
+    required:
+    - id
+    type: object
+  PushSubscriptionKeys:
+    properties:
+      auth:
+        example: tBHItJI5svbpez7KI4CCXg
+        type: string
+      p256dh:
+        example: BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM
+        type: string
+    required:
+    - auth
+    - p256dh
+    type: object
+  PushSubscriptionRequest:
+    properties:
+      endpoint:
+        example: https://push.example.com/send/abc123
+        format: uri
+        maxLength: 2048
+        type: string
+      expirationTime:
+        type: number
+        x-nullable: true
+      keys:
+        $ref: '#/definitions/PushSubscriptionKeys'
+    required:
+    - endpoint
+    - keys
     type: object
   Queue:
     properties:
@@ -2009,6 +2047,159 @@ paths:
       security:
       - BearerAuth: []
       summary: Leave the queue with one of my tickets
+      tags:
+      - my-tickets
+  /me/tickets/{ticketRef}/push-subscriptions:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        The same as `POST /tickets/{ticketToken}/push-subscriptions`, for one of the signed-in user's tickets by its public `ref`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send no `Idempotency-Key`: the call is an upsert and changes no queue state.
+        A new endpoint answers 201 with its `id`, a known endpoint answers 200 and replaces its keys. At most 5 endpoints per ticket (409 `subscription_limit`). A ref that is malformed, unknown, or someone else's or a guest's answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. The other statuses are those of the token route.
+      parameters:
+      - description: The ticket's public ref
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketRef
+        required: true
+        type: string
+      - description: The browser's PushSubscription
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/PushSubscriptionRequest'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: The endpoint was already stored; its keys are updated
+          schema:
+            $ref: '#/definitions/PushSubscriptionId'
+        "201":
+          description: The endpoint was added
+          schema:
+            $ref: '#/definitions/PushSubscriptionId'
+        "400":
+          description: malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired or account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state), channel_disabled,
+            subscription_limit
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Subscribe one of my tickets to push notifications
+      tags:
+      - my-tickets
+  /me/tickets/{ticketRef}/push-subscriptions/{subscriptionId}:
+    delete:
+      description: |-
+        The same as `DELETE /tickets/{ticketToken}/push-subscriptions/{subscriptionId}`, for one of the signed-in user's tickets by its public `ref`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send no body and no `Idempotency-Key`.
+        A ref that is not one of the caller's tickets, or a subscription that is not that ticket's, answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's public ref
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketRef
+        required: true
+        type: string
+      - description: The subscription id from the subscribe answer
+        in: path
+        minimum: 1
+        name: subscriptionId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: The subscription was removed
+        "401":
+          description: unauthenticated, token_expired or account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Remove a push subscription from one of my tickets
       tags:
       - my-tickets
   /meta:
@@ -4562,6 +4753,140 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
       summary: Leave the queue
+      tags:
+      - public
+  /tickets/{ticketToken}/push-subscriptions:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Stores the browser's `PushSubscription` (the JSON from `subscription.toJSON()`) for the ticket, so the queue can send it browser notifications. No sign-in: the ticket token is the credential. Send no `Idempotency-Key`: the call is an upsert on the ticket and `endpoint`, so repeating it is safe and changes no queue state.
+        A new endpoint answers 201 with its `id`; an endpoint the ticket already has gets its keys replaced and answers 200 with the same `id`. `expirationTime` is accepted and ignored. A ticket holds at most 5 endpoints; a sixth new one answers 409 `subscription_limit`.
+        `endpoint` must be an https URL of at most 2048 characters. `keys.p256dh` is base64url for 65 bytes and `keys.auth` base64url for 16 bytes, padding optional; a wrong field answers 422 `validation_failed` with its JSON pointer. The queue must have web push on and the server must have it configured, else 409 `channel_disabled` (`channels.web_push` in the ticket view says which). Only waiting and called tickets can subscribe; others answer 409 `invalid_transition` with `current_state`. A token that is malformed or unknown answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      - description: The browser's PushSubscription
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/PushSubscriptionRequest'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: The endpoint was already stored; its keys are updated
+          schema:
+            $ref: '#/definitions/PushSubscriptionId'
+        "201":
+          description: The endpoint was added
+          schema:
+            $ref: '#/definitions/PushSubscriptionId'
+        "400":
+          description: malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state), channel_disabled,
+            subscription_limit
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Subscribe a ticket to push notifications
+      tags:
+      - public
+  /tickets/{ticketToken}/push-subscriptions/{subscriptionId}:
+    delete:
+      description: |-
+        Deletes one push subscription of the ticket, by the `id` the subscribe call returned. No sign-in: the ticket token is the credential. Send no body and no `Idempotency-Key`. Works on ended tickets and when the queue has web push off, so a client can always clean up.
+        A token that is malformed or unknown, or a subscription that is not this ticket's (or is already gone), answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      - description: The subscription id from the subscribe answer
+        in: path
+        minimum: 1
+        name: subscriptionId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: The subscription was removed
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Remove a push subscription from a ticket
       tags:
       - public
   /tickets/{ticketToken}/stream:

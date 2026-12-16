@@ -1158,6 +1158,229 @@ const docTemplate = `{
                 }
             }
         },
+        "/me/tickets/{ticketRef}/push-subscriptions": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The same as ` + "`" + `POST /tickets/{ticketToken}/push-subscriptions` + "`" + `, for one of the signed-in user's tickets by its public ` + "`" + `ref` + "`" + `. Needs an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie); cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send no ` + "`" + `Idempotency-Key` + "`" + `: the call is an upsert and changes no queue state.\nA new endpoint answers 201 with its ` + "`" + `id` + "`" + `, a known endpoint answers 200 and replaces its keys. At most 5 endpoints per ticket (409 ` + "`" + `subscription_limit` + "`" + `). A ref that is malformed, unknown, or someone else's or a guest's answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `. The other statuses are those of the token route.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "Subscribe one of my tickets to push notifications",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's public ref",
+                        "name": "ticketRef",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The browser's PushSubscription",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The endpoint was already stored; its keys are updated",
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionId"
+                        }
+                    },
+                    "201": {
+                        "description": "The endpoint was added",
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionId"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state), channel_disabled, subscription_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/me/tickets/{ticketRef}/push-subscriptions/{subscriptionId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The same as ` + "`" + `DELETE /tickets/{ticketToken}/push-subscriptions/{subscriptionId}` + "`" + `, for one of the signed-in user's tickets by its public ` + "`" + `ref` + "`" + `. Needs an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie); cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send no body and no ` + "`" + `Idempotency-Key` + "`" + `.\nA ref that is not one of the caller's tickets, or a subscription that is not that ticket's, answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "Remove a push subscription from one of my tickets",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's public ref",
+                        "name": "ticketRef",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "The subscription id from the subscribe answer",
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "The subscription was removed"
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/meta": {
             "get": {
                 "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n` + "`" + `web_push_public_key` + "`" + ` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as ` + "`" + `applicationServerKey` + "`" + ` when subscribing to push. It is null, and ` + "`" + `channels` + "`" + ` has no ` + "`" + `web_push` + "`" + `, while the instance has no VAPID keys. SMS is not offered yet.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
@@ -4821,6 +5044,195 @@ const docTemplate = `{
                 }
             }
         },
+        "/tickets/{ticketToken}/push-subscriptions": {
+            "post": {
+                "description": "Stores the browser's ` + "`" + `PushSubscription` + "`" + ` (the JSON from ` + "`" + `subscription.toJSON()` + "`" + `) for the ticket, so the queue can send it browser notifications. No sign-in: the ticket token is the credential. Send no ` + "`" + `Idempotency-Key` + "`" + `: the call is an upsert on the ticket and ` + "`" + `endpoint` + "`" + `, so repeating it is safe and changes no queue state.\nA new endpoint answers 201 with its ` + "`" + `id` + "`" + `; an endpoint the ticket already has gets its keys replaced and answers 200 with the same ` + "`" + `id` + "`" + `. ` + "`" + `expirationTime` + "`" + ` is accepted and ignored. A ticket holds at most 5 endpoints; a sixth new one answers 409 ` + "`" + `subscription_limit` + "`" + `.\n` + "`" + `endpoint` + "`" + ` must be an https URL of at most 2048 characters. ` + "`" + `keys.p256dh` + "`" + ` is base64url for 65 bytes and ` + "`" + `keys.auth` + "`" + ` base64url for 16 bytes, padding optional; a wrong field answers 422 ` + "`" + `validation_failed` + "`" + ` with its JSON pointer. The queue must have web push on and the server must have it configured, else 409 ` + "`" + `channel_disabled` + "`" + ` (` + "`" + `channels.web_push` + "`" + ` in the ticket view says which). Only waiting and called tickets can subscribe; others answer 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `. A token that is malformed or unknown answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Subscribe a ticket to push notifications",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's private token from the join answer",
+                        "name": "ticketToken",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The browser's PushSubscription",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The endpoint was already stored; its keys are updated",
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionId"
+                        }
+                    },
+                    "201": {
+                        "description": "The endpoint was added",
+                        "schema": {
+                            "$ref": "#/definitions/PushSubscriptionId"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state), channel_disabled, subscription_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/tickets/{ticketToken}/push-subscriptions/{subscriptionId}": {
+            "delete": {
+                "description": "Deletes one push subscription of the ticket, by the ` + "`" + `id` + "`" + ` the subscribe call returned. No sign-in: the ticket token is the credential. Send no body and no ` + "`" + `Idempotency-Key` + "`" + `. Works on ended tickets and when the queue has web push off, so a client can always clean up.\nA token that is malformed or unknown, or a subscription that is not this ticket's (or is already gone), answers 404 ` + "`" + `not_found` + "`" + `. A deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Remove a push subscription from a ticket",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's private token from the join answer",
+                        "name": "ticketToken",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "The subscription id from the subscribe answer",
+                        "name": "subscriptionId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "The subscription was removed"
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/tickets/{ticketToken}/stream": {
             "get": {
                 "description": "A server-sent event stream of the joiner's ticket, for the status page, opened with the private ` + "`" + `token` + "`" + ` from the join answer. No sign-in: the token is the credential. Open it with ` + "`" + `EventSource` + "`" + `; each ` + "`" + `data` + "`" + ` line is one ` + "`" + `JoinerTicketStreamEvent` + "`" + ` in JSON and ` + "`" + `view` + "`" + ` is the same ` + "`" + `JoinerTicket` + "`" + ` that ` + "`" + `GET /tickets/{ticketToken}` + "`" + ` answers.\nThe stream starts with ` + "`" + `retry: 3000` + "`" + `, then a ` + "`" + `snapshot` + "`" + ` event with the current view. After every change to the queue it sends a ` + "`" + `view` + "`" + ` event with the whole new view (position, people ahead and expected wait move as others are served or leave). ` + "`" + `snapshot` + "`" + ` and ` + "`" + `view` + "`" + ` carry ` + "`" + `id:` + "`" + ` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A ` + "`" + `: ping` + "`" + ` comment comes every 15 seconds. ` + "`" + `Last-Event-ID` + "`" + ` is accepted and ignored: every connection starts with a fresh snapshot.\nAn ` + "`" + `end` + "`" + ` event comes before the server closes the stream for good: ` + "`" + `ticket_ended` + "`" + ` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), ` + "`" + `queue_deleted` + "`" + `, both meaning call ` + "`" + `EventSource.close()` + "`" + `, or ` + "`" + `server_shutdown` + "`" + ` (let the browser reconnect). If the stream closes without ` + "`" + `end` + "`" + `, the browser reconnects by itself after 3 seconds.\nErrors come before the stream starts, as problem+json. A token that is not 22 letters and digits, or that is unknown, answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `. ` + "`" + `EventSource` + "`" + ` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
@@ -5837,6 +6249,8 @@ const docTemplate = `{
                         "already_in_queue",
                         "rate_limited",
                         "queue_busy",
+                        "channel_disabled",
+                        "subscription_limit",
                         "nobody_waiting",
                         "already_last",
                         "undo_not_allowed",
@@ -5982,6 +6396,57 @@ const docTemplate = `{
                 },
                 "view": {
                     "$ref": "#/definitions/PublicQueue"
+                }
+            }
+        },
+        "PushSubscriptionId": {
+            "type": "object",
+            "required": [
+                "id"
+            ],
+            "properties": {
+                "id": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "PushSubscriptionKeys": {
+            "type": "object",
+            "required": [
+                "auth",
+                "p256dh"
+            ],
+            "properties": {
+                "auth": {
+                    "type": "string",
+                    "example": "tBHItJI5svbpez7KI4CCXg"
+                },
+                "p256dh": {
+                    "type": "string",
+                    "example": "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM"
+                }
+            }
+        },
+        "PushSubscriptionRequest": {
+            "type": "object",
+            "required": [
+                "endpoint",
+                "keys"
+            ],
+            "properties": {
+                "endpoint": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "example": "https://push.example.com/send/abc123"
+                },
+                "expirationTime": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "keys": {
+                    "$ref": "#/definitions/PushSubscriptionKeys"
                 }
             }
         },
