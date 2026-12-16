@@ -38,8 +38,9 @@ func TestDashboard(t *testing.T) {
 	if res := e.leave(tokens[5]); res.status != http.StatusOK {
 		t.Fatalf("leave status = %d", res.status)
 	}
-	e.setTicket(tokens[1], "served")
-	e.setTicket(tokens[4], "no_show")
+	e.done(e.act(e.staff, actServe, e.ticketID(tokens[1]), nil))
+	e.called(e.call(e.staff, e.ticketID(tokens[4])))
+	e.done(e.act(e.staff, actSkip, e.ticketID(tokens[4]), nil))
 
 	res := e.as(e.staff, http.MethodGet, fmt.Sprintf("/queues/%d/dashboard", e.q.ID), "")
 	if res.status != http.StatusOK {

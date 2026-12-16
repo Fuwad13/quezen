@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/Fuwad13/quezen/internal/access"
@@ -37,6 +38,10 @@ func (h *MemberHandler) Routes(r chi.Router) {
 		r.Post("/queues/{queueId}/call-next", h.callNext)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/call", h.call)
 		r.Get("/queues/{queueId}/dashboard", h.dashboard)
+		r.Post("/queues/{queueId}/tickets/{ticketId}/serve", h.serve)
+		r.Post("/queues/{queueId}/tickets/{ticketId}/skip", h.skip)
+		r.Post("/queues/{queueId}/tickets/{ticketId}/remove", h.remove)
+		r.Post("/queues/{queueId}/tickets/{ticketId}/move-back", h.moveBack)
 	})
 }
 
@@ -180,6 +185,138 @@ func (h *MemberHandler) callNext(w http.ResponseWriter, r *http.Request) {
 // @Router			/queues/{queueId}/tickets/{ticketId}/call [post]
 func (h *MemberHandler) call(w http.ResponseWriter, r *http.Request) {
 	h.ticketCommand(w, r, h.svc.CallTicket)
+}
+
+// @Summary		Serve a called ticket
+// @Description	Marks a called ticket as served and ends it. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Answers the queue's new `version` and the ticket. Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			ticketId		path		int		true	"Ticket id"									minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/tickets/{ticketId}/serve [post]
+func (h *MemberHandler) serve(w http.ResponseWriter, r *http.Request) {
+	h.ticketCommand(w, r, h.svc.ServeTicket)
+}
+
+// @Summary		Skip a called ticket
+// @Description	Ends a called ticket as `no_show`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Answers the queue's new `version` and the ticket. Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			ticketId		path		int		true	"Ticket id"									minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/tickets/{ticketId}/skip [post]
+func (h *MemberHandler) skip(w http.ResponseWriter, r *http.Request) {
+	h.ticketCommand(w, r, h.svc.SkipTicket)
+}
+
+// @Summary		Remove a ticket
+// @Description	Ends a waiting or called ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Answers the queue's new `version` and the ticket. Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			ticketId		path		int		true	"Ticket id"									minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/tickets/{ticketId}/remove [post]
+func (h *MemberHandler) remove(w http.ResponseWriter, r *http.Request) {
+	h.ticketCommand(w, r, h.svc.RemoveTicket)
+}
+
+// @Summary		Move a ticket back in line
+// @Description	Moves a waiting or called ticket further down the line; it becomes waiting and loses its call time. `mode=places` moves it back `places` places (1 to 500), counting a called ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
+// @Description	A waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Answers the queue's new `version` and the moved ticket.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.
+// @Tags			tickets
+// @Accept			json
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int				true	"Queue id"									minimum(1)
+// @Param			ticketId		path		int				true	"Ticket id"									minimum(1)
+// @Param			Idempotency-Key	header		string			true	"UUID made by the client for this action"	format(uuid)
+// @Param			body			body		moveBackRequest	true	"How far to move the ticket back"
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), already_last"
+// @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/tickets/{ticketId}/move-back [post]
+func (h *MemberHandler) moveBack(w http.ResponseWriter, r *http.Request) {
+	queueID, ok := h.queueID(w, r)
+	if !ok {
+		return
+	}
+	ticketID, ok := h.ticketID(w, r)
+	if !ok {
+		return
+	}
+	idem, ok := queuecmd.ReadIdempotency(w, r)
+	if !ok {
+		return
+	}
+	var req moveBackRequest
+	if !httpx.ReadBody(w, r, &req) {
+		return
+	}
+	if errs := req.validate(); errs != nil {
+		h.writeError(w, r, queuecmd.ValidationFailed(errs...))
+		return
+	}
+	resp, err := h.svc.MoveTicketBack(r.Context(), memberID(r), idem, queueID, ticketID, req)
+	queuecmd.Respond(w, r, h.logger, resp, err)
 }
 
 type ticketCommandFunc func(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error)
@@ -370,6 +507,113 @@ func callTicket(ctx context.Context, q *repo.Queries, t repo.Ticket, outOfOrder 
 		return ticketChange{}, fmt.Errorf("call ticket: %w", err)
 	}
 	return ticketChange{Ticket: called, Event: "ticket_called", Payload: map[string]any{"out_of_order": outOfOrder}}, nil
+}
+
+func (s *Service) ServeTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateServed, "ticket_served", stateCalled))
+}
+
+func (s *Service) SkipTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateNoShow, "ticket_skipped", stateCalled))
+}
+
+func (s *Service) RemoveTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateRemoved, "ticket_removed", stateWaiting, stateCalled))
+}
+
+func endTicket(ctx context.Context, state, event string, from ...string) changeTicketFunc {
+	return func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+		if !slices.Contains(from, t.State) {
+			return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
+		}
+		ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: state})
+		if err != nil {
+			return ticketChange{}, fmt.Errorf("end ticket: %w", err)
+		}
+		return ticketChange{Ticket: ended, Event: event}, nil
+	}
+}
+
+func (s *Service) MoveTicketBack(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64, req moveBackRequest) (queuecmd.Response, error) {
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
+		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+			if t.State != stateWaiting && t.State != stateCalled {
+				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
+			}
+			var ahead int32
+			if t.State == stateWaiting {
+				var err error
+				if ahead, err = q.CountWaitingAhead(ctx, repo.CountWaitingAheadParams{QueueID: t.QueueID, OrderKey: t.OrderKey}); err != nil {
+					return ticketChange{}, fmt.Errorf("count people ahead: %w", err)
+				}
+			}
+			counts, err := q.CountActiveTickets(ctx, t.QueueID)
+			if err != nil {
+				return ticketChange{}, fmt.Errorf("count waiting tickets: %w", err)
+			}
+			others := counts.Waiting
+			if t.State == stateWaiting {
+				others--
+				if ahead >= others {
+					return ticketChange{}, errAlreadyLast
+				}
+			}
+			target := others
+			payload := map[string]any{"mode": req.Mode}
+			if req.Mode == moveBackPlaces {
+				target = min(ahead+int32(*req.Places), others)
+				payload["places"] = *req.Places
+			}
+			key, renumbered, err := placeOrderKey(ctx, q, t, target)
+			if err != nil {
+				return ticketChange{}, err
+			}
+			payload["renumbered"] = renumbered
+			moved, err := q.MoveTicketBack(ctx, repo.MoveTicketBackParams{ID: t.ID, OrderKey: key})
+			if err != nil {
+				return ticketChange{}, fmt.Errorf("move ticket back: %w", err)
+			}
+			return ticketChange{Ticket: moved, Event: "ticket_moved_back", Payload: payload}, nil
+		},
+	)
+}
+
+func placeOrderKey(ctx context.Context, q *repo.Queries, t repo.Ticket, target int32) (int64, bool, error) {
+	key, ok, err := neighbourOrderKey(ctx, q, t, target)
+	if err != nil || ok {
+		return key, false, err
+	}
+	if err := q.RenumberWaitingNegative(ctx, t.QueueID); err != nil {
+		return 0, false, fmt.Errorf("negate waiting order keys: %w", err)
+	}
+	if err := q.RenumberWaiting(ctx, t.QueueID); err != nil {
+		return 0, false, fmt.Errorf("renumber waiting order keys: %w", err)
+	}
+	key, ok, err = neighbourOrderKey(ctx, q, t, target)
+	if err != nil {
+		return 0, false, err
+	}
+	if !ok {
+		return 0, false, errors.New("no order key gap after renumbering")
+	}
+	return key, true, nil
+}
+
+func neighbourOrderKey(ctx context.Context, q *repo.Queries, t repo.Ticket, target int32) (int64, bool, error) {
+	keys, err := q.NeighbourOrderKeys(ctx, repo.NeighbourOrderKeysParams{QueueID: t.QueueID, TicketID: t.ID, Skip: max(target-1, 0)})
+	if err != nil {
+		return 0, false, fmt.Errorf("read neighbour order keys: %w", err)
+	}
+	switch len(keys) {
+	case 0:
+		return orderKeyStep, true, nil
+	case 1:
+		return keys[0] + orderKeyStep, true, nil
+	}
+	if keys[1]-keys[0] < 2 {
+		return 0, false, nil
+	}
+	return keys[0] + (keys[1]-keys[0])/2, true, nil
 }
 
 type ticketChange struct {

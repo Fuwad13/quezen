@@ -9,6 +9,7 @@ import (
 	"time"
 
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 )
 
@@ -18,9 +19,46 @@ const (
 
 	defaultPageSize = 50
 	maxPageSize     = 200
+
+	stateServed  = "served"
+	stateNoShow  = "no_show"
+	stateRemoved = "removed"
+
+	moveBackPlaces    = "places"
+	moveBackEnd       = "end"
+	maxMoveBackPlaces = 500
 )
 
-var errNobodyWaiting = &queuecmd.Error{Status: http.StatusConflict, Code: "nobody_waiting", Title: "Nobody is waiting"}
+var (
+	errNobodyWaiting = &queuecmd.Error{Status: http.StatusConflict, Code: "nobody_waiting", Title: "Nobody is waiting"}
+	errAlreadyLast   = &queuecmd.Error{Status: http.StatusConflict, Code: "already_last", Title: "Ticket is already last in line"}
+)
+
+type moveBackRequest struct {
+	Mode   string `json:"mode" enums:"places,end" example:"places"`
+	Places *int   `json:"places,omitempty" minimum:"1" maximum:"500" example:"3"`
+} //@name MoveBackRequest
+
+func (r moveBackRequest) validate() []httpx.FieldError {
+	switch r.Mode {
+	case "":
+		return []httpx.FieldError{{Pointer: "/mode", Code: "required", Message: "is required"}}
+	case moveBackPlaces:
+		if r.Places == nil {
+			return []httpx.FieldError{{Pointer: "/places", Code: "required", Message: "is required when mode is places"}}
+		}
+		if *r.Places < 1 || *r.Places > maxMoveBackPlaces {
+			return []httpx.FieldError{{Pointer: "/places", Code: "out_of_range", Message: "must be between 1 and 500"}}
+		}
+	case moveBackEnd:
+		if r.Places != nil {
+			return []httpx.FieldError{{Pointer: "/places", Code: "not_allowed", Message: "is only allowed when mode is places"}}
+		}
+	default:
+		return []httpx.FieldError{{Pointer: "/mode", Code: "invalid_format", Message: "must be places or end"}}
+	}
+	return nil
+}
 
 type phoneView struct {
 	Last3 string  `json:"last3" minLength:"3" maxLength:"3" example:"678"`
