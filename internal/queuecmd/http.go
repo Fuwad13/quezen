@@ -71,6 +71,7 @@ func WriteError(w http.ResponseWriter, r *http.Request, logger *zap.SugaredLogge
 			Errors:             ce.Fields,
 			RequiredPermission: ce.RequiredPermission,
 			CurrentState:       ce.CurrentState,
+			TicketRef:          ce.TicketRef,
 		})
 		return
 	}

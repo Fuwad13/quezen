@@ -799,6 +799,238 @@
                 }
             }
         },
+        "/me/tickets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The signed-in user's waiting and called tickets in every queue, newest join first, on any device. Needs an access token (Authorization header or `__Host-qa_at` cookie); no queue role is needed. Each item is the same view `GET /tickets/{ticketToken}` gives, with its own queue's `version`. Ended tickets and deleted queues are left out; read an ended ticket with `GET /me/tickets/{ticketRef}`.\nAn account holds at most one active ticket per queue, so the list is short and has no paging; it shows at most 200 tickets. `items` is empty when there are none.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "List my active tickets",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MyTicketList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/tickets/{ticketRef}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One of the signed-in user's tickets, active or ended, by its public `ref` (the `ticket.ref` in every ticket view, and the `ticket_ref` of an `already_in_queue` answer). Needs an access token (Authorization header or `__Host-qa_at` cookie). Answers the same view as `GET /tickets/{ticketToken}`.\nA ref that is malformed, unknown, or belongs to someone else's or a guest's ticket answers 404 `not_found`, so a ref never confirms another person's ticket. A deleted queue answers 410 `queue_deleted`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "Get one of my tickets",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's public ref",
+                        "name": "ticketRef",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicket"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/tickets/{ticketRef}/leave": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Ends one of the signed-in user's tickets as `left`, with the same rules as `POST /tickets/{ticketToken}/leave`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.\nSend no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "Leave the queue with one of my tickets",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's public ref",
+                        "name": "ticketRef",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The ticket after leaving",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicket"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/meta": {
             "get": {
                 "description": "What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.",
@@ -918,7 +1150,7 @@
         },
         "/public/queues/{slug}/tickets": {
             "post": {
-                "description": "Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.",
+                "description": "Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nSign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.\nAn access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.",
                 "consumes": [
                     "application/json"
                 ],
@@ -929,7 +1161,7 @@
                 "tags": [
                     "public"
                 ],
-                "summary": "Join a queue as a guest",
+                "summary": "Join a queue",
                 "parameters": [
                     {
                         "type": "string",
@@ -947,7 +1179,7 @@
                         "required": true
                     },
                     {
-                        "description": "Who is joining",
+                        "description": "Who is joining; display_name may be left out when signed in",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -987,6 +1219,18 @@
                             "$ref": "#/definitions/Problem"
                         }
                     },
+                    "401": {
+                        "description": "unauthenticated, token_expired or account_disabled, only when an access token is sent",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
                     "404": {
                         "description": "not_found",
                         "schema": {
@@ -994,7 +1238,7 @@
                         }
                     },
                     "409": {
-                        "description": "queue_paused, queue_closed, queue_full",
+                        "description": "queue_paused, queue_closed, queue_full, already_in_queue (with ticket_ref)",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -3874,14 +4118,10 @@
         },
         "JoinRequest": {
             "type": "object",
-            "required": [
-                "display_name"
-            ],
             "properties": {
                 "display_name": {
                     "type": "string",
                     "maxLength": 40,
-                    "minLength": 1,
                     "example": "Rahim"
                 },
                 "phone": {
@@ -4383,6 +4623,20 @@
                 }
             }
         },
+        "MyTicketList": {
+            "type": "object",
+            "required": [
+                "items"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/JoinerTicket"
+                    }
+                }
+            }
+        },
         "Permission": {
             "type": "string",
             "enum": [
@@ -4459,6 +4713,7 @@
                         "queue_full",
                         "queue_deleted",
                         "sms_not_enabled",
+                        "already_in_queue",
                         "rate_limited",
                         "queue_busy",
                         "nobody_waiting",
@@ -4499,6 +4754,12 @@
                 },
                 "status": {
                     "type": "integer"
+                },
+                "ticket_ref": {
+                    "type": "string",
+                    "maxLength": 22,
+                    "minLength": 22,
+                    "example": "q7Zt0Jx3m1Wc8V2bN5rS4A"
                 },
                 "title": {
                     "type": "string"
