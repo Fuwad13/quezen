@@ -460,6 +460,16 @@ definitions:
       joined_at:
         format: date-time
         type: string
+      last_delivery_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      last_delivery_status:
+        enum:
+        - sent
+        - failed
+        type: string
+        x-nullable: true
       notifications_on:
         type: boolean
       number:
@@ -492,6 +502,8 @@ definitions:
     - ended_at
     - id
     - joined_at
+    - last_delivery_at
+    - last_delivery_status
     - notifications_on
     - number
     - people_ahead

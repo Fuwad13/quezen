@@ -6065,6 +6065,8 @@ const docTemplate = `{
                 "ended_at",
                 "id",
                 "joined_at",
+                "last_delivery_at",
+                "last_delivery_status",
                 "notifications_on",
                 "number",
                 "people_ahead",
@@ -6096,6 +6098,19 @@ const docTemplate = `{
                 "joined_at": {
                     "type": "string",
                     "format": "date-time"
+                },
+                "last_delivery_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_delivery_status": {
+                    "type": "string",
+                    "enum": [
+                        "sent",
+                        "failed"
+                    ],
+                    "x-nullable": true
                 },
                 "notifications_on": {
                     "type": "boolean"
