@@ -46,6 +46,8 @@ func (h *Handler) Routes(r chi.Router) {
 	})
 	r.Get("/tickets/{ticketToken}", h.ticket)
 	r.Post("/tickets/{ticketToken}/leave", h.leave)
+	r.Post("/tickets/{ticketToken}/push-subscriptions", h.subscribePush)
+	r.Delete("/tickets/{ticketToken}/push-subscriptions/{subscriptionId}", h.unsubscribePush)
 	h.meRoutes(r)
 }
 

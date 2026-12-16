@@ -22,6 +22,7 @@ type Querier interface {
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountInvitationQueueMembers(ctx context.Context, queueID int64) (int64, error)
 	CountPendingInvitations(ctx context.Context, queueID int64) (int64, error)
+	CountPushSubscriptions(ctx context.Context, ticketID int64) (int64, error)
 	CountWaitingAhead(ctx context.Context, arg CountWaitingAheadParams) (int32, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateIdempotencyRecord(ctx context.Context, arg CreateIdempotencyRecordParams) error
@@ -30,6 +31,7 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
 	DeclineInvitation(ctx context.Context, id int64) error
+	DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) (int64, error)
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
@@ -85,6 +87,7 @@ type Querier interface {
 	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
+	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
@@ -100,6 +103,7 @@ type Querier interface {
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
+	UpsertPushSubscription(ctx context.Context, arg UpsertPushSubscriptionParams) (UpsertPushSubscriptionRow, error)
 	UpsertWebPushSetting(ctx context.Context, arg UpsertWebPushSettingParams) (UpsertWebPushSettingRow, error)
 }
 

@@ -203,6 +203,8 @@ func (h *Handler) meRoutes(r chi.Router) {
 		r.Get("/", h.myTickets)
 		r.Get("/{ticketRef}", h.myTicket)
 		r.Post("/{ticketRef}/leave", h.leaveMine)
+		r.Post("/{ticketRef}/push-subscriptions", h.subscribeMyPush)
+		r.Delete("/{ticketRef}/push-subscriptions/{subscriptionId}", h.unsubscribeMyPush)
 	})
 }
 
