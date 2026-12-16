@@ -67,10 +67,6 @@ type writer struct {
 
 func (st Streamer) Serve(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, first Frame, reload ReloadFunc, encode EncodeFunc) {
 	rc := http.NewResponseController(w)
-	if err := rc.SetReadDeadline(time.Time{}); err != nil {
-		st.fail(w, r, fmt.Errorf("clear read deadline: %w", err))
-		return
-	}
 	out := &writer{w: w, rc: rc, window: st.WriteWindow, encode: encode}
 	if err := out.extend(); err != nil {
 		st.fail(w, r, err)
