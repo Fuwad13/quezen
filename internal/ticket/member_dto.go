@@ -89,7 +89,15 @@ type memberTicketPage struct {
 type ticketCommandResult struct {
 	Version int64        `json:"version" minimum:"1"`
 	Ticket  memberTicket `json:"ticket"`
+	Undo    *undoInfo    `json:"undo,omitempty"`
 } //@name TicketCommandResult
+
+type undoInfo struct {
+	Version   int64     `json:"version" minimum:"1"`
+	Action    string    `json:"action" enums:"ticket_served,ticket_skipped,ticket_removed,ticket_moved_back"`
+	TicketID  int64     `json:"ticket_id" minimum:"1"`
+	ExpiresAt time.Time `json:"expires_at" format:"date-time"`
+} //@name UndoInfo
 
 func newMemberTicket(t repo.Ticket, position *int32, fullPhone bool) memberTicket {
 	m := memberTicket{
