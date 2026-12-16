@@ -160,6 +160,7 @@ internal/
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
   member/                      queue members: list, change role, remove, leave
+  notify/                      notification planner: queue commands add notification jobs in their own transaction
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
   live/                        live updates: queue change listener, broadcaster, server-sent event writer

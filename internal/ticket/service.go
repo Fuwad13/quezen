@@ -30,10 +30,11 @@ type Service struct {
 	secret  []byte
 	now     func() time.Time
 	webPush bool
+	planner Planner
 }
 
 func NewService(pool *pgxpool.Pool, appURL string, secret []byte) *Service {
-	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), secret: secret, now: time.Now}
+	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), secret: secret, now: time.Now, planner: noPlanner{}}
 }
 
 func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, error) {
@@ -129,7 +130,7 @@ func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name
 	case access.QueueClosed:
 		return 0, nil, errQueueClosed
 	}
-	updated, t, err := addTicket(ctx, q, row, newTicket{
+	updated, t, err := s.addTicket(ctx, q, row, newTicket{
 		Name:    name,
 		Hash:    hash,
 		UserID:  acct.userID(),
@@ -190,7 +191,7 @@ type newTicket struct {
 	Payload map[string]any
 }
 
-func addTicket(ctx context.Context, q *repo.Queries, row repo.Queue, in newTicket) (repo.Queue, repo.Ticket, error) {
+func (s *Service) addTicket(ctx context.Context, q *repo.Queries, row repo.Queue, in newTicket) (repo.Queue, repo.Ticket, error) {
 	counts, err := q.CountActiveTickets(ctx, row.ID)
 	if err != nil {
 		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("count tickets: %w", err)
@@ -235,6 +236,9 @@ func addTicket(ctx context.Context, q *repo.Queries, row repo.Queue, in newTicke
 		TicketID: &t.ID,
 		Payload:  payload,
 	}); err != nil {
+		return repo.Queue{}, repo.Ticket{}, err
+	}
+	if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
 		return repo.Queue{}, repo.Ticket{}, err
 	}
 	return updated, t, nil

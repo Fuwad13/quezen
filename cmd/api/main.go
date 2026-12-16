@@ -17,6 +17,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/meta"
+	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -103,8 +104,9 @@ func main() {
 	}
 
 	validate := httpx.NewValidator()
-	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()), authHandler.RequireUser, validate, logger)
-	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled())
+	planner := notify.NewPlanner(cfg.VAPID.Enabled())
+	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
+	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled()).WithPlanner(planner)
 	ticketHandler := ticket.NewHandler(
 		ticketService,
 		logger,
