@@ -108,9 +108,11 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `POST`   | `/api/v1/me/invitations/{invitationId}/accept`, `decline`     | access            | Accept (join the queue in the offered role) or decline an invitation                                                                                                                |
 | `GET`    | `/api/v1/public/queues/{slug}`                                | –                 | A queue's public page: state, whether it takes joins, waiting count and expected wait                                                                                               |
 | `POST`   | `/api/v1/public/queues/{slug}/tickets`                        | – or access       | Join as a guest or signed in; answers the ticket and its private `token` (5 a minute per queue and 30 an hour per client, and per account); one active ticket per account per queue |
+| `GET`    | `/api/v1/public/queues/{slug}/stream`                         | –                 | Live public page as server-sent events: `snapshot`, then a `view` after each change, pings, `end`                                                                                   |
 | `GET`    | `/api/v1/tickets/{ticketToken}`                               | ticket token      | The joiner's ticket: state, position, people ahead and expected wait                                                                                                                |
 | `PATCH`  | `/api/v1/tickets/{ticketToken}`                               | ticket token      | Turn the ticket's notifications on or off with `{notifications_on}`; no `Idempotency-Key`; waiting or called tickets only                                                           |
 | `POST`   | `/api/v1/tickets/{ticketToken}/leave`                         | ticket token      | Leave the queue; safe to repeat, no `Idempotency-Key`                                                                                                                               |
+| `GET`    | `/api/v1/tickets/{ticketToken}/stream`                        | ticket token      | Live ticket as server-sent events; ends with `ticket_ended` after the final view                                                                                                    |
 | `GET`    | `/api/v1/me/tickets`                                          | access            | The signed-in user's active tickets in every queue, newest first                                                                                                                    |
 | `GET`    | `/api/v1/me/tickets/{ticketRef}`                              | access            | One of the signed-in user's tickets by its public ref                                                                                                                               |
 | `PATCH`  | `/api/v1/me/tickets/{ticketRef}`                              | access            | The same toggle for one of the signed-in user's tickets                                                                                                                             |
@@ -154,6 +156,7 @@ internal/
   member/                      queue members: list, change role, remove, leave
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
+  live/                        live updates: queue change listener, broadcaster, server-sent event writer
   ticket/                      tickets: public queue page, guest and signed-in join, ticket view and leave, my tickets, ticket token, wait estimate
   ratelimiter/                 rate limiter interface and in-memory fixed window
 docs/                          generated Swagger docs (do not edit)

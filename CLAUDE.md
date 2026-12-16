@@ -60,6 +60,8 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 4. Store the answer in `idempotency_record` in the same transaction.
 5. A lock timeout (`55P03`) answers 503 `queue_busy` with `Retry-After: 1`.
 
+`InsertEvent` also sends `pg_notify('queue_changed', '{queue_id}:{version}')`, delivered on commit, which drives the live streams in `internal/live`. Every committed change must go through it.
+
 ## Go style
 
 - No code comments. Swag annotations, `//@name` and goose markers are directives, not comments.

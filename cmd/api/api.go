@@ -38,6 +38,10 @@ const (
 	apiBasePath       = "/api/v1"
 )
 
+type router interface {
+	Routes(r chi.Router)
+}
+
 type application struct {
 	cfg           *config.Config
 	mux           http.Handler
@@ -53,6 +57,7 @@ type application struct {
 	invitations   *invitation.Handler
 	memberTickets *ticket.MemberHandler
 	channels      *channel.Handler
+	streams       router
 	rateLimiter   ratelimiter.RateLimiter
 }
 
@@ -70,6 +75,7 @@ func newApplication(
 	invitationHandler *invitation.Handler,
 	memberTicketHandler *ticket.MemberHandler,
 	channelHandler *channel.Handler,
+	streams router,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
@@ -86,6 +92,7 @@ func newApplication(
 		invitations:   invitationHandler,
 		memberTickets: memberTicketHandler,
 		channels:      channelHandler,
+		streams:       streams,
 		rateLimiter:   rateLimiter,
 	}
 }
@@ -148,6 +155,10 @@ func (app *application) mount() {
 					app.channels.Routes(r)
 				}
 			})
+
+			if app.streams != nil {
+				app.streams.Routes(r)
+			}
 		})
 	})
 

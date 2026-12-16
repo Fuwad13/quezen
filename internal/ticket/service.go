@@ -205,6 +205,21 @@ func (s *Service) joinResponse(ctx context.Context, q *repo.Queries, row repo.Qu
 }
 
 func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
+	if t.State != stateWaiting {
+		return infoOf(row, t, 0, 0), nil
+	}
+	ahead, err := q.CountWaitingAhead(ctx, repo.CountWaitingAheadParams{QueueID: t.QueueID, OrderKey: t.OrderKey})
+	if err != nil {
+		return joinerTicketInfo{}, fmt.Errorf("count people ahead: %w", err)
+	}
+	interval, _, err := s.interval(ctx, q, row)
+	if err != nil {
+		return joinerTicketInfo{}, err
+	}
+	return infoOf(row, t, ahead, interval), nil
+}
+
+func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) joinerTicketInfo {
 	info := joinerTicketInfo{
 		Ref:             ticketRef(t.TokenHash),
 		Number:          t.Number,
@@ -221,19 +236,11 @@ func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queu
 		zero := int32(0)
 		info.PeopleAhead = &zero
 	case stateWaiting:
-		ahead, err := q.CountWaitingAhead(ctx, repo.CountWaitingAheadParams{QueueID: t.QueueID, OrderKey: t.OrderKey})
-		if err != nil {
-			return joinerTicketInfo{}, fmt.Errorf("count people ahead: %w", err)
-		}
 		position := ahead + 1
 		info.PeopleAhead, info.Position = &ahead, &position
-		interval, _, err := s.interval(ctx, q, row)
-		if err != nil {
-			return joinerTicketInfo{}, err
-		}
 		info.EWT = estimate(row.State == access.QueuePaused, ahead, interval)
 	}
-	return info, nil
+	return info
 }
 
 func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue) (time.Duration, bool, error) {

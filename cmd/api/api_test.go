@@ -12,6 +12,8 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/Fuwad13/quezen/internal/ticket"
+	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 )
 
@@ -23,7 +25,7 @@ func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
 
 func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	var rec *httptest.ResponseRecorder
@@ -85,7 +87,7 @@ func TestServeCancelsRequestContextsOnShutdown(t *testing.T) {
 
 func TestHealthIsNotRateLimited(t *testing.T) {
 	cfg := &config.Config{}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	for i := range 3 {
@@ -99,7 +101,7 @@ func TestHealthIsNotRateLimited(t *testing.T) {
 
 func TestEveryResponseIsNoStore(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
 	app.mount()
 
 	for _, path := range []string{"/api/v1/health", "/api/v1/docs", "/api/v1/docs/doc.json", "/api/v1/nope"} {
@@ -121,7 +123,7 @@ func TestEveryResponseIsNoStore(t *testing.T) {
 
 func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3", ""), nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3", ""), nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	rec := httptest.NewRecorder()
@@ -134,5 +136,48 @@ func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
 	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil))
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate-limited GET /meta = %d, Cache-Control %q, Retry-After %q", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("Retry-After"))
+	}
+}
+
+type fakeStreams struct {
+	deadline chan bool
+}
+
+func (f fakeStreams) Routes(r chi.Router) {
+	r.Get("/public/queues/{slug}/stream", func(w http.ResponseWriter, r *http.Request) {
+		_, ok := r.Context().Deadline()
+		f.deadline <- ok
+	})
+}
+
+func TestStreamsSitOutsideTheRequestTimeoutButBehindTheRateLimiter(t *testing.T) {
+	cfg := &config.Config{}
+	pass := func(next http.Handler) http.Handler { return next }
+	tickets := ticket.NewHandler(nil, zap.NewNop().Sugar(), nil, nil).WithAuth(pass, pass)
+	streams := fakeStreams{deadline: make(chan bool, 1)}
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, tickets, nil, nil, nil, nil, nil, streams, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app.mount()
+
+	mux := app.mux.(*chi.Mux)
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/public/queues/abc/stream"},
+		{http.MethodGet, "/api/v1/public/queues/abc"},
+		{http.MethodPost, "/api/v1/public/queues/abc/tickets"},
+		{http.MethodGet, "/api/v1/tickets/abc"},
+	} {
+		if !mux.Match(chi.NewRouteContext(), route.method, route.path) {
+			t.Fatalf("%s %s does not resolve", route.method, route.path)
+		}
+	}
+
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/public/queues/abc/stream", nil))
+	if hasDeadline := <-streams.deadline; hasDeadline {
+		t.Fatal("the stream route runs under the request timeout")
+	}
+	rec = httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/public/queues/abc/stream", nil))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("second open status = %d, want 429", rec.Code)
 	}
 }
