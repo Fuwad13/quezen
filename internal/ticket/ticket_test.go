@@ -60,7 +60,8 @@ func newEnvWithLimits(t *testing.T, l limits) *env {
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
-	h := NewHandler(NewService(pool, testAppURL+"/", testSecret()), logger, l.perQueue, l.perIP)
+	h := NewHandler(NewService(pool, testAppURL+"/", testSecret()), logger, l.perQueue, l.perIP).
+		WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))
 	r.Route("/api/v1", h.Routes)

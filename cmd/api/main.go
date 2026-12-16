@@ -106,7 +106,7 @@ func main() {
 		logger,
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
-	)
+	).WithAuth(authHandler.OptionalUser, authHandler.RequireUser)
 	memberHandler := member.NewHandler(member.NewService(pool), authHandler.RequireUser, validate, logger)
 
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion), memberHandler, rateLimiter)

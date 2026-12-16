@@ -19,7 +19,7 @@ const (
 )
 
 type joinRequest struct {
-	DisplayName string  `json:"display_name" minLength:"1" maxLength:"40" example:"Rahim"`
+	DisplayName string  `json:"display_name,omitempty" maxLength:"40" example:"Rahim"`
 	Phone       *string `json:"phone,omitempty" extensions:"x-nullable" example:"+8801712345678"`
 } //@name JoinRequest
 

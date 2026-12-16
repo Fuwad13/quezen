@@ -59,10 +59,11 @@ INSERT INTO
         number,
         display_name,
         token_hash,
-        order_key
+        order_key,
+        user_id
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6)
+    ($1, $2, $3, $4, $5, $6, sqlc.narg (user_id))
 RETURNING
     *;
 
