@@ -18,6 +18,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
@@ -36,6 +37,11 @@ type memberEnv struct {
 
 func newMemberEnv(t *testing.T) *memberEnv {
 	t.Helper()
+	return newMemberEnvWith(t, false)
+}
+
+func newMemberEnvWith(t *testing.T, webPush bool) *memberEnv {
+	t.Helper()
 	pool := pgtest.New(t)
 	logger := zap.NewNop().Sugar()
 	requireUser := func(next http.Handler) http.Handler {
@@ -48,8 +54,9 @@ func newMemberEnv(t *testing.T) *memberEnv {
 			next.ServeHTTP(w, r.WithContext(auth.ContextWithPrincipal(r.Context(), auth.Principal{User: repo.AppUser{ID: id}})))
 		})
 	}
-	svc := NewService(pool, testAppURL+"/", testSecret())
-	queues := queue.NewHandler(queue.NewService(pool, testAppURL), requireUser, httpx.NewValidator(), logger)
+	planner := notify.NewPlanner(webPush)
+	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(webPush).WithPlanner(planner)
+	queues := queue.NewHandler(queue.NewService(pool, testAppURL).WithPlanner(planner), requireUser, httpx.NewValidator(), logger)
 	tickets := NewHandler(svc, logger,
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))

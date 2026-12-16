@@ -38,12 +38,13 @@ const (
 )
 
 type Service struct {
-	pool   *pgxpool.Pool
-	appURL string
+	pool    *pgxpool.Pool
+	appURL  string
+	planner Planner
 }
 
 func NewService(pool *pgxpool.Pool, appURL string) *Service {
-	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/")}
+	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), planner: noPlanner{}}
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, req createQueueRequest) (queuecmd.Response, error) {
@@ -224,6 +225,9 @@ func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		if err := queuecmd.InsertEvent(ctx, q, deleted.ID, deleted.Version, queuecmd.Event{Type: "queue_deleted", Actor: queuecmd.UserActor(userID), Payload: map[string]any{"cancelled": cancelled}}); err != nil {
 			return 0, nil, err
 		}
+		if err := s.planner.Plan(ctx, q, deleted.ID, deleted.Version); err != nil {
+			return 0, nil, err
+		}
 		return http.StatusNoContent, nil, nil
 	})
 }
@@ -258,6 +262,9 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 			return 0, nil, err
 		}
 		if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{Type: event, Actor: queuecmd.UserActor(userID), Payload: payload}); err != nil {
+			return 0, nil, err
+		}
+		if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
 			return 0, nil, err
 		}
 		role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: updated.ID, UserID: userID})

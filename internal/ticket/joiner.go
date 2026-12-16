@@ -127,6 +127,9 @@ func (s *Service) leaveLocked(ctx context.Context, q *repo.Queries, row repo.Que
 	}); err != nil {
 		return 0, nil, err
 	}
+	if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
+		return 0, nil, err
+	}
 	view, err := s.joinerView(ctx, q, updated, ended)
 	return http.StatusOK, view, err
 }

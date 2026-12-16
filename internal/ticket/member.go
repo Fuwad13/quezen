@@ -671,6 +671,9 @@ func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queu
 		}); err != nil {
 			return 0, nil, err
 		}
+		if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
+			return 0, nil, err
+		}
 		view, err := memberView(ctx, q, updated, c.Ticket, userID)
 		if err != nil {
 			return 0, nil, err

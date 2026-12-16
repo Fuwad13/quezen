@@ -86,7 +86,7 @@ func (s *Service) WalkIn(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 			if err != nil {
 				return 0, nil, err
 			}
-			updated, t, err := addTicket(ctx, q, row, newTicket{
+			updated, t, err := s.addTicket(ctx, q, row, newTicket{
 				Name:    name,
 				Hash:    hash,
 				AddedBy: &userID,

@@ -154,6 +154,7 @@ func (s *Service) subscribe(ctx context.Context, lock ticketLocker, sub pushSubs
 		if err != nil {
 			return 0, nil, fmt.Errorf("find push subscription: %w", err)
 		}
+		first := false
 		if !exists {
 			n, err := q.CountPushSubscriptions(ctx, t.ID)
 			if err != nil {
@@ -162,6 +163,7 @@ func (s *Service) subscribe(ctx context.Context, lock ticketLocker, sub pushSubs
 			if n >= maxPushPerTicket {
 				return 0, nil, errSubscriptionLimit
 			}
+			first = n == 0
 		}
 		saved, err := q.UpsertPushSubscription(ctx, repo.UpsertPushSubscriptionParams{
 			TicketID: t.ID,
@@ -171,6 +173,11 @@ func (s *Service) subscribe(ctx context.Context, lock ticketLocker, sub pushSubs
 		})
 		if err != nil {
 			return 0, nil, fmt.Errorf("save push subscription: %w", err)
+		}
+		if saved.Created && first && t.State == stateWaiting {
+			if err := s.planJoined(ctx, q, row, t); err != nil {
+				return 0, nil, err
+			}
 		}
 		status := http.StatusOK
 		if saved.Created {
@@ -355,4 +362,12 @@ func (h *Handler) unsubscribeMyPush(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.svc.UnsubscribeMyPush(r.Context(), userID, chi.URLParam(r, "ticketRef"), chi.URLParam(r, "subscriptionId"))
 	queuecmd.Respond(w, r, h.logger, resp, err)
+}
+
+func (s *Service) planJoined(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) error {
+	info, err := s.ticketInfo(ctx, q, row, t)
+	if err != nil {
+		return err
+	}
+	return s.planner.PlanJoined(ctx, q, t.ID, *info.PeopleAhead, info.EWT.Minutes)
 }

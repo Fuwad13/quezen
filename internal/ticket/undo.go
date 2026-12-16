@@ -197,6 +197,9 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 		}); err != nil {
 			return 0, nil, err
 		}
+		if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
+			return 0, nil, err
+		}
 		view, err := memberView(ctx, q, updated, restored, userID)
 		if err != nil {
 			return 0, nil, err
