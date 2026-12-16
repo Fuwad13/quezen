@@ -42,6 +42,7 @@ type dashboard struct {
 	ServiceInterval serviceIntervalView `json:"service_interval"`
 	Tickets         []memberTicket      `json:"tickets"`
 	Channels        channels            `json:"channels"`
+	Undo            *undoInfo           `json:"undo" extensions:"x-nullable"`
 } //@name Dashboard
 
 // @Summary		Get a queue's dashboard
@@ -128,6 +129,9 @@ func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64
 			ServiceInterval: serviceIntervalView{Seconds: int32(math.Round(interval.Seconds())), Basis: basisDefault},
 			Tickets:         make([]memberTicket, 0, len(rows)),
 			Channels:        chans,
+		}
+		if view.Undo, err = latestUndo(ctx, q, row.ID, now); err != nil {
+			return err
 		}
 		if history {
 			view.ServiceInterval.Basis = basisHistory

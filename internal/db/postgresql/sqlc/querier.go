@@ -40,6 +40,7 @@ type Querier interface {
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
 	GetQueue(ctx context.Context, id int64) (Queue, error)
 	GetQueueBySlug(ctx context.Context, slug string) (Queue, error)
+	GetQueueEvent(ctx context.Context, arg GetQueueEventParams) (QueueEvent, error)
 	GetQueueMember(ctx context.Context, arg GetQueueMemberParams) (GetQueueMemberRow, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
@@ -66,6 +67,7 @@ type Querier interface {
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
+	ListUndoableEvents(ctx context.Context, arg ListUndoableEventsParams) ([]QueueEvent, error)
 	ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) ([]Ticket, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
@@ -84,9 +86,11 @@ type Querier interface {
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
 	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
+	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
+	RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
@@ -102,6 +106,7 @@ type Querier interface {
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
 	UpsertWebPushSetting(ctx context.Context, arg UpsertWebPushSettingParams) (UpsertWebPushSettingRow, error)
+	WaitingKeyAround(ctx context.Context, arg WaitingKeyAroundParams) (WaitingKeyAroundRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

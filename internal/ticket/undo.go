@@ -1,0 +1,206 @@
+package ticket
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/access"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+const (
+	undoWindow        = 10 * time.Second
+	eventActionUndone = "action_undone"
+	userActiveKey     = "ticket_user_active_key"
+)
+
+var undoableEvents = []string{"ticket_served", "ticket_skipped", "ticket_removed", "ticket_moved_back"}
+
+var errEventNotFound = &queuecmd.Error{Status: http.StatusNotFound, Code: "not_found", Title: "Event not found"}
+
+func undoNotAllowed(detail string) *queuecmd.Error {
+	return &queuecmd.Error{Status: http.StatusConflict, Code: "undo_not_allowed", Title: "This action cannot be undone", Detail: detail}
+}
+
+var errUndoExpired = &queuecmd.Error{Status: http.StatusConflict, Code: "undo_expired", Title: "The undo window has passed"}
+
+// @Summary		Undo a ticket action
+// @Description	Reverses one of the last ticket actions: `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position and call time it had before; the queue version rises by 1 and one `action_undone` event is written.
+// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+// @Description	Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			version			path		int		true	"Queue version of the event to undo"		minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"undo_not_allowed, undo_expired"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/events/{version}/undo [post]
+func (h *MemberHandler) undo(w http.ResponseWriter, r *http.Request) {
+	queueID, ok := h.queueID(w, r)
+	if !ok {
+		return
+	}
+	version, ok := pathID(r, "version")
+	if !ok {
+		_ = httpx.WriteProblem(w, r, http.StatusBadRequest, "malformed_request", "Invalid version")
+		return
+	}
+	idem, ok := queuecmd.ReadIdempotency(w, r)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.UndoEvent(r.Context(), memberID(r), idem, queueID, version)
+	queuecmd.Respond(w, r, h.logger, resp, err)
+}
+
+func undoFor(ctx context.Context, q *repo.Queries, queueID, version int64, event string, ticketID int64) (*undoInfo, error) {
+	if !slices.Contains(undoableEvents, event) {
+		return nil, nil
+	}
+	ev, err := q.GetQueueEvent(ctx, repo.GetQueueEventParams{QueueID: queueID, Version: version})
+	if err != nil {
+		return nil, fmt.Errorf("get queue event: %w", err)
+	}
+	return &undoInfo{Version: version, Action: event, TicketID: ticketID, ExpiresAt: ev.At.Add(undoWindow).UTC()}, nil
+}
+
+func latestUndo(ctx context.Context, q *repo.Queries, queueID int64, now time.Time) (*undoInfo, error) {
+	events, err := q.ListUndoableEvents(ctx, repo.ListUndoableEventsParams{QueueID: queueID, Since: now.Add(-undoWindow)})
+	if err != nil {
+		return nil, fmt.Errorf("list undoable events: %w", err)
+	}
+	for _, ev := range events {
+		_, err := undoBlock(ctx, q, ev, now)
+		if err == nil {
+			return &undoInfo{Version: ev.Version, Action: ev.Type, TicketID: ev.TicketID.Int64, ExpiresAt: ev.At.Add(undoWindow).UTC()}, nil
+		}
+		var qe *queuecmd.Error
+		if !errors.As(err, &qe) {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
+func undoBlock(ctx context.Context, q *repo.Queries, ev repo.QueueEvent, now time.Time) (ticketBefore, error) {
+	var before ticketBefore
+	if !slices.Contains(undoableEvents, ev.Type) || !ev.TicketID.Valid {
+		return before, undoNotAllowed("this event cannot be undone")
+	}
+	if now.After(ev.At.Add(undoWindow)) {
+		return before, errUndoExpired
+	}
+	next, err := q.NextTicketEventType(ctx, repo.NextTicketEventTypeParams{QueueID: ev.QueueID, TicketID: ev.TicketID, Version: ev.Version})
+	if err == nil {
+		if next == eventActionUndone {
+			return before, undoNotAllowed("already undone")
+		}
+		return before, undoNotAllowed("the ticket changed after this event")
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return before, fmt.Errorf("read later ticket event: %w", err)
+	}
+	var payload struct {
+		Before     ticketBefore `json:"before"`
+		Renumbered bool         `json:"renumbered"`
+	}
+	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+		return before, fmt.Errorf("decode event payload: %w", err)
+	}
+	if payload.Renumbered {
+		return before, undoNotAllowed("the line was renumbered by this move")
+	}
+	return payload.Before, nil
+}
+
+func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, version int64) (queuecmd.Response, error) {
+	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.TicketOperate)
+		if err != nil {
+			return 0, nil, err
+		}
+		ev, err := q.GetQueueEvent(ctx, repo.GetQueueEventParams{QueueID: row.ID, Version: version})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errEventNotFound
+		}
+		if err != nil {
+			return 0, nil, fmt.Errorf("get queue event: %w", err)
+		}
+		before, err := undoBlock(ctx, q, ev, s.now())
+		if err != nil {
+			return 0, nil, err
+		}
+		t, err := q.LockTicketInQueue(ctx, repo.LockTicketInQueueParams{ID: ev.TicketID.Int64, QueueID: row.ID})
+		if err != nil {
+			return 0, nil, fmt.Errorf("lock ticket: %w", err)
+		}
+		if t.State != stateWaiting && t.State != stateCalled {
+			counts, err := q.CountActiveTickets(ctx, row.ID)
+			if err != nil {
+				return 0, nil, fmt.Errorf("count tickets: %w", err)
+			}
+			if isFull(row, counts.Active) {
+				return 0, nil, undoNotAllowed("the queue is full")
+			}
+		}
+		key := before.OrderKey
+		if before.State == stateWaiting {
+			around, err := q.WaitingKeyAround(ctx, repo.WaitingKeyAroundParams{QueueID: row.ID, ID: t.ID, OrderKey: key})
+			if err != nil {
+				return 0, nil, fmt.Errorf("read waiting keys: %w", err)
+			}
+			if around.Taken {
+				key = around.Previous + (key-around.Previous)/2
+				if key <= around.Previous {
+					return 0, nil, undoNotAllowed("the old place in line is taken and there is no room beside it")
+				}
+			}
+		}
+		restored, err := q.RestoreTicket(ctx, repo.RestoreTicketParams{ID: t.ID, State: before.State, OrderKey: key, CalledAt: before.CalledAt})
+		if queuecmd.IsUniqueViolation(err, userActiveKey) {
+			return 0, nil, undoNotAllowed("this person already holds another active ticket")
+		}
+		if err != nil {
+			return 0, nil, fmt.Errorf("restore ticket: %w", err)
+		}
+		updated, err := q.BumpQueueVersion(ctx, row.ID)
+		if err != nil {
+			return 0, nil, fmt.Errorf("bump queue version: %w", err)
+		}
+		if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
+			Type:     eventActionUndone,
+			Actor:    queuecmd.UserActor(userID),
+			TicketID: &t.ID,
+			Payload:  map[string]any{"undone_version": version, "number": t.Number, "before": beforeOf(t)},
+		}); err != nil {
+			return 0, nil, err
+		}
+		view, err := memberView(ctx, q, updated, restored, userID)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, ticketCommandResult{Version: updated.Version, Ticket: view}, nil
+	})
+}
