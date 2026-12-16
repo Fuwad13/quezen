@@ -23,6 +23,10 @@ func JoinerActor() Actor {
 	return Actor{kind: "joiner"}
 }
 
+func SystemActor() Actor {
+	return Actor{kind: "system"}
+}
+
 type Event struct {
 	Type     string
 	Actor    Actor

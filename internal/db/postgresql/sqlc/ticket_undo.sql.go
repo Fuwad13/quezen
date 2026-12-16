@@ -106,6 +106,7 @@ WHERE
     queue_id = $1
     AND ticket_id = $2
     AND version > $3
+    AND type <> 'delivery_status_changed'
 ORDER BY
     version
 LIMIT

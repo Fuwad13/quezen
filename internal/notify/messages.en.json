@@ -1,0 +1,54 @@
+{
+  "joined.next": {
+    "title": "You're in line at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: you're next."
+  },
+  "joined.one": {
+    "title": "You're in line at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: 1 person ahead of you{{if .Minutes}}, about {{.Minutes}} min{{end}}."
+  },
+  "joined.other": {
+    "title": "You're in line at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: {{.PeopleAhead}} people ahead of you{{if .Minutes}}, about {{.Minutes}} min{{end}}."
+  },
+  "near_front.next": {
+    "title": "Almost your turn at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: you're next. Please head back."
+  },
+  "near_front.one": {
+    "title": "Almost your turn at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: 1 person ahead of you. Please head back."
+  },
+  "near_front.other": {
+    "title": "Almost your turn at {{.Queue}}",
+    "body": "Ticket #{{.Number}}: {{.PeopleAhead}} people ahead of you. Please head back."
+  },
+  "called": {
+    "title": "It's your turn at {{.Queue}}",
+    "body": "Ticket #{{.Number}}, please come to the counter."
+  },
+  "queue_status.paused": {
+    "title": "{{.Queue}} is paused",
+    "body": "Ticket #{{.Number}} keeps its place. We'll tell you when the line moves again."
+  },
+  "queue_status.open": {
+    "title": "{{.Queue}} is moving again",
+    "body": "Ticket #{{.Number}} is still in line."
+  },
+  "ended.no_show": {
+    "title": "You missed your turn at {{.Queue}}",
+    "body": "Ticket #{{.Number}} was skipped because you weren't there when called."
+  },
+  "ended.removed": {
+    "title": "Your ticket at {{.Queue}} was removed",
+    "body": "Ticket #{{.Number}} is no longer in line."
+  },
+  "ended.cancelled": {
+    "title": "{{.Queue}} has closed",
+    "body": "Ticket #{{.Number}} was cancelled because the queue closed."
+  },
+  "ended.queue_deleted": {
+    "title": "{{.Queue}} is no longer available",
+    "body": "Ticket #{{.Number}} was cancelled because the queue was removed."
+  }
+}

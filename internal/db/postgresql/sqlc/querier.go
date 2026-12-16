@@ -20,6 +20,7 @@ type Querier interface {
 	CallTicket(ctx context.Context, id int64) (Ticket, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
 	CancelPendingTicketJobs(ctx context.Context, arg CancelPendingTicketJobsParams) (int64, error)
+	ClaimNotificationJobs(ctx context.Context, arg ClaimNotificationJobsParams) ([]ClaimNotificationJobsRow, error)
 	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
 	CountDashboardTickets(ctx context.Context, arg CountDashboardTicketsParams) (CountDashboardTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -34,10 +35,12 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
 	DeclineInvitation(ctx context.Context, id int64) error
+	DeleteGonePushSubscription(ctx context.Context, id int64) error
 	DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) (int64, error)
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
+	FinishNotificationJob(ctx context.Context, arg FinishNotificationJobParams) (int64, error)
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetChannelSetting(ctx context.Context, arg GetChannelSettingParams) (GetChannelSettingRow, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
@@ -52,6 +55,7 @@ type Querier interface {
 	GetQueueMember(ctx context.Context, arg GetQueueMemberParams) (GetQueueMemberRow, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
+	GetSendTarget(ctx context.Context, arg GetSendTargetParams) (GetSendTargetRow, error)
 	GetTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	GetTicketInQueue(ctx context.Context, arg GetTicketInQueueParams) (Ticket, error)
 	GetUserActiveTicketInQueue(ctx context.Context, arg GetUserActiveTicketInQueueParams) ([]byte, error)
@@ -60,6 +64,7 @@ type Querier interface {
 	GetUserTicketByRef(ctx context.Context, arg GetUserTicketByRefParams) (Ticket, error)
 	HasQueuePermission(ctx context.Context, arg HasQueuePermissionParams) (bool, error)
 	InsertInvitation(ctx context.Context, arg InsertInvitationParams) (InsertInvitationRow, error)
+	InsertNotificationAttempt(ctx context.Context, arg InsertNotificationAttemptParams) error
 	InsertNotificationJobs(ctx context.Context, arg InsertNotificationJobsParams) (int64, error)
 	InsertQueueEvent(ctx context.Context, arg InsertQueueEventParams) error
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (Ticket, error)
@@ -77,6 +82,7 @@ type Querier interface {
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
+	ListTicketPushSubscriptions(ctx context.Context, ticketID int64) ([]ListTicketPushSubscriptionsRow, error)
 	ListUndoableEvents(ctx context.Context, arg ListUndoableEventsParams) ([]QueueEvent, error)
 	ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) ([]Ticket, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
@@ -91,8 +97,10 @@ type Querier interface {
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
 	LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	LockTicketInQueue(ctx context.Context, arg LockTicketInQueueParams) (Ticket, error)
+	LockTicketQueue(ctx context.Context, id int64) (LockTicketQueueRow, error)
 	LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 	LockUserTicketByRef(ctx context.Context, arg LockUserTicketByRefParams) (Ticket, error)
+	MarkNotificationJobStale(ctx context.Context, arg MarkNotificationJobStaleParams) (int64, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
 	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
@@ -100,9 +108,11 @@ type Querier interface {
 	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
+	ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
 	RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error)
+	RetryNotificationJob(ctx context.Context, arg RetryNotificationJobParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
@@ -110,6 +120,7 @@ type Querier interface {
 	SetNearFrontQuietly(ctx context.Context, id int64) error
 	SetQueueMemberRole(ctx context.Context, arg SetQueueMemberRoleParams) error
 	SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error)
+	SetTicketDeliveryStatus(ctx context.Context, arg SetTicketDeliveryStatusParams) error
 	SetTicketNotifications(ctx context.Context, arg SetTicketNotificationsParams) (Ticket, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
