@@ -43,6 +43,7 @@ func (h *MemberHandler) Routes(r chi.Router) {
 		r.Post("/queues/{queueId}/tickets/{ticketId}/skip", h.skip)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/remove", h.remove)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/move-back", h.moveBack)
+		r.Post("/queues/{queueId}/events/{version}/undo", h.undo)
 	})
 }
 
@@ -674,7 +675,11 @@ func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queu
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusOK, ticketCommandResult{Version: updated.Version, Ticket: view}, nil
+		undo, err := undoFor(ctx, q, updated.ID, updated.Version, c.Event, t.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusOK, ticketCommandResult{Version: updated.Version, Ticket: view, Undo: undo}, nil
 	})
 }
 
