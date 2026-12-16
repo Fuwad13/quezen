@@ -22,6 +22,39 @@ definitions:
     - role
     - version
     type: object
+  Channel:
+    properties:
+      available:
+        type: boolean
+      channel:
+        enum:
+        - web_push
+        - sms
+        example: web_push
+        type: string
+      enabled:
+        type: boolean
+      health:
+        enum:
+        - ok
+        - credentials_rejected
+        example: ok
+        type: string
+    required:
+    - available
+    - channel
+    - enabled
+    - health
+    type: object
+  ChannelList:
+    properties:
+      channels:
+        items:
+          $ref: '#/definitions/Channel'
+        type: array
+    required:
+    - channels
+    type: object
   Channels:
     properties:
       sms:
@@ -965,6 +998,14 @@ definitions:
         minLength: 3
         type: string
     type: object
+  WebPushChannelUpdate:
+    properties:
+      enabled:
+        example: false
+        type: boolean
+    required:
+    - enabled
+    type: object
 info:
   contact: {}
   description: |-
@@ -1710,7 +1751,8 @@ paths:
   /meta:
     get:
       description: |-
-        What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.
+        What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.
+        `web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.
         May be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.
       produces:
       - application/json
@@ -1747,7 +1789,7 @@ paths:
     get:
       description: |-
         What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.
-        `blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels` are both false until notifications exist.
+        `blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
       parameters:
       - description: The queue's public slug
         in: path
@@ -2297,6 +2339,136 @@ paths:
       summary: Call the next ticket
       tags:
       - tickets
+  /queues/{queueId}/channels:
+    get:
+      description: |-
+        Every channel the API knows, in a fixed order: `web_push`, then `sms`. `available` says whether this instance can offer the channel: Web Push needs the instance's VAPID keys, and SMS is not offered yet, so it is always `false`. `enabled` is the queue's own setting: Web Push is on by default, and SMS is off. A channel is in use only when it is both available and enabled; joiners see that combined value as `channels` on the public queue page and their ticket. Needs `queue.view` (every member).
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/ChannelList'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List a queue's notification channels
+      tags:
+      - channels
+  /queues/{queueId}/channels/web-push:
+    put:
+      consumes:
+      - application/json
+      description: |-
+        Sets whether the queue sends browser push notifications. A change raises the queue's version by one and writes a `channel_updated` event; sending the current value answers 200 and changes nothing. The setting is kept even while the instance has no VAPID keys (`available` is `false`), and takes effect once they are set up. Allowed in every queue state. Answers with the channel after the change. Needs `queue.manage_channels` (host and manager).
+        A missing or null `enabled` answers 422 with the field error `{"pointer": "/enabled", "code": "required"}`; a value that is not a boolean answers 400 `malformed_request`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Whether Web Push is on
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/WebPushChannelUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Channel'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Turn Web Push on or off for a queue
+      tags:
+      - channels
   /queues/{queueId}/close:
     post:
       consumes:
