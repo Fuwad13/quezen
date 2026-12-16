@@ -639,3 +639,55 @@ func TestWorkerRecordsAfterASlowSend(t *testing.T) {
 		t.Fatalf("attempts = %v", a)
 	}
 }
+
+func TestMemberTicketShowsDeliveryStatus(t *testing.T) {
+	e := newMemberEnvWith(t, true)
+	push := newTestPushService(t)
+	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), notify.NewWebPush(e.pool, push.config(), push.srv.Client()))
+	tokens := e.waiting(3)
+	ids := []int64{e.ticketID(tokens[0]), e.ticketID(tokens[1]), e.ticketID(tokens[2])}
+	push.subscribe(e, tokens[0], "/send/ok")
+	push.subscribe(e, tokens[1], "/gone/a")
+
+	views := func() map[int64][]memberTicket {
+		out := map[int64][]memberTicket{}
+		for _, id := range ids {
+			out[id] = append(out[id], e.getTicket(e.staff, id))
+		}
+		for _, mt := range e.list(e.staff, "").Items {
+			out[mt.ID] = append(out[mt.ID], mt)
+		}
+		for _, mt := range e.dashboard(e.staff).Tickets {
+			out[mt.ID] = append(out[mt.ID], mt)
+		}
+		return out
+	}
+
+	for id, vs := range views() {
+		if len(vs) != 3 {
+			t.Fatalf("ticket %d seen %d times, want 3", id, len(vs))
+		}
+		for _, v := range vs {
+			if v.LastDeliveryStatus != nil || v.LastDeliveryAt != nil {
+				t.Fatalf("ticket %d shows delivery %v %v before any send", id, v.LastDeliveryStatus, v.LastDeliveryAt)
+			}
+		}
+	}
+
+	e.runWorker(w)
+
+	want := map[int64]string{ids[0]: "sent", ids[1]: "failed", ids[2]: ""}
+	for id, vs := range views() {
+		for _, v := range vs {
+			if want[id] == "" {
+				if v.LastDeliveryStatus != nil || v.LastDeliveryAt != nil {
+					t.Fatalf("ticket %d shows delivery %v %v with no attempt", id, v.LastDeliveryStatus, v.LastDeliveryAt)
+				}
+				continue
+			}
+			if v.LastDeliveryStatus == nil || *v.LastDeliveryStatus != want[id] || v.LastDeliveryAt == nil || v.LastDeliveryAt.Location() != time.UTC {
+				t.Fatalf("ticket %d delivery = %v %v, want %s", id, v.LastDeliveryStatus, v.LastDeliveryAt, want[id])
+			}
+		}
+	}
+}

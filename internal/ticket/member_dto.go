@@ -78,6 +78,9 @@ type memberTicket struct {
 	EndedAt         *time.Time `json:"ended_at" format:"date-time" extensions:"x-nullable"`
 	NotificationsOn bool       `json:"notifications_on"`
 	AddedByMember   bool       `json:"added_by_member"`
+
+	LastDeliveryStatus *string    `json:"last_delivery_status" enums:"sent,failed" extensions:"x-nullable"`
+	LastDeliveryAt     *time.Time `json:"last_delivery_at" format:"date-time" extensions:"x-nullable"`
 } //@name MemberTicket
 
 type memberTicketPage struct {
@@ -110,6 +113,11 @@ func newMemberTicket(t repo.Ticket, position *int32, fullPhone bool) memberTicke
 		EndedAt:         utc(t.EndedAt),
 		NotificationsOn: t.NotificationsOn,
 		AddedByMember:   t.AddedBy != nil,
+		LastDeliveryAt:  utc(t.LastDeliveryAt),
+	}
+	if t.LastDeliveryStatus.Valid {
+		status := t.LastDeliveryStatus.String
+		m.LastDeliveryStatus = &status
 	}
 	switch t.State {
 	case stateWaiting:
