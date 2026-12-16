@@ -96,7 +96,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
 // @Param			body			body		createQueueRequest	true	"The new queue"
-// @Success		201				{object}	queueResponse
+// @Success		201				{object}	View
 // @Header			201				{string}	Location		"/api/v1/queues/{queueId}"
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
@@ -140,7 +140,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 // @Produce		json,application/problem+json
 // @Security		BearerAuth
 // @Param			queueId	path		int	true	"Queue id"	minimum(1)
-// @Success		200		{object}	queueResponse
+// @Success		200		{object}	View
 // @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		404		{object}	httpx.Problem	"not_found"
 // @Failure		429		{object}	httpx.Problem	"rate_limited"
@@ -172,7 +172,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int					true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
 // @Param			body			body		updateQueueRequest	true	"Fields to change"
-// @Success		200				{object}	queueResponse
+// @Success		200				{object}	View
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -208,7 +208,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	queueResponse
+// @Success		200				{object}	View
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -233,7 +233,7 @@ func (h *Handler) pause(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	queueResponse
+// @Success		200				{object}	View
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -260,7 +260,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int					true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
 // @Param			body			body		closeQueueRequest	true	"What happens to active tickets"
-// @Success		200				{object}	queueResponse
+// @Success		200				{object}	View
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
@@ -297,7 +297,7 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 // @Security		BearerAuth
 // @Param			queueId			path		int		true	"Queue id"									minimum(1)
 // @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
-// @Success		200				{object}	queueResponse
+// @Success		200				{object}	View
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"

@@ -56,7 +56,7 @@ type myAccess struct {
 	Permissions []access.Permission `json:"permissions"`
 } //@name MyAccess
 
-type queueResponse struct {
+type View struct {
 	ID                 int64             `json:"id" minimum:"1" example:"42"`
 	Slug               string            `json:"slug" example:"a1B2c3D4e5F6"`
 	JoinURL            string            `json:"join_url" format:"uri" example:"https://quezen.app/q/a1B2c3D4e5F6"`

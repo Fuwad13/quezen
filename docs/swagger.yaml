@@ -65,6 +65,58 @@ definitions:
     - sms
     - web_push
     type: object
+  Dashboard:
+    properties:
+      channels:
+        $ref: '#/definitions/Channels'
+      counts:
+        $ref: '#/definitions/DashboardCounts'
+      ewt:
+        $ref: '#/definitions/Ewt'
+      queue:
+        $ref: '#/definitions/Queue'
+      server_time:
+        format: date-time
+        type: string
+      service_interval:
+        $ref: '#/definitions/ServiceInterval'
+      tickets:
+        items:
+          $ref: '#/definitions/MemberTicket'
+        type: array
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - channels
+    - counts
+    - ewt
+    - queue
+    - server_time
+    - service_interval
+    - tickets
+    - version
+    type: object
+  DashboardCounts:
+    properties:
+      active:
+        minimum: 0
+        type: integer
+      called:
+        minimum: 0
+        type: integer
+      served_today:
+        minimum: 0
+        type: integer
+      waiting:
+        minimum: 0
+        type: integer
+    required:
+    - active
+    - called
+    - served_today
+    - waiting
+    type: object
   Ewt:
     properties:
       minutes:
@@ -935,6 +987,20 @@ definitions:
     required:
     - checks
     - status
+    type: object
+  ServiceInterval:
+    properties:
+      basis:
+        enum:
+        - history
+        - default
+        type: string
+      seconds:
+        minimum: 0
+        type: integer
+    required:
+    - basis
+    - seconds
     type: object
   TicketCommandResult:
     properties:
@@ -2552,6 +2618,57 @@ paths:
       summary: Close a queue
       tags:
       - queues
+  /queues/{queueId}/dashboard:
+    get:
+      description: |-
+        Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
+        `version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
+        `tickets` lists every active ticket (at most 500): called first, oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Dashboard'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Get a queue's dashboard
+      tags:
+      - tickets
   /queues/{queueId}/invitations:
     get:
       description: |-

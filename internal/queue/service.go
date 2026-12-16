@@ -101,7 +101,7 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 	return http.StatusCreated, view, nil
 }
 
-func (s *Service) Get(ctx context.Context, userID uuid.UUID, queueID int64) (queueResponse, error) {
+func (s *Service) Get(ctx context.Context, userID uuid.UUID, queueID int64) (View, error) {
 	q := repo.New(s.pool)
 	row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
@@ -109,14 +109,14 @@ func (s *Service) Get(ctx context.Context, userID uuid.UUID, queueID int64) (que
 		QueueID:    queueID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return queueResponse{}, queuecmd.Refusal(ctx, q, queueID, userID, access.QueueView)
+		return View{}, queuecmd.Refusal(ctx, q, queueID, userID, access.QueueView)
 	}
 	if err != nil {
-		return queueResponse{}, fmt.Errorf("get queue: %w", err)
+		return View{}, fmt.Errorf("get queue: %w", err)
 	}
 	role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: queueID, UserID: userID})
 	if err != nil {
-		return queueResponse{}, fmt.Errorf("get member role: %w", err)
+		return View{}, fmt.Errorf("get member role: %w", err)
 	}
 	return s.view(ctx, q, row, role)
 }
@@ -272,15 +272,19 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 	})
 }
 
-func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, role access.QueueRole) (queueResponse, error) {
+func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, role access.QueueRole) (View, error) {
+	return NewView(ctx, q, s.appURL, row, role)
+}
+
+func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue, role access.QueueRole) (View, error) {
 	perms, err := q.ListRolePermissions(ctx, role)
 	if err != nil {
-		return queueResponse{}, fmt.Errorf("list permissions: %w", err)
+		return View{}, fmt.Errorf("list permissions: %w", err)
 	}
-	v := queueResponse{
+	v := View{
 		ID:                 row.ID,
 		Slug:               row.Slug,
-		JoinURL:            joinURL(s.appURL, row.Slug),
+		JoinURL:            joinURL(appURL, row.Slug),
 		Name:               row.Name,
 		State:              row.State,
 		NearFrontThreshold: row.NearFrontThreshold,
