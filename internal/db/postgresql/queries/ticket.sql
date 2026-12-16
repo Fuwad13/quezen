@@ -60,10 +60,20 @@ INSERT INTO
         display_name,
         token_hash,
         order_key,
-        user_id
+        user_id,
+        added_by
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, sqlc.narg (user_id))
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        sqlc.narg (user_id),
+        sqlc.narg (added_by)
+    )
 RETURNING
     *;
 
