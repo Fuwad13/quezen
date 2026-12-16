@@ -1,7 +1,9 @@
 package config
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
@@ -162,5 +164,88 @@ func TestGetIntReturnsParseError(t *testing.T) {
 	t.Setenv("TEST_INT", "42")
 	if n, err := GetInt("TEST_INT", 7); err != nil || n != 42 {
 		t.Fatalf("GetInt() = %d, %v", n, err)
+	}
+}
+
+func vapidPair(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, err := key.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, err := key.PublicKey.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(pub), base64.RawURLEncoding.EncodeToString(priv)
+}
+
+func TestLoadVAPID(t *testing.T) {
+	pub, priv := vapidPair(t)
+	otherPub, _ := vapidPair(t)
+	offCurve := make([]byte, 65)
+	offCurve[0] = 4
+	offCurve[64] = 1
+	tests := []struct {
+		name    string
+		pub     string
+		priv    string
+		subject string
+		wantErr string
+		enabled bool
+	}{
+		{"none", "", "", "", "", false},
+		{"valid mailto", pub, priv, "mailto:ops@example.test", "", true},
+		{"valid https", pub, priv, "https://quezen.example.test", "", true},
+		{"padded keys", pub + "=", priv + "=", "mailto:ops@example.test", "", true},
+		{"missing subject", pub, priv, "", "must be set together", false},
+		{"missing private", pub, "", "mailto:ops@example.test", "must be set together", false},
+		{"missing public", "", priv, "mailto:ops@example.test", "must be set together", false},
+		{"only subject", "", "", "mailto:ops@example.test", "must be set together", false},
+		{"bad base64 public", "%%%", priv, "mailto:ops@example.test", "VAPID_PUBLIC_KEY", false},
+		{"short public", base64.RawURLEncoding.EncodeToString(make([]byte, 33)), priv, "mailto:ops@example.test", "VAPID_PUBLIC_KEY", false},
+		{"public off curve", base64.RawURLEncoding.EncodeToString(offCurve), priv, "mailto:ops@example.test", "does not match", false},
+		{"short private", pub, base64.RawURLEncoding.EncodeToString(make([]byte, 16)), "mailto:ops@example.test", "VAPID_PRIVATE_KEY", false},
+		{"zero private", pub, base64.RawURLEncoding.EncodeToString(make([]byte, 32)), "mailto:ops@example.test", "VAPID_PRIVATE_KEY", false},
+		{"swapped keys", priv, pub, "mailto:ops@example.test", "VAPID_PUBLIC_KEY", false},
+		{"mismatched pair", otherPub, priv, "mailto:ops@example.test", "does not match", false},
+		{"http subject", pub, priv, "http://quezen.example.test", "VAPID_SUBJECT", false},
+		{"empty mailto", pub, priv, "mailto:", "VAPID_SUBJECT", false},
+		{"plain subject", pub, priv, "ops@example.test", "VAPID_SUBJECT", false},
+		{"https without host", pub, priv, "https:///path", "VAPID_SUBJECT", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setAuthEnv(t)
+			t.Setenv("VAPID_PUBLIC_KEY", tt.pub)
+			t.Setenv("VAPID_PRIVATE_KEY", tt.priv)
+			t.Setenv("VAPID_SUBJECT", tt.subject)
+			cfg, err := Load()
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("Load() error = %v, want mention of %q", err, tt.wantErr)
+				}
+				if strings.Contains(err.Error(), priv) {
+					t.Fatal("Load() error leaks the private key")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if cfg.VAPID.Enabled() != tt.enabled {
+				t.Fatalf("Enabled() = %v, want %v", cfg.VAPID.Enabled(), tt.enabled)
+			}
+			if tt.enabled && (cfg.VAPID.PublicKey != pub || cfg.VAPID.Subject != tt.subject) {
+				t.Fatalf("VAPID = %q %q", cfg.VAPID.PublicKey, cfg.VAPID.Subject)
+			}
+			if !tt.enabled && cfg.VAPID.PublicKey != "" {
+				t.Fatalf("PublicKey = %q, want empty", cfg.VAPID.PublicKey)
+			}
+		})
 	}
 }

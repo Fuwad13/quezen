@@ -34,6 +34,7 @@ type Querier interface {
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
+	GetChannelSetting(ctx context.Context, arg GetChannelSettingParams) (GetChannelSettingRow, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
@@ -56,6 +57,7 @@ type Querier interface {
 	InvitationEmailIsPending(ctx context.Context, arg InvitationEmailIsPendingParams) (bool, error)
 	InvitationExistsInQueue(ctx context.Context, arg InvitationExistsInQueueParams) (bool, error)
 	ListActiveTickets(ctx context.Context, arg ListActiveTicketsParams) ([]Ticket, error)
+	ListChannelSettings(ctx context.Context, queueID int64) ([]ListChannelSettingsRow, error)
 	ListEndedTickets(ctx context.Context, arg ListEndedTicketsParams) ([]Ticket, error)
 	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
@@ -92,6 +94,7 @@ type Querier interface {
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
+	UpsertWebPushSetting(ctx context.Context, arg UpsertWebPushSettingParams) (UpsertWebPushSettingRow, error)
 }
 
 var _ Querier = (*Queries)(nil)

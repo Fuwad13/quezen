@@ -207,3 +207,18 @@ func TestDashboardAccess(t *testing.T) {
 	e.exec(`UPDATE queue SET deleted_at = now(), state = 'closed' WHERE id = $1`, e.q.ID)
 	e.wantProblem(e.as(e.host, http.MethodGet, path, ""), http.StatusNotFound, "not_found")
 }
+
+func TestDashboardChannels(t *testing.T) {
+	e := newMemberEnv(t)
+	if d := e.dashboard(e.staff); d.Channels.WebPush {
+		t.Fatalf("without web push configured: channels = %+v", d.Channels)
+	}
+	e.svc.WithWebPush(true)
+	if d := e.dashboard(e.staff); !d.Channels.WebPush {
+		t.Fatalf("web push on by default: channels = %+v", d.Channels)
+	}
+	e.exec(`INSERT INTO channel_setting (queue_id, channel, enabled) VALUES ($1, 'web_push', false)`, e.q.ID)
+	if d := e.dashboard(e.staff); d.Channels.WebPush || d.Channels.SMS {
+		t.Fatalf("web push disabled: channels = %+v", d.Channels)
+	}
+}
