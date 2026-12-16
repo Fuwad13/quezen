@@ -17,6 +17,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -56,10 +57,12 @@ func newEnv(t *testing.T) *env {
 	validate := httpx.NewValidator()
 	logger := zap.NewNop().Sugar()
 	queues := queue.NewHandler(queue.NewService(pool, "https://app.example.test"), requireUser, validate, logger)
+	members := member.NewHandler(member.NewService(pool), requireUser, validate, logger)
 	invitations := NewHandler(NewService(pool), requireUser, validate, logger)
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		queues.Routes(r)
+		members.Routes(r)
 		invitations.Routes(r)
 	})
 	return &env{t: t, pool: pool, router: r}
@@ -584,6 +587,10 @@ func TestAcceptInvitation(t *testing.T) {
 	if view.status != http.StatusOK || !strings.Contains(string(view.body), `"role":"manager"`) {
 		t.Errorf("new member view %d %s", view.status, view.body)
 	}
+	members := e.do(http.MethodGet, fmt.Sprintf("/queues/%d/members", q), host.id, "", nil)
+	if members.status != http.StatusOK || !strings.Contains(string(members.body), guest.id.String()) {
+		t.Errorf("members list %d %s", members.status, members.body)
+	}
 	expectProblem(t, "unknown id", accept(e, guest.id, inv.ID+1000, key()), http.StatusNotFound, "not_found")
 	expectProblem(t, "bad id", e.do(http.MethodPost, "/me/invitations/x/accept", guest.id, key(), nil), http.StatusNotFound, "not_found")
 	expectProblem(t, "signed out", accept(e, uuid.Nil, inv.ID, key()), http.StatusUnauthorized, "unauthenticated")
@@ -611,9 +618,9 @@ func TestAcceptRefusals(t *testing.T) {
 	e.lapse(lapsed.ID)
 	expectProblem(t, "lapsed", accept(e, guest.id, lapsed.ID, key()), http.StatusConflict, "invitation_not_pending")
 
-	member := e.invited(host.id, q, guest.email, "staff")
+	joined := e.invited(host.id, q, guest.email, "staff")
 	e.addMember(q, guest.id, access.RoleStaff)
-	expectProblem(t, "already member", accept(e, guest.id, member.ID, key()), http.StatusConflict, "already_member")
+	expectProblem(t, "already member", accept(e, guest.id, joined.ID, key()), http.StatusConflict, "already_member")
 
 	gone := e.queue(host.id)
 	inv := e.invited(host.id, gone, guest.email, "staff")

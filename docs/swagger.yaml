@@ -273,6 +273,58 @@ definitions:
     - ref
     - state
     type: object
+  Member:
+    properties:
+      added_at:
+        format: date-time
+        type: string
+      avatar_url:
+        format: uri
+        type: string
+        x-nullable: true
+      display_name:
+        example: Rahim Uddin
+        type: string
+      email:
+        example: rahim@example.com
+        format: email
+        type: string
+      is_me:
+        type: boolean
+      role:
+        $ref: '#/definitions/QueueRole'
+      user_id:
+        format: uuid
+        type: string
+    required:
+    - added_at
+    - avatar_url
+    - display_name
+    - email
+    - is_me
+    - role
+    - user_id
+    type: object
+  MemberList:
+    properties:
+      members:
+        items:
+          $ref: '#/definitions/Member'
+        type: array
+    required:
+    - members
+    type: object
+  MemberUpdate:
+    properties:
+      role:
+        enum:
+        - manager
+        - staff
+        example: staff
+        type: string
+    required:
+    - role
+    type: object
   Meta:
     properties:
       api_version:
@@ -416,6 +468,7 @@ definitions:
         - invitation_not_pending
         - member_limit
         - invitation_limit
+        - host_role_locked
         - queue_paused
         - queue_closed
         - queue_full
@@ -2170,6 +2223,226 @@ paths:
       summary: Revoke an invitation
       tags:
       - invitations
+  /queues/{queueId}/members:
+    get:
+      description: |-
+        Everyone who works on the queue, with their role: the host first, then the others in the order they were added. `is_me` marks the caller. A queue has at most 20 members, so the list has no paging. Needs `queue.view` (every member).
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MemberList'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List a queue's members
+      tags:
+      - members
+  /queues/{queueId}/members/{userId}:
+    delete:
+      description: |-
+        Removes a manager or staff member from the queue. Removing someone else needs `queue.manage_members` (host only); any manager or staff member may remove themselves to leave the queue. The host cannot be removed or leave: 409 `host_role_locked`; the host deletes the queue instead. Raises the queue's version by one and writes a `member_removed` event. The removed user gets 404 on their next request for the queue.
+        A `userId` that is not a member of the queue answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on the role change; a retry after leaving still replays 204.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: The member's user id
+        format: uuid
+        in: path
+        name: userId
+        required: true
+        type: string
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: Removed
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: host_role_locked
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Remove a member or leave a queue
+      tags:
+      - members
+    patch:
+      consumes:
+      - application/json
+      - application/merge-patch+json
+      description: |-
+        Switches a member between `manager` and `staff`. The host's role cannot change: 409 `host_role_locked`. Sending the member's current role answers 200 and changes nothing. A change raises the queue's version by one and writes a `member_role_changed` event. Answers with the member after the change. Needs `queue.manage_members` (host only).
+        A `userId` that is not a member of the queue answers 404 `not_found`. A `role` other than `manager` or `staff` answers 422 with the field error `{"pointer": "/role", "code": "not_allowed"}`; a missing or null `role` gives `required`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: The member's user id
+        format: uuid
+        in: path
+        name: userId
+        required: true
+        type: string
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The new role
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/MemberUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/Member'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: host_role_locked
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Change a member's role
+      tags:
+      - members
   /queues/{queueId}/pause:
     post:
       description: |-
