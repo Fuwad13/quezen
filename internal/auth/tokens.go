@@ -32,6 +32,7 @@ type accessClaims struct {
 type accessToken struct {
 	UserID    uuid.UUID
 	SessionID int64
+	ExpiresAt time.Time
 }
 
 type Signer struct {
@@ -104,7 +105,7 @@ func (s *Signer) parse(raw string, now time.Time, allowExpired bool) (accessToke
 	if claims.ID == "" {
 		return accessToken{}, ErrUnauthenticated
 	}
-	return accessToken{UserID: userID, SessionID: sessionID}, nil
+	return accessToken{UserID: userID, SessionID: sessionID, ExpiresAt: claims.ExpiresAt.Time}, nil
 }
 
 func (s *Signer) keyFunc(t *jwt.Token) (any, error) {

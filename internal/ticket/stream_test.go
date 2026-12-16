@@ -20,6 +20,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/live"
+	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
@@ -37,6 +38,7 @@ type streamEnv struct {
 	host     *repo.AppUser
 	publics  atomic.Int64
 	snapshot atomic.Int64
+	bases    atomic.Int64
 }
 
 func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
@@ -55,7 +57,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	stopped := make(chan struct{})
 	go func() { live.NewListener(pool.Config().ConnConfig, hub, logger).Run(listenCtx); close(stopped) }()
 
-	s := &streamEnv{sh: NewStreamHandler(svc, hub, logger), stopHub: stopHub}
+	s := &streamEnv{sh: NewStreamHandler(svc, hub, withTestExpiry(fakeAuth(pool, true)), logger), stopHub: stopHub}
 	public, snapshot := s.sh.publicView, s.sh.snapshot
 	s.sh.publicView = func(ctx context.Context, slug string) (publicQueue, error) {
 		s.publics.Add(1)
@@ -65,6 +67,13 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 		s.snapshot.Add(1)
 		return snapshot(ctx, queueID)
 	}
+	base := s.sh.base
+	s.sh.base = func(ctx context.Context, queueID int64) (dashboardBase, error) {
+		s.bases.Add(1)
+		return base(ctx, queueID)
+	}
+	mh := NewMemberHandler(svc, fakeAuth(pool, true), logger)
+	members := member.NewHandler(member.NewService(pool), fakeAuth(pool, true), httpx.NewValidator(), logger)
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))
@@ -72,6 +81,8 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 		r.Group(func(r chi.Router) {
 			h.Routes(r)
 			qh.Routes(r)
+			mh.Routes(r)
+			members.Routes(r)
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.RateLimiterMiddleware(limiter, logger))
@@ -137,9 +148,17 @@ type stream struct {
 
 func (s *streamEnv) get(path string) *http.Response {
 	s.t.Helper()
+	return s.getWith(path, nil)
+}
+
+func (s *streamEnv) getWith(path string, header http.Header) *http.Response {
+	s.t.Helper()
 	req, err := http.NewRequestWithContext(s.t.Context(), http.MethodGet, s.srv.URL+"/api/v1"+path, nil)
 	if err != nil {
 		s.t.Fatal(err)
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	resp, err := s.srv.Client().Do(req)
 	if err != nil {
@@ -151,7 +170,12 @@ func (s *streamEnv) get(path string) *http.Response {
 
 func (s *streamEnv) open(path string) *stream {
 	s.t.Helper()
-	resp := s.get(path)
+	return s.openWith(path, nil)
+}
+
+func (s *streamEnv) openWith(path string, header http.Header) *stream {
+	s.t.Helper()
+	resp := s.getWith(path, header)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		s.t.Fatalf("open %s: status %d, body %s", path, resp.StatusCode, body)

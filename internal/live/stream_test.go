@@ -92,6 +92,7 @@ type harness struct {
 	first  Frame
 	reload ReloadFunc
 	st     Streamer
+	until  time.Time
 }
 
 func newHarness(t *testing.T, timeouts time.Duration) *harness {
@@ -111,7 +112,7 @@ func newHarness(t *testing.T, timeouts time.Duration) *harness {
 	r.Use(httpx.Recoverer(logger))
 	r.Use(httpx.RateLimiterMiddleware(ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1000, time.Minute), logger))
 	r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
-		h.st.Serve(w, r, h.sub, h.done, h.first, func(n int64) (Frame, error) { return h.reload(n) }, func(m Message) any {
+		h.st.ServeUntil(w, r, h.sub, h.done, h.until, h.first, func(n int64) (Frame, error) { return h.reload(n) }, func(m Message) any {
 			out := map[string]any{"type": m.Type, "version": m.Version}
 			if m.View != nil {
 				out["view"] = m.View
@@ -265,6 +266,24 @@ func TestStreamPings(t *testing.T) {
 			t.Fatalf("event = %+v, want ping", e)
 		}
 	}
+}
+
+func TestStreamEndsWhenTheTokenExpires(t *testing.T) {
+	h := newHarness(t, 0)
+	h.until = time.Now().Add(300 * time.Millisecond)
+	s := h.start()
+	h.sub.c <- 4
+	if e, _ := s.next(time.Second); e.Event != TypeView {
+		t.Fatalf("event = %+v, want view", e)
+	}
+	e, _ := s.next(time.Second)
+	if e.Event != TypeEnd || decode(t, e)["end"].(map[string]any)["reason"] != ReasonTokenExpired || decode(t, e)["version"] != 4.0 {
+		t.Fatalf("event = %+v, want end token_expired at 4", e)
+	}
+	if time.Now().Before(h.until) {
+		t.Fatal("ended before the token expired")
+	}
+	expectClosed(t, s)
 }
 
 func TestStreamEndsOnShutdown(t *testing.T) {

@@ -119,7 +119,7 @@ func main() {
 
 	hub := live.NewHub(ctx)
 	go live.NewListener(pool.Config().ConnConfig, hub, logger).Run(ctx)
-	streamHandler := ticket.NewStreamHandler(ticketService, hub, logger)
+	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.mount()
