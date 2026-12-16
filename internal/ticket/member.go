@@ -47,9 +47,9 @@ func (h *MemberHandler) Routes(r chi.Router) {
 // @Tags			tickets
 // @Produce		json,application/problem+json
 // @Security		BearerAuth
-// @Param			queueId	path		int		true	"Queue id"	minimum(1)
+// @Param			queueId	path		int		true	"Queue id"		minimum(1)
 // @Param			status	query		string	false	"Which tickets"	Enums(active, ended)	default(active)
-// @Param			limit	query		int		false	"Page size"	minimum(1)	maximum(200)	default(50)
+// @Param			limit	query		int		false	"Page size"		minimum(1)				maximum(200)	default(50)
 // @Param			cursor	query		string	false	"next_cursor from the previous page"
 // @Success		200		{object}	memberTicketPage
 // @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"

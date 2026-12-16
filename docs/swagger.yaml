@@ -1,5 +1,27 @@
 basePath: /api/v1
 definitions:
+  AcceptedInvitation:
+    properties:
+      queue_id:
+        example: 42
+        minimum: 1
+        type: integer
+      queue_name:
+        type: string
+      role:
+        enum:
+        - manager
+        - staff
+        type: string
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - queue_id
+    - queue_name
+    - role
+    - version
+    type: object
   Channels:
     properties:
       sms:
@@ -57,6 +79,65 @@ definitions:
         type: string
     required:
     - status
+    type: object
+  Invitation:
+    properties:
+      created_at:
+        format: date-time
+        type: string
+      email:
+        format: email
+        type: string
+      expires_at:
+        format: date-time
+        type: string
+      id:
+        example: 7
+        minimum: 1
+        type: integer
+      role:
+        enum:
+        - manager
+        - staff
+        type: string
+      status:
+        enum:
+        - pending
+        - expired
+        type: string
+    required:
+    - created_at
+    - email
+    - expires_at
+    - id
+    - role
+    - status
+    type: object
+  InvitationCreate:
+    properties:
+      email:
+        example: helper@example.com
+        format: email
+        maxLength: 320
+        minLength: 3
+        type: string
+      role:
+        enum:
+        - manager
+        - staff
+        type: string
+    required:
+    - email
+    - role
+    type: object
+  InvitationList:
+    properties:
+      invitations:
+        items:
+          $ref: '#/definitions/Invitation'
+        type: array
+    required:
+    - invitations
     type: object
   JoinRequest:
     properties:
@@ -233,6 +314,82 @@ definitions:
     required:
     - members
     type: object
+  MemberTicket:
+    properties:
+      added_by_member:
+        type: boolean
+      called_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      display_name:
+        example: Rahim
+        type: string
+      ended_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      id:
+        minimum: 1
+        type: integer
+      joined_at:
+        format: date-time
+        type: string
+      notifications_on:
+        type: boolean
+      number:
+        minimum: 1
+        type: integer
+      people_ahead:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      phone:
+        $ref: '#/definitions/PhoneView'
+      position:
+        minimum: 1
+        type: integer
+        x-nullable: true
+      state:
+        enum:
+        - waiting
+        - called
+        - served
+        - no_show
+        - left
+        - removed
+        - cancelled
+        type: string
+    required:
+    - added_by_member
+    - called_at
+    - display_name
+    - ended_at
+    - id
+    - joined_at
+    - notifications_on
+    - number
+    - people_ahead
+    - position
+    - state
+    type: object
+  MemberTicketPage:
+    properties:
+      items:
+        items:
+          $ref: '#/definitions/MemberTicket'
+        type: array
+      next_cursor:
+        type: string
+        x-nullable: true
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - items
+    - next_cursor
+    - version
+    type: object
   MemberUpdate:
     properties:
       role:
@@ -308,6 +465,45 @@ definitions:
     - permissions
     - role
     type: object
+  MyInvitation:
+    properties:
+      created_at:
+        format: date-time
+        type: string
+      expires_at:
+        format: date-time
+        type: string
+      id:
+        example: 7
+        minimum: 1
+        type: integer
+      invited_by_name:
+        type: string
+        x-nullable: true
+      queue_name:
+        type: string
+      role:
+        enum:
+        - manager
+        - staff
+        type: string
+    required:
+    - created_at
+    - expires_at
+    - id
+    - invited_by_name
+    - queue_name
+    - role
+    type: object
+  MyInvitationList:
+    properties:
+      invitations:
+        items:
+          $ref: '#/definitions/MyInvitation'
+        type: array
+    required:
+    - invitations
+    type: object
   Permission:
     enum:
     - queue.view
@@ -326,6 +522,19 @@ definitions:
     - QueueManageChannels
     - TicketOperate
     - TicketViewPhone
+  PhoneView:
+    properties:
+      full:
+        example: "+8801712345678"
+        type: string
+      last3:
+        example: "678"
+        maxLength: 3
+        minLength: 3
+        type: string
+    required:
+    - last3
+    type: object
   Problem:
     properties:
       code:
@@ -343,6 +552,11 @@ definitions:
         - not_found
         - invalid_transition
         - host_queue_limit
+        - already_member
+        - invitation_pending
+        - invitation_not_pending
+        - member_limit
+        - invitation_limit
         - host_role_locked
         - queue_paused
         - queue_closed
@@ -351,6 +565,7 @@ definitions:
         - sms_not_enabled
         - rate_limited
         - queue_busy
+        - nobody_waiting
         - timeout
         - internal_error
         type: string
@@ -658,6 +873,17 @@ definitions:
     required:
     - checks
     - status
+    type: object
+  TicketCommandResult:
+    properties:
+      ticket:
+        $ref: '#/definitions/MemberTicket'
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - ticket
+    - version
     type: object
   TokenRefresh:
     properties:
@@ -1107,6 +1333,193 @@ paths:
       summary: Change the display name
       tags:
       - account
+  /me/invitations:
+    get:
+      description: |-
+        Pending invitations addressed to the caller's account email, the address Google verified when the account was made, matched case-insensitively. Newest first. Expired invitations and those to deleted queues are left out.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MyInvitationList'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List my invitations
+      tags:
+      - invitations
+  /me/invitations/{invitationId}/accept:
+    post:
+      description: |-
+        Makes the caller a member of the queue in the offered role. Only for an invitation addressed to the caller's account email; any other id answers 404 `not_found`, as does an invitation to a deleted queue. Adds the member, raises the queue's `version` by 1 and writes a `member_added` event, in one transaction under the queue lock.
+        409 `invitation_not_pending` when the invitation expired or was revoked, accepted or declined; `already_member` when the caller is already a member; `member_limit` when the queue has 20 members.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Invitation id
+        in: path
+        minimum: 1
+        name: invitationId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/AcceptedInvitation'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invitation_not_pending, already_member, member_limit
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Accept an invitation
+      tags:
+      - invitations
+  /me/invitations/{invitationId}/decline:
+    post:
+      description: |-
+        Turns down an invitation addressed to the caller's account email; any other id answers 404 `not_found`. 409 `invitation_not_pending` when it expired or was revoked, accepted or declined. Writes no queue event.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on accept.
+      parameters:
+      - description: Invitation id
+        in: path
+        minimum: 1
+        name: invitationId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: Declined
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invitation_not_pending
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Decline an invitation
+      tags:
+      - invitations
   /meta:
     get:
       description: |-
@@ -1609,6 +2022,82 @@ paths:
       summary: Edit queue settings
       tags:
       - queues
+  /queues/{queueId}/call-next:
+    post:
+      description: |-
+        Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).
+        Answers the queue's new `version` and the called ticket. Send no body.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/TicketCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: nobody_waiting
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Call the next ticket
+      tags:
+      - tickets
   /queues/{queueId}/close:
     post:
       consumes:
@@ -1692,6 +2181,225 @@ paths:
       summary: Close a queue
       tags:
       - queues
+  /queues/{queueId}/invitations:
+    get:
+      description: |-
+        The queue's pending invitations, newest first, at most 20 live ones. An invitation past its expiry stays in the list with `status` `expired` until the host revokes it or creates another invitation. Accepted, declined and revoked invitations are not listed. Needs `queue.manage_members` (host only); other members get 403 `forbidden`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/InvitationList'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List a queue's invitations
+      tags:
+      - invitations
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Invites an email address as `manager` or `staff`. The invitation expires 7 days after it is made. No email is sent: the host tells the person, who signs in with Google using that address and accepts it from `GET /me/invitations`. The answer is the same whether or not an account exists for the address. Creating an invitation writes no queue event and leaves the queue's `version` unchanged. Needs `queue.manage_members` (host only).
+        The email is matched case-insensitively. 409 `already_member` when a member of the queue has that email, `invitation_pending` when it already has a pending invitation (revoke it first to change the role), `member_limit` when the queue has 20 members (host included), and `invitation_limit` when it has 20 pending invitations. Invitations past their expiry do not count and are stored as `expired` by this call.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: Who to invite and as what
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/InvitationCreate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "201":
+          description: Created
+          headers:
+            Location:
+              description: /api/v1/queues/{queueId}/invitations/{invitationId}
+              type: string
+          schema:
+            $ref: '#/definitions/Invitation'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: already_member, invitation_pending, member_limit, invitation_limit
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Invite someone to a queue
+      tags:
+      - invitations
+  /queues/{queueId}/invitations/{invitationId}:
+    delete:
+      description: |-
+        Withdraws a pending invitation, including one past its expiry, which removes it from the list. An invitation that was already accepted, declined or revoked answers 409 `invitation_not_pending`; an id that is not an invitation of this queue answers 404 `not_found`. Writes no queue event and leaves the queue's `version` unchanged. Needs `queue.manage_members` (host only).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Invitation id
+        in: path
+        minimum: 1
+        name: invitationId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "204":
+          description: Revoked
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invitation_not_pending
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Revoke an invitation
+      tags:
+      - invitations
   /queues/{queueId}/members:
     get:
       description: |-
@@ -2137,6 +2845,218 @@ paths:
       summary: Resume a queue
       tags:
       - queues
+  /queues/{queueId}/tickets:
+    get:
+      description: |-
+        The line as members see it, page by page. `status=active` (the default) lists called tickets first, oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.
+        `position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called ticket has 0 ahead and no position; a finished ticket has neither. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).
+        Page with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - default: active
+        description: Which tickets
+        enum:
+        - active
+        - ended
+        in: query
+        name: status
+        type: string
+      - default: 50
+        description: Page size
+        in: query
+        maximum: 200
+        minimum: 1
+        name: limit
+        type: integer
+      - description: next_cursor from the previous page
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MemberTicketPage'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: 'validation_failed: status unknown, limit out of range, or
+            cursor not from this list'
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List a queue's tickets
+      tags:
+      - tickets
+  /queues/{queueId}/tickets/{ticketId}:
+    get:
+      description: |-
+        One ticket of the queue, as in the ticket list. Needs `queue.view` (every member), so this route never answers 403. A ticket of another queue, an unknown ticket, or a queue the caller is not a member of answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Ticket id
+        in: path
+        minimum: 1
+        name: ticketId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/MemberTicket'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Get a ticket as a member
+      tags:
+      - tickets
+  /queues/{queueId}/tickets/{ticketId}/call:
+    post:
+      description: |-
+        Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+        Answers the queue's new `version` and the called ticket. Send no body.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Ticket id
+        in: path
+        minimum: 1
+        name: ticketId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/TicketCommandResult'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Call a chosen ticket
+      tags:
+      - tickets
   /ready:
     get:
       description: Pings PostgreSQL, and Redis when enabled. Each check is `ok` or
