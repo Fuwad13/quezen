@@ -27,10 +27,11 @@ const (
 	ticketWaiting = "waiting"
 	ticketCalled  = "called"
 
-	workerBatch      = 20
-	workerLease      = 60 * time.Second
-	workerPoll       = 2 * time.Second
-	workerJobTimeout = 30 * time.Second
+	workerBatch       = 20
+	workerLease       = 60 * time.Second
+	workerPoll        = 2 * time.Second
+	workerSendTimeout = 20 * time.Second
+	workerDBTimeout   = 5 * time.Second
 )
 
 var retryDelays = []time.Duration{10 * time.Second, 40 * time.Second, 160 * time.Second}
@@ -47,17 +48,23 @@ type jobParams struct {
 }
 
 type Worker struct {
-	pool     *pgxpool.Pool
-	channels map[string]Channel
-	logger   *zap.SugaredLogger
-	wake     chan struct{}
+	pool        *pgxpool.Pool
+	channels    map[string]Channel
+	logger      *zap.SugaredLogger
+	wake        chan struct{}
+	sendTimeout time.Duration
 }
 
 func NewWorker(pool *pgxpool.Pool, logger *zap.SugaredLogger, channels ...Channel) *Worker {
-	w := &Worker{pool: pool, channels: make(map[string]Channel, len(channels)), logger: logger, wake: make(chan struct{}, 1)}
+	w := &Worker{pool: pool, channels: make(map[string]Channel, len(channels)), logger: logger, wake: make(chan struct{}, 1), sendTimeout: workerSendTimeout}
 	for _, c := range channels {
 		w.channels[c.Name()] = c
 	}
+	return w
+}
+
+func (w *Worker) WithSendTimeout(d time.Duration) *Worker {
+	w.sendTimeout = d
 	return w
 }
 
@@ -126,9 +133,7 @@ func (w *Worker) RunDue(ctx context.Context) (int, error) {
 	var wg sync.WaitGroup
 	for _, j := range jobs {
 		wg.Go(func() {
-			jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), workerJobTimeout)
-			defer cancel()
-			if err := w.process(jctx, j); err != nil && !errors.Is(err, errLeaseLost) {
+			if err := w.process(context.WithoutCancel(ctx), j); err != nil && !errors.Is(err, errLeaseLost) {
 				w.logger.Errorw("notification job failed", "job_id", j.ID, "ticket_id", j.TicketID, "trigger", j.Trigger, "error", err)
 			}
 		})
@@ -147,7 +152,9 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	if err := json.Unmarshal(j.Params, &p); err != nil {
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "invalid_params"})
 	}
-	t, err := q.GetSendTarget(ctx, repo.GetSendTargetParams{Channel: j.Channel, TicketID: j.TicketID})
+	dctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
+	t, err := q.GetSendTarget(dctx, repo.GetSendTargetParams{Channel: j.Channel, TicketID: j.TicketID})
+	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w.stale(ctx, q, j)
 	}
@@ -162,7 +169,9 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 		w.logger.Errorw("render notification", "job_id", j.ID, "trigger", j.Trigger, "error", err)
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"})
 	}
-	res, err := ch.Send(ctx, Delivery{TicketID: j.TicketID, TicketRef: ticketRef(t.TokenHash), Trigger: j.Trigger, Message: msg})
+	sctx, cancel := context.WithTimeout(ctx, w.sendTimeout)
+	res, err := ch.Send(sctx, Delivery{TicketID: j.TicketID, TicketRef: ticketRef(t.TokenHash), Trigger: j.Trigger, Message: msg})
+	cancel()
 	if errors.Is(err, ErrNoTarget) {
 		return w.stale(ctx, q, j)
 	}
@@ -204,6 +213,8 @@ func ticketRef(tokenHash []byte) string {
 }
 
 func (w *Worker) stale(ctx context.Context, q *repo.Queries, j repo.ClaimNotificationJobsRow) error {
+	ctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
+	defer cancel()
 	n, err := q.MarkNotificationJobStale(ctx, repo.MarkNotificationJobStaleParams{ID: j.ID, LeaseUntil: j.LeaseUntil})
 	if err != nil {
 		return fmt.Errorf("mark job stale: %w", err)
@@ -215,6 +226,8 @@ func (w *Worker) stale(ctx context.Context, q *repo.Queries, j repo.ClaimNotific
 }
 
 func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, res Result) error {
+	ctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
+	defer cancel()
 	attempt := j.Attempts + 1
 	code := pgtype.Text{String: res.ErrorCode, Valid: res.ErrorCode != ""}
 	insertAttempt := func(q *repo.Queries) error {

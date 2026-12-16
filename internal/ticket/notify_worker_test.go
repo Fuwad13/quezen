@@ -613,3 +613,29 @@ func TestWorkerRunStopsOnCancel(t *testing.T) {
 		t.Fatal("job not recorded before stop")
 	}
 }
+
+type hangingChannel struct{}
+
+func (hangingChannel) Name() string {
+	return notify.ChannelWebPush
+}
+
+func (hangingChannel) Send(ctx context.Context, _ notify.Delivery) (notify.Result, error) {
+	<-ctx.Done()
+	return notify.Result{Outcome: notify.OutcomeTransient, ErrorCode: "network_error"}, nil
+}
+
+func TestWorkerRecordsAfterASlowSend(t *testing.T) {
+	e := newMemberEnvWith(t, true)
+	tokens := e.waiting(1)
+	id := e.ticketID(tokens[0])
+	e.subscribe(tokens[0], 1)
+	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), hangingChannel{}).WithSendTimeout(100 * time.Millisecond)
+	e.runWorker(w)
+	if j := e.workerJob(id, notify.TriggerJoined); j.Status != "pending" || j.Attempts != 1 || j.Code == nil || *j.Code != "network_error" {
+		t.Fatalf("job = %+v", j)
+	}
+	if a := e.attempts(id, notify.TriggerJoined); len(a) != 1 || a[0] != "transient:network_error:" {
+		t.Fatalf("attempts = %v", a)
+	}
+}
