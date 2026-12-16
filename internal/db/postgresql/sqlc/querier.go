@@ -97,6 +97,7 @@ type Querier interface {
 	SetLockTimeout(ctx context.Context) error
 	SetQueueMemberRole(ctx context.Context, arg SetQueueMemberRoleParams) error
 	SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error)
+	SetTicketNotifications(ctx context.Context, arg SetTicketNotificationsParams) (Ticket, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 	TouchAuthSession(ctx context.Context, id int64) error

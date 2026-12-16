@@ -45,6 +45,7 @@ func (h *Handler) Routes(r chi.Router) {
 		).Post("/tickets", h.join)
 	})
 	r.Get("/tickets/{ticketToken}", h.ticket)
+	r.Patch("/tickets/{ticketToken}", h.setNotifications)
 	r.Post("/tickets/{ticketToken}/leave", h.leave)
 	h.meRoutes(r)
 }
