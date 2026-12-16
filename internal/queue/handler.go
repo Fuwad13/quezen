@@ -38,6 +38,7 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/", h.create)
 		r.Route("/{queueId}", func(r chi.Router) {
 			r.Get("/", h.get)
+			r.Get("/qr", h.qr)
 			r.Patch("/", h.update)
 			r.Delete("/", h.delete)
 			r.Post("/pause", h.pause)

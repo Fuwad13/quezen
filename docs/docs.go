@@ -3129,6 +3129,106 @@ const docTemplate = `{
                 }
             }
         },
+        "/queues/{queueId}/qr": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The QR code of the queue's ` + "`" + `join_url` + "`" + ` as an image file to print or share. ` + "`" + `format` + "`" + ` is ` + "`" + `png` + "`" + ` (default, about 512 px square) or ` + "`" + `svg` + "`" + `; anything else answers 422 ` + "`" + `validation_failed` + "`" + ` with the pointer ` + "`" + `/format` + "`" + `. The body is the image itself, sent as an attachment named ` + "`" + `quezen-\u003cslug\u003e.png` + "`" + ` or ` + "`" + `quezen-\u003cslug\u003e.svg` + "`" + ` (see ` + "`" + `Content-Disposition` + "`" + `). Errors are ` + "`" + `application/problem+json` + "`" + `.\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. Every role can view a queue, so this route never answers 403. Needs ` + "`" + `queue.view` + "`" + ` (every member). The response depends on the caller, so it is never cached (` + "`" + `Cache-Control: no-store` + "`" + `).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token. It only reads, so it needs no ` + "`" + `Idempotency-Key` + "`" + `.",
+                "produces": [
+                    "image/png",
+                    "image/svg+xml",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Download the queue's QR code",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "png",
+                            "svg"
+                        ],
+                        "type": "string",
+                        "default": "png",
+                        "description": "Image format",
+                        "name": "format",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        },
+                        "headers": {
+                            "Cache-Control": {
+                                "type": "string",
+                                "description": "no-store"
+                            },
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "attachment; filename=quezen-\u003cslug\u003e.png or .svg"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed: format is not png or svg",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/reopen": {
             "post": {
                 "security": [

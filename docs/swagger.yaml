@@ -3270,6 +3270,76 @@ paths:
       summary: Pause a queue
       tags:
       - queues
+  /queues/{queueId}/qr:
+    get:
+      description: |-
+        The QR code of the queue's `join_url` as an image file to print or share. `format` is `png` (default, about 512 px square) or `svg`; anything else answers 422 `validation_failed` with the pointer `/format`. The body is the image itself, sent as an attachment named `quezen-<slug>.png` or `quezen-<slug>.svg` (see `Content-Disposition`). Errors are `application/problem+json`.
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403. Needs `queue.view` (every member). The response depends on the caller, so it is never cached (`Cache-Control: no-store`).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token. It only reads, so it needs no `Idempotency-Key`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - default: png
+        description: Image format
+        enum:
+        - png
+        - svg
+        in: query
+        name: format
+        type: string
+      produces:
+      - image/png
+      - image/svg+xml
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              description: no-store
+              type: string
+            Content-Disposition:
+              description: attachment; filename=quezen-<slug>.png or .svg
+              type: string
+          schema:
+            type: file
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: 'validation_failed: format is not png or svg'
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Download the queue's QR code
+      tags:
+      - queues
   /queues/{queueId}/reopen:
     post:
       description: |-
