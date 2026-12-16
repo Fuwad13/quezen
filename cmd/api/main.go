@@ -101,15 +101,16 @@ func main() {
 
 	validate := httpx.NewValidator()
 	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()), authHandler.RequireUser, validate, logger)
+	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret)
 	ticketHandler := ticket.NewHandler(
-		ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret),
+		ticketService,
 		logger,
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
 	)
 	memberHandler := member.NewHandler(member.NewService(pool), authHandler.RequireUser, validate, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion), memberHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion), memberHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

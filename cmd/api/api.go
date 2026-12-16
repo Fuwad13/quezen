@@ -37,18 +37,19 @@ const (
 )
 
 type application struct {
-	cfg         *config.Config
-	mux         http.Handler
-	logger      *zap.SugaredLogger
-	db          *pgxpool.Pool
-	cache       cache.CacheClient
-	validate    *validator.Validate
-	auth        *auth.Handler
-	queues      *queue.Handler
-	tickets     *ticket.Handler
-	meta        *meta.Handler
-	members     *member.Handler
-	rateLimiter ratelimiter.RateLimiter
+	cfg           *config.Config
+	mux           http.Handler
+	logger        *zap.SugaredLogger
+	db            *pgxpool.Pool
+	cache         cache.CacheClient
+	validate      *validator.Validate
+	auth          *auth.Handler
+	queues        *queue.Handler
+	tickets       *ticket.Handler
+	meta          *meta.Handler
+	members       *member.Handler
+	memberTickets *ticket.MemberHandler
+	rateLimiter   ratelimiter.RateLimiter
 }
 
 func newApplication(
@@ -62,20 +63,22 @@ func newApplication(
 	ticketHandler *ticket.Handler,
 	metaHandler *meta.Handler,
 	memberHandler *member.Handler,
+	memberTicketHandler *ticket.MemberHandler,
 	rateLimiter ratelimiter.RateLimiter,
 ) *application {
 	return &application{
-		cfg:         cfg,
-		logger:      logger,
-		db:          db,
-		cache:       cacheClient,
-		validate:    validate,
-		auth:        authHandler,
-		queues:      queueHandler,
-		tickets:     ticketHandler,
-		meta:        metaHandler,
-		members:     memberHandler,
-		rateLimiter: rateLimiter,
+		cfg:           cfg,
+		logger:        logger,
+		db:            db,
+		cache:         cacheClient,
+		validate:      validate,
+		auth:          authHandler,
+		queues:        queueHandler,
+		tickets:       ticketHandler,
+		meta:          metaHandler,
+		members:       memberHandler,
+		memberTickets: memberTicketHandler,
+		rateLimiter:   rateLimiter,
 	}
 }
 
@@ -126,6 +129,9 @@ func (app *application) mount() {
 				}
 				if app.members != nil {
 					app.members.Routes(r)
+				}
+				if app.memberTickets != nil {
+					app.memberTickets.Routes(r)
 				}
 			})
 		})
