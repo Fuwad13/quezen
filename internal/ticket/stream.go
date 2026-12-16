@@ -40,6 +40,7 @@ type joinerSnapshot struct {
 	deleted  bool
 	at       time.Time
 	interval time.Duration
+	channels channels
 	tickets  map[int64]repo.Ticket
 	ahead    map[int64]int32
 }
@@ -108,6 +109,9 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 			snap.deleted = true
 			return nil
 		}
+		if snap.channels, err = s.queueChannels(ctx, q, row); err != nil {
+			return err
+		}
 		tickets, err := q.ListStreamTickets(ctx, queueID)
 		if err != nil {
 			return fmt.Errorf("list active tickets: %w", err)
@@ -135,7 +139,7 @@ func (snap joinerSnapshot) view(ticketID int64) (joinerTicket, bool) {
 	if !ok {
 		return joinerTicket{}, false
 	}
-	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.at), true
+	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.channels, snap.at), true
 }
 
 func ticketEnded(state string) bool {

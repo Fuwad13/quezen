@@ -4,15 +4,14 @@ import (
 	"net/http"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/invitation"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
 )
 
 const (
-	membersPerQueue            = 20
-	pendingInvitationsPerQueue = 20
-	retentionDays              = 7
+	retentionDays = 7
 
 	cacheControl = "public, max-age=300"
 )
@@ -21,18 +20,23 @@ type Handler struct {
 	body metaResponse
 }
 
-func NewHandler(apiVersion string) *Handler {
-	return &Handler{body: metaResponse{
+func NewHandler(apiVersion, webPushPublicKey string) *Handler {
+	body := metaResponse{
 		APIVersion: apiVersion,
 		Channels:   []string{},
 		Limits: metaLimits{
 			QueuesPerHost:              queue.MaxHostedQueues,
-			MembersPerQueue:            membersPerQueue,
-			PendingInvitationsPerQueue: pendingInvitationsPerQueue,
+			MembersPerQueue:            invitation.MaxMembers,
+			PendingInvitationsPerQueue: invitation.MaxPendingInvitations,
 			ActiveTicketsPerQueue:      queuecmd.MaxActiveTickets,
 			RetentionDays:              retentionDays,
 		},
-	}}
+	}
+	if webPushPublicKey != "" {
+		body.WebPushPublicKey = &webPushPublicKey
+		body.Channels = []string{"web_push"}
+	}
+	return &Handler{body: body}
 }
 
 func (h *Handler) Routes(r chi.Router) {
@@ -40,7 +44,8 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 // @Summary		Instance configuration
-// @Description	What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.
+// @Description	What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.
+// @Description	`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.
 // @Description	May be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.
 // @Tags			meta
 // @Produce		json,application/problem+json

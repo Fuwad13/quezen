@@ -44,7 +44,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
-	svc := NewService(pool, testAppURL+"/", testSecret())
+	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(true)
 	unlimited := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute)
 	h := NewHandler(svc, logger, unlimited, unlimited).WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	qh := queue.NewHandler(queue.NewService(pool, testAppURL), fakeAuth(pool, true), httpx.NewValidator(), logger)
@@ -388,12 +388,18 @@ func TestTicketStreamMatchesGetAndEnds(t *testing.T) {
 		streams[i] = s.open("/tickets/" + token + "/stream")
 		snap := joinerOf(t, streams[i].expect(live.TypeSnapshot))
 		sameTicket(t, *snap.View, s.view(token))
+		if !snap.View.Queue.Channels.WebPush {
+			t.Fatal("snapshot does not report web push")
+		}
 	}
 
 	s.joined(row.Slug, "Late")
 	for i, token := range tokens {
 		v := joinerOf(t, streams[i].expect(live.TypeView))
 		sameTicket(t, *v.View, s.view(token))
+		if !v.View.Queue.Channels.WebPush {
+			t.Fatal("rebuilt view does not report web push")
+		}
 	}
 	if p := s.view(tokens[4]).Ticket.Position; p == nil || *p != 4 {
 		t.Fatalf("last position = %v, want 4", p)

@@ -1,12 +1,18 @@
 package config
 
 import (
+	"bytes"
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"net/mail"
 	"net/netip"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -14,6 +20,8 @@ const (
 	signInCookieKeyLen = 32
 	ticketSecretLen    = 32
 	minProxySecretLen  = 32
+	vapidPublicKeyLen  = 65
+	vapidPrivateKeyLen = 32
 )
 
 type Config struct {
@@ -24,6 +32,7 @@ type Config struct {
 	Ticket      TicketConfig
 	RateLimiter RateLimiterConfig
 	Redis       RedisConfig
+	VAPID       VAPIDConfig
 }
 
 type AppConfig struct {
@@ -72,6 +81,16 @@ type RateLimiterConfig struct {
 type RedisConfig struct {
 	Enabled bool
 	DSN     string
+}
+
+type VAPIDConfig struct {
+	PublicKey  string
+	PrivateKey *ecdsa.PrivateKey
+	Subject    string
+}
+
+func (c VAPIDConfig) Enabled() bool {
+	return c.PrivateKey != nil
 }
 
 func read[T any](errs *[]error, key string, fallback T, get func(string, T) (T, error)) T {
@@ -128,6 +147,12 @@ func Load() (*Config, error) {
 			DSN:     GetString("REDIS_DSN", "redis://default:pass@localhost:6379/0?protocol=3"),
 		},
 	}
+
+	vapid, err := parseVAPID(GetString("VAPID_PUBLIC_KEY", ""), GetString("VAPID_PRIVATE_KEY", ""), GetString("VAPID_SUBJECT", ""))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.VAPID = vapid
 
 	if err := errors.Join(append(errs, cfg.Validate())...); err != nil {
 		return nil, err
@@ -234,4 +259,52 @@ func getEd25519Key(key string, fallback ed25519.PrivateKey) (ed25519.PrivateKey,
 		return fallback, errors.New("not an Ed25519 key")
 	}
 	return pk, nil
+}
+
+func parseVAPID(public, private, subject string) (VAPIDConfig, error) {
+	if public == "" && private == "" && subject == "" {
+		return VAPIDConfig{}, nil
+	}
+	if public == "" || private == "" || subject == "" {
+		return VAPIDConfig{}, errors.New("VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT must be set together")
+	}
+	pub, err := decodeBase64URL(public)
+	if err != nil || len(pub) != vapidPublicKeyLen {
+		return VAPIDConfig{}, fmt.Errorf("VAPID_PUBLIC_KEY must be an uncompressed P-256 public key (%d bytes), base64url encoded", vapidPublicKeyLen)
+	}
+	raw, err := decodeBase64URL(private)
+	var key *ecdsa.PrivateKey
+	if err == nil && len(raw) == vapidPrivateKeyLen {
+		key, err = ecdsa.ParseRawPrivateKey(elliptic.P256(), raw)
+	}
+	if err != nil || len(raw) != vapidPrivateKeyLen {
+		return VAPIDConfig{}, fmt.Errorf("VAPID_PRIVATE_KEY must be a P-256 private key (%d bytes), base64url encoded", vapidPrivateKeyLen)
+	}
+	own, err := key.PublicKey.Bytes()
+	if err != nil || !bytes.Equal(own, pub) {
+		return VAPIDConfig{}, errors.New("VAPID_PRIVATE_KEY does not match VAPID_PUBLIC_KEY")
+	}
+	if !validVAPIDSubject(subject) {
+		return VAPIDConfig{}, errors.New("VAPID_SUBJECT must be a mailto: address or an https URL")
+	}
+	return VAPIDConfig{PublicKey: base64.RawURLEncoding.EncodeToString(pub), PrivateKey: key, Subject: subject}, nil
+}
+
+func decodeBase64URL(s string) ([]byte, error) {
+	return base64.RawURLEncoding.DecodeString(strings.TrimRight(s, "="))
+}
+
+func validVAPIDSubject(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "mailto":
+		_, err := mail.ParseAddress(u.Opaque)
+		return err == nil && u.Opaque != "" && !strings.ContainsAny(u.Opaque, "<> ")
+	case "https":
+		return u.Host != "" && u.User == nil
+	}
+	return false
 }

@@ -8,6 +8,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/channel"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
@@ -103,7 +104,7 @@ func main() {
 
 	validate := httpx.NewValidator()
 	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()), authHandler.RequireUser, validate, logger)
-	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret)
+	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled())
 	ticketHandler := ticket.NewHandler(
 		ticketService,
 		logger,
@@ -114,11 +115,13 @@ func main() {
 
 	invitationHandler := invitation.NewHandler(invitation.NewService(pool), authHandler.RequireUser, validate, logger)
 
+	channelHandler := channel.NewHandler(channel.NewService(pool, cfg.VAPID.Enabled()), authHandler.RequireUser, validate, logger)
+
 	hub := live.NewHub(ctx)
 	go live.NewListener(pool.Config().ConnConfig, hub, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), streamHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

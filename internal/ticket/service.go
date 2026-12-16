@@ -24,10 +24,11 @@ const (
 )
 
 type Service struct {
-	pool   *pgxpool.Pool
-	appURL string
-	secret []byte
-	now    func() time.Time
+	pool    *pgxpool.Pool
+	appURL  string
+	secret  []byte
+	now     func() time.Time
+	webPush bool
 }
 
 func NewService(pool *pgxpool.Pool, appURL string, secret []byte) *Service {
@@ -49,13 +50,17 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return err
 		}
+		chans, err := s.queueChannels(ctx, q, row)
+		if err != nil {
+			return err
+		}
 		view = publicQueue{
 			Version:         row.Version,
 			Slug:            row.Slug,
 			Name:            row.Name,
 			State:           row.State,
 			WaitingCount:    counts.Waiting,
-			Channels:        channels{},
+			Channels:        chans,
 			PhoneVisibility: phoneMasked,
 		}
 		if row.Description.Valid {

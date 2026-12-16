@@ -11,7 +11,7 @@ import (
 
 func TestMeta(t *testing.T) {
 	r := chi.NewRouter()
-	NewHandler("1.2.3").Routes(r)
+	NewHandler("1.2.3", "").Routes(r)
 
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/meta", nil))
@@ -42,5 +42,26 @@ func TestMeta(t *testing.T) {
 		if got, ok := body[k]; !ok || string(got) != v {
 			t.Errorf("%s = %s, want %s", k, got, v)
 		}
+	}
+}
+
+func TestMetaWithWebPush(t *testing.T) {
+	r := chi.NewRouter()
+	NewHandler("1.2.3", "BPublicKey_x").Routes(r)
+
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/meta", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(body["web_push_public_key"]); got != `"BPublicKey_x"` {
+		t.Errorf("web_push_public_key = %s", got)
+	}
+	if got := string(body["channels"]); got != `["web_push"]` {
+		t.Errorf("channels = %s", got)
 	}
 }
