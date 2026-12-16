@@ -231,6 +231,8 @@ func (h *Handler) meRoutes(r chi.Router) {
 		r.Get("/{ticketRef}", h.myTicket)
 		r.Patch("/{ticketRef}", h.setMyNotifications)
 		r.Post("/{ticketRef}/leave", h.leaveMine)
+		r.Post("/{ticketRef}/push-subscriptions", h.subscribeMyPush)
+		r.Delete("/{ticketRef}/push-subscriptions/{subscriptionId}", h.unsubscribeMyPush)
 	})
 }
 
