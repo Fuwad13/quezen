@@ -197,11 +197,39 @@ func (s *Service) LeaveMine(ctx context.Context, userID uuid.UUID, ref string) (
 	})
 }
 
+func (s *Service) SetMyNotifications(ctx context.Context, userID uuid.UUID, ref string, on bool) (queuecmd.Response, error) {
+	prefix, ok := parseRef(ref)
+	if !ok {
+		return queuecmd.Response{}, errTicketNotFound
+	}
+	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+		row, err := q.LockQueueByUserTicketRef(ctx, repo.LockQueueByUserTicketRefParams{UserID: &userID, Ref: prefix})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errTicketNotFound
+		}
+		if err != nil {
+			return 0, nil, fmt.Errorf("lock queue: %w", err)
+		}
+		if row.DeletedAt != nil {
+			return 0, nil, errQueueDeleted
+		}
+		t, err := q.LockUserTicketByRef(ctx, repo.LockUserTicketByRefParams{UserID: &userID, Ref: prefix})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, errTicketNotFound
+		}
+		if err != nil {
+			return 0, nil, fmt.Errorf("lock ticket: %w", err)
+		}
+		return s.setNotificationsLocked(ctx, q, row, t, on)
+	})
+}
+
 func (h *Handler) meRoutes(r chi.Router) {
 	r.Route("/me/tickets", func(r chi.Router) {
 		r.Use(middlewareOr(h.requireUser))
 		r.Get("/", h.myTickets)
 		r.Get("/{ticketRef}", h.myTicket)
+		r.Patch("/{ticketRef}", h.setMyNotifications)
 		r.Post("/{ticketRef}/leave", h.leaveMine)
 		r.Post("/{ticketRef}/push-subscriptions", h.subscribeMyPush)
 		r.Delete("/{ticketRef}/push-subscriptions/{subscriptionId}", h.unsubscribeMyPush)
@@ -297,5 +325,47 @@ func (h *Handler) leaveMine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := h.svc.LeaveMine(r.Context(), userID, chi.URLParam(r, "ticketRef"))
+	queuecmd.Respond(w, r, h.logger, resp, err)
+}
+
+// @Summary		Turn notifications on or off for one of my tickets
+// @Description	Sets whether one of the signed-in user's tickets gets notifications, with the same rules as `PATCH /tickets/{ticketToken}`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
+// @Description	Send `{"notifications_on": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{"pointer": "", "code": "no_fields"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`. Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.
+// @Description	Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+// @Tags			my-tickets
+// @Accept			json
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			ticketRef	path		string						true	"The ticket's public ref"	minLength(22)	maxLength(22)
+// @Param			body		body		updateNotificationsRequest	true	"The new setting"
+// @Success		200			{object}	joinerTicket				"The ticket with the new setting"
+// @Failure		400			{object}	httpx.Problem				"malformed_request"
+// @Failure		401			{object}	httpx.Problem				"unauthenticated, token_expired or account_disabled"
+// @Failure		403			{object}	httpx.Problem				"origin_mismatch"
+// @Failure		404			{object}	httpx.Problem				"not_found"
+// @Failure		409			{object}	httpx.Problem				"invalid_transition (with current_state)"
+// @Failure		410			{object}	httpx.Problem				"queue_deleted"
+// @Failure		422			{object}	httpx.Problem				"validation_failed"
+// @Failure		429			{object}	httpx.Problem				"rate_limited"
+// @Header			429			{integer}	Retry-After					"Seconds to wait before retrying"
+// @Failure		500			{object}	httpx.Problem				"internal_error"
+// @Failure		503			{object}	httpx.Problem				"queue_busy (retry), timeout"
+// @Header			503			{integer}	Retry-After					"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/me/tickets/{ticketRef} [patch]
+func (h *Handler) setMyNotifications(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.principal(w, r)
+	if !ok {
+		return
+	}
+	var req updateNotificationsRequest
+	if !httpx.ReadBody(w, r, &req) {
+		return
+	}
+	on, bad := checkNotifications(req)
+	if bad != nil {
+		queuecmd.WriteError(w, r, h.logger, bad)
+		return
+	}
+	resp, err := h.svc.SetMyNotifications(r.Context(), userID, chi.URLParam(r, "ticketRef"), on)
 	queuecmd.Respond(w, r, h.logger, resp, err)
 }
