@@ -2257,6 +2257,124 @@
                 }
             }
         },
+        "/queues/{queueId}/events/{version}/undo": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Reverses one of the last ticket actions: `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position and call time it had before; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Undo a ticket action",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue version of the event to undo",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/TicketCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "undo_not_allowed, undo_expired",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/invitations": {
             "get": {
                 "security": [
@@ -4386,6 +4504,7 @@
                 "server_time",
                 "service_interval",
                 "tickets",
+                "undo",
                 "version"
             ],
             "properties": {
@@ -4413,6 +4532,14 @@
                     "items": {
                         "$ref": "#/definitions/MemberTicket"
                     }
+                },
+                "undo": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/UndoInfo"
+                        }
+                    ],
+                    "x-nullable": true
                 },
                 "version": {
                     "type": "integer",
@@ -5196,6 +5323,8 @@
                         "queue_busy",
                         "nobody_waiting",
                         "already_last",
+                        "undo_not_allowed",
+                        "undo_expired",
                         "timeout",
                         "internal_error"
                     ]
@@ -5635,6 +5764,9 @@
                 "ticket": {
                     "$ref": "#/definitions/MemberTicket"
                 },
+                "undo": {
+                    "$ref": "#/definitions/UndoInfo"
+                },
                 "version": {
                     "type": "integer",
                     "minimum": 1
@@ -5655,6 +5787,38 @@
                 "session_expires_at": {
                     "type": "string",
                     "format": "date-time"
+                }
+            }
+        },
+        "UndoInfo": {
+            "type": "object",
+            "required": [
+                "action",
+                "expires_at",
+                "ticket_id",
+                "version"
+            ],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "ticket_served",
+                        "ticket_skipped",
+                        "ticket_removed",
+                        "ticket_moved_back"
+                    ]
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "ticket_id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
                 }
             }
         },
