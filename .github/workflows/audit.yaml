@@ -48,6 +48,14 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
+      - name: Install sqlc
+        run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+
+      - name: Check generated SQL code is up to date
+        run: |
+          make gen-sql
+          git diff --exit-code
+
       - name: Install swag
         run: go install github.com/swaggo/swag/cmd/swag@v1.16.6
 
