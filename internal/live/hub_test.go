@@ -142,12 +142,12 @@ func TestGroupSharesOneCall(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i], _ = g.Do(1, func() (int, error) {
+			results[i], _ = g.Do(1, 0, func() (int, int64, error) {
 				mu.Lock()
 				calls++
 				mu.Unlock()
 				<-release
-				return 42, nil
+				return 42, 5, nil
 			})
 		}()
 	}
@@ -162,7 +162,13 @@ func TestGroupSharesOneCall(t *testing.T) {
 			t.Fatalf("result %d = %d, want 42", i, r)
 		}
 	}
-	if v, _ := g.Do(1, func() (int, error) { return 7, nil }); v != 7 {
-		t.Fatalf("a later call reused a finished result: %d", v)
+	if v, _ := g.Do(1, 5, func() (int, int64, error) { return 7, 6, nil }); v != 42 {
+		t.Fatalf("a later call for version 5 = %d, want the stored 42", v)
+	}
+	if v, _ := g.Do(1, 6, func() (int, int64, error) { return 7, 6, nil }); v != 7 {
+		t.Fatalf("a later call for version 6 = %d, want a fresh 7", v)
+	}
+	if v, _ := g.Do(1, 0, func() (int, int64, error) { return 8, 6, nil }); v != 8 {
+		t.Fatalf("a call with no version = %d, want a fresh 8", v)
 	}
 }

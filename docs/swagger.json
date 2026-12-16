@@ -1148,6 +1148,72 @@
                 }
             }
         },
+        "/public/queues/{slug}/stream": {
+            "get": {
+                "description": "A server-sent event stream of the queue's public page, for the join page. No sign-in. Open it with `EventSource`; each `data` line is one `PublicQueueStreamEvent` in JSON and `view` is the same `PublicQueue` that `GET /public/queues/{slug}` answers.\nThe stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.\nAn `end` event comes before the server closes the stream for good: `queue_deleted` (call `EventSource.close()`) or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds.\nErrors come before the stream starts, as problem+json. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "produces": [
+                    "text/event-stream",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Follow a queue's public page live",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "The queue's public slug",
+                        "name": "slug",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A text/event-stream; each data line is one of these",
+                        "schema": {
+                            "$ref": "#/definitions/PublicQueueStreamEvent"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout (the stream could not open within 10 seconds)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/public/queues/{slug}/tickets": {
             "post": {
                 "description": "Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nSign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.\nAn access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.",
@@ -3437,6 +3503,74 @@
                     }
                 }
             }
+        },
+        "/tickets/{ticketToken}/stream": {
+            "get": {
+                "description": "A server-sent event stream of the joiner's ticket, for the status page, opened with the private `token` from the join answer. No sign-in: the token is the credential. Open it with `EventSource`; each `data` line is one `JoinerTicketStreamEvent` in JSON and `view` is the same `JoinerTicket` that `GET /tickets/{ticketToken}` answers.\nThe stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view (position, people ahead and expected wait move as others are served or leave). `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.\nAn `end` event comes before the server closes the stream for good: `ticket_ended` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds.\nErrors come before the stream starts, as problem+json. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "produces": [
+                    "text/event-stream",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "public"
+                ],
+                "summary": "Follow a ticket live",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's private token from the join answer",
+                        "name": "ticketToken",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A text/event-stream; each data line is one of these",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicketStreamEvent"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout (the stream could not open within 10 seconds)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -3802,6 +3936,33 @@
                         "removed",
                         "cancelled"
                     ]
+                }
+            }
+        },
+        "JoinerTicketStreamEvent": {
+            "type": "object",
+            "required": [
+                "type",
+                "version"
+            ],
+            "properties": {
+                "end": {
+                    "$ref": "#/definitions/StreamEnd"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "snapshot",
+                        "view",
+                        "end"
+                    ]
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "view": {
+                    "$ref": "#/definitions/JoinerTicket"
                 }
             }
         },
@@ -4328,6 +4489,33 @@
                 }
             }
         },
+        "PublicQueueStreamEvent": {
+            "type": "object",
+            "required": [
+                "type",
+                "version"
+            ],
+            "properties": {
+                "end": {
+                    "$ref": "#/definitions/StreamEnd"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "snapshot",
+                        "view",
+                        "end"
+                    ]
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "view": {
+                    "$ref": "#/definitions/PublicQueue"
+                }
+            }
+        },
         "Queue": {
             "type": "object",
             "required": [
@@ -4616,6 +4804,25 @@
                     "enum": [
                         "ok",
                         "unavailable"
+                    ]
+                }
+            }
+        },
+        "StreamEnd": {
+            "type": "object",
+            "required": [
+                "reason"
+            ],
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "enum": [
+                        "ticket_ended",
+                        "queue_deleted",
+                        "session_ended",
+                        "token_expired",
+                        "access_revoked",
+                        "server_shutdown"
                     ]
                 }
             }

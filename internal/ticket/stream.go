@@ -169,7 +169,7 @@ func encodeJoiner(m live.Message) any {
 // @Description	Errors come before the stream starts, as problem+json. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
 // @Tags			public
 // @Produce		text/event-stream,application/problem+json
-// @Param			slug	path		string	true	"The queue's public slug"
+// @Param			slug	path		string				true	"The queue's public slug"
 // @Success		200		{object}	publicQueueEvent	"A text/event-stream; each data line is one of these"
 // @Failure		404		{object}	httpx.Problem		"not_found"
 // @Failure		410		{object}	httpx.Problem		"queue_deleted"
@@ -199,7 +199,10 @@ func (h *StreamHandler) publicStream(w http.ResponseWriter, r *http.Request) {
 	reload := func(notified int64) (live.Frame, error) {
 		ctx, cancel := h.rebuildContext(r)
 		defer cancel()
-		v, err := h.publics.Do(queueID, func() (publicQueue, error) { return h.publicView(ctx, slug) })
+		v, err := h.publics.Do(queueID, notified, func() (publicQueue, int64, error) {
+			v, err := h.publicView(ctx, slug)
+			return v, v.Version, err
+		})
 		if errors.Is(err, errQueueDeleted) {
 			return live.Frame{Version: notified, End: live.ReasonQueueDeleted}, nil
 		}
@@ -252,7 +255,10 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 	reload := func(notified int64) (live.Frame, error) {
 		ctx, cancel := h.rebuildContext(r)
 		defer cancel()
-		snap, err := h.joiners.Do(t.QueueID, func() (joinerSnapshot, error) { return h.snapshot(ctx, t.QueueID) })
+		snap, err := h.joiners.Do(t.QueueID, notified, func() (joinerSnapshot, int64, error) {
+			snap, err := h.snapshot(ctx, t.QueueID)
+			return snap, snap.row.Version, err
+		})
 		if err != nil {
 			return live.Frame{}, err
 		}

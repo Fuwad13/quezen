@@ -1,0 +1,569 @@
+package ticket
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/live"
+	"github.com/Fuwad13/quezen/internal/queue"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
+)
+
+type streamEnv struct {
+	*env
+	srv      *httptest.Server
+	sh       *StreamHandler
+	stopHub  context.CancelFunc
+	host     *repo.AppUser
+	publics  atomic.Int64
+	snapshot atomic.Int64
+}
+
+func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
+	t.Helper()
+	pool := pgtest.New(t)
+	core, logs := observer.New(zap.DebugLevel)
+	logger := zap.New(core).Sugar()
+	svc := NewService(pool, testAppURL+"/", testSecret())
+	unlimited := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute)
+	h := NewHandler(svc, logger, unlimited, unlimited).WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
+	qh := queue.NewHandler(queue.NewService(pool, testAppURL), fakeAuth(pool, true), httpx.NewValidator(), logger)
+
+	hubCtx, stopHub := context.WithCancel(context.Background())
+	hub := live.NewHub(hubCtx)
+	listenCtx, stopListen := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { live.NewListener(pool.Config().ConnConfig, hub, logger).Run(listenCtx); close(stopped) }()
+
+	s := &streamEnv{sh: NewStreamHandler(svc, hub, logger), stopHub: stopHub}
+	public, snapshot := s.sh.publicView, s.sh.snapshot
+	s.sh.publicView = func(ctx context.Context, slug string) (publicQueue, error) {
+		s.publics.Add(1)
+		return public(ctx, slug)
+	}
+	s.sh.snapshot = func(ctx context.Context, queueID int64) (joinerSnapshot, error) {
+		s.snapshot.Add(1)
+		return snapshot(ctx, queueID)
+	}
+
+	r := chi.NewRouter()
+	r.Use(httpx.RequestLogger(logger, ticketPath))
+	r.Route("/api/v1", func(r chi.Router) {
+		r.Group(func(r chi.Router) {
+			h.Routes(r)
+			qh.Routes(r)
+		})
+		r.Group(func(r chi.Router) {
+			r.Use(httpx.RateLimiterMiddleware(limiter, logger))
+			s.sh.Routes(r)
+		})
+	})
+	s.env = &env{t: t, pool: pool, router: r, logs: logs}
+	s.srv = httptest.NewServer(r)
+	t.Cleanup(func() {
+		s.srv.CloseClientConnections()
+		s.srv.Close()
+		stopHub()
+		stopListen()
+		<-stopped
+	})
+	waitForListener(t, pool)
+	s.host = s.user("Host")
+	return s
+}
+
+func waitForListener(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	for range 500 {
+		var n int
+		if err := pool.QueryRow(context.Background(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN queue_changed'").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 1 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("listener never started")
+}
+
+func (s *streamEnv) hostedQueue() repo.Queue {
+	s.t.Helper()
+	row := s.queue(0)
+	if _, err := s.pool.Exec(context.Background(), `INSERT INTO queue_member (queue_id, user_id, role) VALUES ($1, $2, 'host')`, row.ID, s.host.ID); err != nil {
+		s.t.Fatal(err)
+	}
+	return row
+}
+
+func (s *streamEnv) deleteQueue(id int64) {
+	s.t.Helper()
+	res := s.doAs(caller{user: s.host}, http.MethodDelete, fmt.Sprintf("/queues/%d", id), uuid.NewString(), nil)
+	if res.status != http.StatusNoContent {
+		s.t.Fatalf("delete status = %d, body %s", res.status, res.body)
+	}
+}
+
+type sse struct {
+	id, event, data, comment string
+}
+
+type stream struct {
+	t      *testing.T
+	resp   *http.Response
+	events chan sse
+	closed chan struct{}
+}
+
+func (s *streamEnv) get(path string) *http.Response {
+	s.t.Helper()
+	req, err := http.NewRequestWithContext(s.t.Context(), http.MethodGet, s.srv.URL+"/api/v1"+path, nil)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	resp, err := s.srv.Client().Do(req)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func (s *streamEnv) open(path string) *stream {
+	s.t.Helper()
+	resp := s.get(path)
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		s.t.Fatalf("open %s: status %d, body %s", path, resp.StatusCode, body)
+	}
+	st := &stream{t: s.t, resp: resp, events: make(chan sse, 1000), closed: make(chan struct{})}
+	go func() {
+		defer close(st.closed)
+		r := bufio.NewReader(resp.Body)
+		var e sse
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimSuffix(line, "\n")
+			switch {
+			case line == "":
+				if e != (sse{}) {
+					st.events <- e
+				}
+				e = sse{}
+			case strings.HasPrefix(line, ":"):
+				e.comment = strings.TrimSpace(line[1:])
+			case strings.HasPrefix(line, "id: "):
+				e.id = line[4:]
+			case strings.HasPrefix(line, "event: "):
+				e.event = line[7:]
+			case strings.HasPrefix(line, "data: "):
+				e.data = line[6:]
+			}
+		}
+	}()
+	return st
+}
+
+func (st *stream) next() sse {
+	st.t.Helper()
+	select {
+	case e := <-st.events:
+		return e
+	case <-time.After(3 * time.Second):
+		st.t.Fatal("no stream event within 3 s")
+		return sse{}
+	}
+}
+
+func (st *stream) expect(kind string) sse {
+	st.t.Helper()
+	e := st.next()
+	if e.event != kind {
+		st.t.Fatalf("event = %q (%s), want %s", e.event, e.data, kind)
+	}
+	return e
+}
+
+func (st *stream) expectClosed() {
+	st.t.Helper()
+	select {
+	case e := <-st.events:
+		st.t.Fatalf("unexpected event %+v", e)
+	case <-st.closed:
+	case <-time.After(3 * time.Second):
+		st.t.Fatal("stream still open")
+	}
+}
+
+func (st *stream) quiet(d time.Duration) {
+	st.t.Helper()
+	select {
+	case e := <-st.events:
+		st.t.Fatalf("unexpected event %+v", e)
+	case <-time.After(d):
+	}
+}
+
+func publicOf(t *testing.T, e sse) publicQueueEvent {
+	t.Helper()
+	var out publicQueueEvent
+	if err := json.Unmarshal([]byte(e.data), &out); err != nil {
+		t.Fatalf("decode %q: %v", e.data, err)
+	}
+	if e.event != live.TypeEnd && strconv.FormatInt(out.Version, 10) != e.id {
+		t.Fatalf("id = %s, version = %d", e.id, out.Version)
+	}
+	return out
+}
+
+func joinerOf(t *testing.T, e sse) joinerTicketEvent {
+	t.Helper()
+	var out joinerTicketEvent
+	if err := json.Unmarshal([]byte(e.data), &out); err != nil {
+		t.Fatalf("decode %q: %v", e.data, err)
+	}
+	if e.event != live.TypeEnd && strconv.FormatInt(out.Version, 10) != e.id {
+		t.Fatalf("id = %s, version = %d", e.id, out.Version)
+	}
+	return out
+}
+
+func sameTicket(t *testing.T, got, want joinerTicket) {
+	t.Helper()
+	got.ServerTime, want.ServerTime = time.Time{}, time.Time{}
+	g, _ := json.Marshal(got)
+	w, _ := json.Marshal(want)
+	if string(g) != string(w) {
+		t.Fatalf("stream view\n%s\nwant GET\n%s", g, w)
+	}
+}
+
+func TestPublicStreamFollowsChanges(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	first := s.joined(row.Slug, "Ana")
+	s.joined(row.Slug, "Ben")
+
+	st := s.open("/public/queues/" + row.Slug + "/stream")
+	for k, want := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-store", "X-Accel-Buffering": "no"} {
+		if got := st.resp.Header.Get(k); got != want {
+			t.Fatalf("%s = %q, want %q", k, got, want)
+		}
+	}
+	snap := publicOf(t, st.expect(live.TypeSnapshot))
+	if snap.View == nil || mustJSON(t, *snap.View) != mustJSON(t, s.public(row.Slug)) {
+		t.Fatalf("snapshot %+v differs from GET", snap.View)
+	}
+
+	start := time.Now()
+	s.joined(row.Slug, "Cy")
+	v := publicOf(t, st.expect(live.TypeView))
+	if time.Since(start) > time.Second || v.View.WaitingCount != 3 || v.Version != snap.Version+1 {
+		t.Fatalf("view after join = %+v after %v", v.View, time.Since(start))
+	}
+	s.leave(first.Token)
+	v = publicOf(t, st.expect(live.TypeView))
+	if v.View.WaitingCount != 2 || v.Version != snap.Version+2 {
+		t.Fatalf("view after leave = %+v", v.View)
+	}
+	if mustJSON(t, *v.View) != mustJSON(t, s.public(row.Slug)) {
+		t.Fatal("view differs from GET")
+	}
+}
+
+func TestPublicStreamCoalescesABurst(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	st := s.open("/public/queues/" + row.Slug + "/stream")
+	snap := publicOf(t, st.expect(live.TypeSnapshot))
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.joined(row.Slug, fmt.Sprintf("Guest %d", i))
+		}()
+	}
+	wg.Wait()
+	views := 0
+	for {
+		v := publicOf(t, st.expect(live.TypeView))
+		views++
+		if v.Version == snap.Version+20 {
+			break
+		}
+	}
+	if views >= 20 {
+		t.Fatalf("views = %d for a burst of 20 joins, want fewer", views)
+	}
+	st.quiet(300 * time.Millisecond)
+}
+
+func TestPublicStreamOpenErrors(t *testing.T) {
+	s := newStreamEnv(t, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 3, time.Minute))
+	resp := s.get("/public/queues/nosuchqueue1/stream")
+	if resp.StatusCode != http.StatusNotFound || problemCode(t, resp) != "not_found" {
+		t.Fatalf("unknown slug status = %d", resp.StatusCode)
+	}
+	row := s.hostedQueue()
+	s.deleteQueue(row.ID)
+	resp = s.get("/public/queues/" + row.Slug + "/stream")
+	if resp.StatusCode != http.StatusGone || problemCode(t, resp) != "queue_deleted" {
+		t.Fatalf("deleted queue status = %d", resp.StatusCode)
+	}
+	s.get("/public/queues/" + row.Slug + "/stream")
+	resp = s.get("/public/queues/" + row.Slug + "/stream")
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" || problemCode(t, resp) != "rate_limited" {
+		t.Fatalf("over the limit status = %d", resp.StatusCode)
+	}
+}
+
+func problemCode(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	if ct := resp.Header.Get("Content-Type"); ct != "application/problem+json" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	var p httpx.Problem
+	if err := json.NewDecoder(resp.Body).Decode(&p); err != nil {
+		t.Fatal(err)
+	}
+	return p.Code
+}
+
+func TestStreamsEndWhenTheQueueIsDeleted(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.hostedQueue()
+	j := s.joined(row.Slug, "Ana")
+	pub := s.open("/public/queues/" + row.Slug + "/stream")
+	pub.expect(live.TypeSnapshot)
+	tick := s.open("/tickets/" + j.Token + "/stream")
+	tick.expect(live.TypeSnapshot)
+
+	s.deleteQueue(row.ID)
+	version := s.queueVersion(row.ID)
+	if e := publicOf(t, pub.expect(live.TypeEnd)); e.End == nil || e.End.Reason != live.ReasonQueueDeleted || e.Version != version || e.View != nil {
+		t.Fatalf("public end = %+v, want queue_deleted at %d", e, version)
+	}
+	pub.expectClosed()
+	if e := joinerOf(t, tick.expect(live.TypeEnd)); e.End == nil || e.End.Reason != live.ReasonQueueDeleted || e.Version != version {
+		t.Fatalf("ticket end = %+v, want queue_deleted at %d", e, version)
+	}
+	tick.expectClosed()
+}
+
+func TestTicketStreamMatchesGetAndEnds(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	tokens := make([]string, 5)
+	for i := range tokens {
+		tokens[i] = s.joined(row.Slug, fmt.Sprintf("Guest %d", i)).Token
+	}
+	s.setTicket(tokens[1], stateCalled)
+
+	streams := make([]*stream, len(tokens))
+	for i, token := range tokens {
+		streams[i] = s.open("/tickets/" + token + "/stream")
+		snap := joinerOf(t, streams[i].expect(live.TypeSnapshot))
+		sameTicket(t, *snap.View, s.view(token))
+	}
+
+	s.joined(row.Slug, "Late")
+	for i, token := range tokens {
+		v := joinerOf(t, streams[i].expect(live.TypeView))
+		sameTicket(t, *v.View, s.view(token))
+	}
+	if p := s.view(tokens[4]).Ticket.Position; p == nil || *p != 4 {
+		t.Fatalf("last position = %v, want 4", p)
+	}
+
+	s.leave(tokens[0])
+	final := joinerOf(t, streams[0].expect(live.TypeView))
+	if final.View.Ticket.State != stateLeft {
+		t.Fatalf("final view state = %s, want left", final.View.Ticket.State)
+	}
+	end := joinerOf(t, streams[0].expect(live.TypeEnd))
+	if end.End == nil || end.End.Reason != live.ReasonTicketEnded || end.Version != final.Version {
+		t.Fatalf("end = %+v", end)
+	}
+	streams[0].expectClosed()
+
+	v := joinerOf(t, streams[4].expect(live.TypeView))
+	if *v.View.Ticket.Position != 3 || *v.View.Ticket.PeopleAhead != 2 {
+		t.Fatalf("position after someone ahead left = %d", *v.View.Ticket.Position)
+	}
+	sameTicket(t, *v.View, s.view(tokens[4]))
+}
+
+func TestTicketStreamOnAnEndedTicket(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	j := s.joined(row.Slug, "Ana")
+	s.setTicket(j.Token, "served")
+	st := s.open("/tickets/" + j.Token + "/stream")
+	snap := joinerOf(t, st.expect(live.TypeSnapshot))
+	if snap.View.Ticket.State != "served" {
+		t.Fatalf("snapshot state = %s", snap.View.Ticket.State)
+	}
+	if e := joinerOf(t, st.expect(live.TypeEnd)); e.End.Reason != live.ReasonTicketEnded || e.Version != snap.Version {
+		t.Fatalf("end = %+v", e)
+	}
+	st.expectClosed()
+}
+
+func TestTicketStreamOpenErrors(t *testing.T) {
+	s := newStreamEnv(t, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 4, time.Minute))
+	for _, token := range []string{"short", strings.Repeat("A", tokenLen)} {
+		resp := s.get("/tickets/" + token + "/stream")
+		if resp.StatusCode != http.StatusNotFound || problemCode(t, resp) != "not_found" {
+			t.Fatalf("token %q status = %d", token, resp.StatusCode)
+		}
+	}
+	row := s.hostedQueue()
+	j := s.joined(row.Slug, "Ana")
+	s.deleteQueue(row.ID)
+	resp := s.get("/tickets/" + j.Token + "/stream")
+	if resp.StatusCode != http.StatusGone || problemCode(t, resp) != "queue_deleted" {
+		t.Fatalf("deleted queue status = %d", resp.StatusCode)
+	}
+	s.get("/tickets/" + j.Token + "/stream")
+	resp = s.get("/tickets/" + j.Token + "/stream")
+	if resp.StatusCode != http.StatusTooManyRequests || problemCode(t, resp) != "rate_limited" {
+		t.Fatalf("over the limit status = %d", resp.StatusCode)
+	}
+}
+
+func TestStreamOpenFailures(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	j := s.joined(row.Slug, "Ana")
+	paths := []string{"/public/queues/" + row.Slug + "/stream", "/tickets/" + j.Token + "/stream"}
+
+	s.sh.openTimeout = time.Nanosecond
+	for _, p := range paths {
+		resp := s.get(p)
+		if resp.StatusCode != http.StatusServiceUnavailable || problemCode(t, resp) != "timeout" {
+			t.Fatalf("%s with an expired open deadline: status %d", p, resp.StatusCode)
+		}
+	}
+
+	s.sh.openTimeout = streamOpenTimeout
+	s.sh.publicView = func(context.Context, string) (publicQueue, error) { return publicQueue{}, errors.New("boom") }
+	s.sh.ticketView = func(context.Context, string) (joinerTicket, error) { return joinerTicket{}, errors.New("boom") }
+	for _, p := range paths {
+		resp := s.get(p)
+		if resp.StatusCode != http.StatusInternalServerError || problemCode(t, resp) != "internal_error" {
+			t.Fatalf("%s with a failing view: status %d", p, resp.StatusCode)
+		}
+	}
+}
+
+func TestStreamRebuildsAreSharedPerQueue(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	var streams []*stream
+	for i := range 30 {
+		token := s.joined(row.Slug, fmt.Sprintf("Guest %d", i)).Token
+		st := s.open("/tickets/" + token + "/stream")
+		st.expect(live.TypeSnapshot)
+		streams = append(streams, st)
+	}
+	var publics []*stream
+	for range 5 {
+		st := s.open("/public/queues/" + row.Slug + "/stream")
+		st.expect(live.TypeSnapshot)
+		publics = append(publics, st)
+	}
+	time.Sleep(200 * time.Millisecond)
+	s.publics.Store(0)
+	s.snapshot.Store(0)
+
+	final := s.joined(row.Slug, "Late").Version
+	for _, st := range append(streams, publics...) {
+		for {
+			var version int64
+			e := st.expect(live.TypeView)
+			if err := json.Unmarshal([]byte(e.data), &struct {
+				Version *int64 `json:"version"`
+			}{&version}); err != nil {
+				t.Fatal(err)
+			}
+			if version == final {
+				break
+			}
+		}
+	}
+	if n := s.snapshot.Load(); n != 1 {
+		t.Fatalf("joiner rebuilds = %d for 30 ticket streams, want 1", n)
+	}
+	if n := s.publics.Load(); n != 1 {
+		t.Fatalf("public rebuilds = %d for 5 public streams, want 1", n)
+	}
+}
+
+func TestStreamsEndOnShutdown(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	j := s.joined(row.Slug, "Ana")
+	pub := s.open("/public/queues/" + row.Slug + "/stream")
+	pub.expect(live.TypeSnapshot)
+	tick := s.open("/tickets/" + j.Token + "/stream")
+	tick.expect(live.TypeSnapshot)
+	s.stopHub()
+	for _, st := range []*stream{pub, tick} {
+		if e := joinerOf(t, st.expect(live.TypeEnd)); e.End.Reason != live.ReasonServerShutdown {
+			t.Fatalf("end = %+v", e)
+		}
+		st.expectClosed()
+	}
+}
+
+func TestTicketStreamNeverLogsTheToken(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	j := s.joined(row.Slug, "Ana")
+	st := s.open("/tickets/" + j.Token + "/stream")
+	st.expect(live.TypeSnapshot)
+	s.leave(j.Token)
+	st.expect(live.TypeView)
+	st.expect(live.TypeEnd)
+	st.expectClosed()
+	s.get("/tickets/" + strings.Repeat("B", tokenLen) + "/stream")
+	time.Sleep(100 * time.Millisecond)
+
+	found := false
+	for _, entry := range s.logs.All() {
+		line := entry.Message + fmt.Sprint(entry.ContextMap())
+		if strings.Contains(line, j.Token) || strings.Contains(line, strings.Repeat("B", tokenLen)) {
+			t.Fatalf("token in log line: %s", line)
+		}
+		if entry.ContextMap()["path"] == "/api/v1/tickets/{ticketToken}/stream" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("no request log line for the ticket stream")
+	}
+}
