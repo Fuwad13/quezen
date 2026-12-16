@@ -10,6 +10,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
+	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"go.uber.org/zap"
 )
@@ -22,7 +23,7 @@ func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
 
 func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	var rec *httptest.ResponseRecorder
@@ -84,7 +85,7 @@ func TestServeCancelsRequestContextsOnShutdown(t *testing.T) {
 
 func TestHealthIsNotRateLimited(t *testing.T) {
 	cfg := &config.Config{}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	for i := range 3 {
@@ -98,7 +99,7 @@ func TestHealthIsNotRateLimited(t *testing.T) {
 
 func TestEveryResponseIsNoStore(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 2, time.Minute))
 	app.mount()
 
 	for _, path := range []string{"/api/v1/health", "/api/v1/docs", "/api/v1/docs/doc.json", "/api/v1/nope"} {
@@ -115,5 +116,23 @@ func TestEveryResponseIsNoStore(t *testing.T) {
 	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/docs/doc.json", nil))
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("rate-limited response = %d, Cache-Control %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+}
+
+func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
+	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3"), nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app.mount()
+
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("GET /meta = %d, Cache-Control %q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+
+	rec = httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil))
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("rate-limited GET /meta = %d, Cache-Control %q, Retry-After %q", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("Retry-After"))
 	}
 }

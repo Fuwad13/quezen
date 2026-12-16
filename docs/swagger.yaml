@@ -273,6 +273,58 @@ definitions:
     - ref
     - state
     type: object
+  Meta:
+    properties:
+      api_version:
+        example: 1.0.0
+        type: string
+      channels:
+        items:
+          enum:
+          - web_push
+          - sms
+          type: string
+        type: array
+      limits:
+        $ref: '#/definitions/MetaLimits'
+      web_push_public_key:
+        type: string
+        x-nullable: true
+    required:
+    - api_version
+    - channels
+    - limits
+    - web_push_public_key
+    type: object
+  MetaLimits:
+    properties:
+      active_tickets_per_queue:
+        example: 500
+        minimum: 1
+        type: integer
+      members_per_queue:
+        example: 20
+        minimum: 1
+        type: integer
+      pending_invitations_per_queue:
+        example: 20
+        minimum: 1
+        type: integer
+      queues_per_host:
+        example: 10
+        minimum: 1
+        type: integer
+      retention_days:
+        example: 7
+        minimum: 1
+        type: integer
+    required:
+    - active_tickets_per_queue
+    - members_per_queue
+    - pending_invitations_per_queue
+    - queues_per_host
+    - retention_days
+    type: object
   MyAccess:
     properties:
       permissions:
@@ -722,6 +774,14 @@ definitions:
     - id
     - platform_roles
     type: object
+  UserUpdate:
+    properties:
+      display_name:
+        example: Ada Lovelace
+        maxLength: 80
+        minLength: 3
+        type: string
+    type: object
 info:
   contact: {}
   description: |-
@@ -1059,6 +1119,66 @@ paths:
       summary: The signed-in user
       tags:
       - account
+    patch:
+      consumes:
+      - application/json
+      - application/merge-patch+json
+      description: |-
+        JSON merge patch on the signed-in user: send `display_name` to change it. Answers with the updated user, as GET /me does. Tickets the user already holds keep the name they were created with.
+        The name is trimmed and runs of whitespace become one space; it must then be 3 to 80 characters. Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`; `null` gives `not_allowed` (the name cannot be cleared); `too_short`, `too_long`, and `invalid_format` for control characters; a field other than `display_name` gives `unknown_field`.
+        Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. No `Idempotency-Key` is needed: sending the same name again gives the same answer.
+      parameters:
+      - description: Fields to change
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/UserUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/User'
+        "400":
+          description: malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired or account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds until the rate limit resets
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Change the display name
+      tags:
+      - account
   /me/invitations:
     get:
       description: |-
@@ -1246,6 +1366,42 @@ paths:
       summary: Decline an invitation
       tags:
       - invitations
+  /meta:
+    get:
+      description: |-
+        What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.
+        May be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          headers:
+            Cache-Control:
+              description: public, max-age=300
+              type: string
+          schema:
+            $ref: '#/definitions/Meta'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Instance configuration
+      tags:
+      - meta
   /public/queues/{slug}:
     get:
       description: |-

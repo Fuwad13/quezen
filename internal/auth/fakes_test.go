@@ -58,7 +58,8 @@ type fakeStore struct {
 	txMu sync.Mutex
 	mu   sync.Mutex
 	fakeState
-	now func() time.Time
+	now       func() time.Time
+	updateErr error
 }
 
 func newFakeStore(now func() time.Time) *fakeStore {
@@ -177,6 +178,21 @@ func (f *fakeStore) UpdateUserLastLogin(_ context.Context, id uuid.UUID) error {
 	u.LastLoginAt = &now
 	f.users[id] = u
 	return nil
+}
+
+func (f *fakeStore) UpdateUserDisplayName(_ context.Context, arg repo.UpdateUserDisplayNameParams) (repo.AppUser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return repo.AppUser{}, f.updateErr
+	}
+	u, ok := f.users[arg.ID]
+	if !ok {
+		return repo.AppUser{}, pgx.ErrNoRows
+	}
+	u.DisplayName = arg.DisplayName
+	f.users[arg.ID] = u
+	return u, nil
 }
 
 func (f *fakeStore) ListUserPlatformRoles(_ context.Context, userID uuid.UUID) ([]string, error) {
