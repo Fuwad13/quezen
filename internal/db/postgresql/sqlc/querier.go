@@ -81,7 +81,11 @@ type Querier interface {
 	LockUserTicketByRef(ctx context.Context, arg LockUserTicketByRefParams) (Ticket, error)
 	MarkRefreshTokenUsed(ctx context.Context, id int64) (int64, error)
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
+	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
+	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
+	RenumberWaiting(ctx context.Context, queueID int64) error
+	RenumberWaitingNegative(ctx context.Context, queueID int64) error
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
