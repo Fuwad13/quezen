@@ -1031,6 +1031,85 @@
                 }
             }
         },
+        "/me/tickets/{ticketRef}/stream": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A server-sent event stream of one of the signed-in user's tickets, for the status page on any device. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; no queue role is needed. Each `data` line is one `JoinerTicketStreamEvent` in JSON and `view` is the same `JoinerTicket` that `GET /me/tickets/{ticketRef}` answers.\nThe stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.\nAn `end` event comes before the server closes the stream for good: `ticket_ended` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), `queue_deleted`, both meaning call `EventSource.close()`, `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "produces": [
+                    "text/event-stream",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "my-tickets"
+                ],
+                "summary": "Follow one of my tickets live",
+                "parameters": [
+                    {
+                        "maxLength": 22,
+                        "minLength": 22,
+                        "type": "string",
+                        "description": "The ticket's public ref",
+                        "name": "ticketRef",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A text/event-stream; each data line is one of these",
+                        "schema": {
+                            "$ref": "#/definitions/JoinerTicketStreamEvent"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "410": {
+                        "description": "queue_deleted",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout (the stream could not open within 10 seconds)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/meta": {
             "get": {
                 "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.",
@@ -3506,6 +3585,78 @@
                 }
             }
         },
+        "/queues/{queueId}/stream": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and phone masking.\nThe stream starts with `retry: 3000`, then a `snapshot` event with the current dashboard. After every change to the queue it sends a `view` event with the whole new dashboard. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.\nAn `end` event comes before the server closes the stream for good: `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), `access_revoked` when the caller is no longer a member (removed or left), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "produces": [
+                    "text/event-stream",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Follow a queue's dashboard live",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "A text/event-stream; each data line is one of these",
+                        "schema": {
+                            "$ref": "#/definitions/DashboardStreamEvent"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout (the stream could not open within 10 seconds)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/tickets": {
             "get": {
                 "security": [
@@ -4831,6 +4982,33 @@
                 "waiting": {
                     "type": "integer",
                     "minimum": 0
+                }
+            }
+        },
+        "DashboardStreamEvent": {
+            "type": "object",
+            "required": [
+                "type",
+                "version"
+            ],
+            "properties": {
+                "end": {
+                    "$ref": "#/definitions/StreamEnd"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "snapshot",
+                        "view",
+                        "end"
+                    ]
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "view": {
+                    "$ref": "#/definitions/Dashboard"
                 }
             }
         },

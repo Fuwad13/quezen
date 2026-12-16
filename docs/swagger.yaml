@@ -122,6 +122,25 @@ definitions:
     - served_today
     - waiting
     type: object
+  DashboardStreamEvent:
+    properties:
+      end:
+        $ref: '#/definitions/StreamEnd'
+      type:
+        enum:
+        - snapshot
+        - view
+        - end
+        type: string
+      version:
+        minimum: 1
+        type: integer
+      view:
+        $ref: '#/definitions/Dashboard'
+    required:
+    - type
+    - version
+    type: object
   Ewt:
     properties:
       minutes:
@@ -1924,6 +1943,62 @@ paths:
       summary: Leave the queue with one of my tickets
       tags:
       - my-tickets
+  /me/tickets/{ticketRef}/stream:
+    get:
+      description: |-
+        A server-sent event stream of one of the signed-in user's tickets, for the status page on any device. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; no queue role is needed. Each `data` line is one `JoinerTicketStreamEvent` in JSON and `view` is the same `JoinerTicket` that `GET /me/tickets/{ticketRef}` answers.
+        The stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
+        An `end` event comes before the server closes the stream for good: `ticket_ended` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), `queue_deleted`, both meaning call `EventSource.close()`, `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.
+        Errors come before the stream starts, as problem+json. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
+      parameters:
+      - description: The ticket's public ref
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketRef
+        required: true
+        type: string
+      produces:
+      - text/event-stream
+      - application/problem+json
+      responses:
+        "200":
+          description: A text/event-stream; each data line is one of these
+          schema:
+            $ref: '#/definitions/JoinerTicketStreamEvent'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout (the stream could not open within 10 seconds)
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Follow one of my tickets live
+      tags:
+      - my-tickets
   /meta:
     get:
       description: |-
@@ -3644,6 +3719,57 @@ paths:
       summary: Resume a queue
       tags:
       - queues
+  /queues/{queueId}/stream:
+    get:
+      description: |-
+        A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and phone masking.
+        The stream starts with `retry: 3000`, then a `snapshot` event with the current dashboard. After every change to the queue it sends a `view` event with the whole new dashboard. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
+        An `end` event comes before the server closes the stream for good: `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), `access_revoked` when the caller is no longer a member (removed or left), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.
+        Errors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - text/event-stream
+      - application/problem+json
+      responses:
+        "200":
+          description: A text/event-stream; each data line is one of these
+          schema:
+            $ref: '#/definitions/DashboardStreamEvent'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout (the stream could not open within 10 seconds)
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Follow a queue's dashboard live
+      tags:
+      - tickets
   /queues/{queueId}/tickets:
     get:
       description: |-
