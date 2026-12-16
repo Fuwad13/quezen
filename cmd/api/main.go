@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/member"
+	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -108,7 +109,7 @@ func main() {
 	)
 	memberHandler := member.NewHandler(member.NewService(pool), authHandler.RequireUser, validate, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, memberHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion), memberHandler, rateLimiter)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

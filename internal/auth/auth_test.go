@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -99,11 +100,16 @@ type req struct {
 	path    string
 	cookies []*http.Cookie
 	header  map[string]string
+	body    string
 }
 
 func (e *testEnv) do(r req) *httptest.ResponseRecorder {
 	e.t.Helper()
-	hr := httptest.NewRequest(r.method, "https://api.test"+r.path, nil)
+	var body io.Reader
+	if r.body != "" {
+		body = strings.NewReader(r.body)
+	}
+	hr := httptest.NewRequest(r.method, "https://api.test"+r.path, body)
 	for _, c := range r.cookies {
 		if c != nil {
 			hr.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})

@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -48,6 +51,7 @@ func (h *Handler) Routes(r chi.Router) {
 		r.With(h.RequireUser).Post("/logout-all", h.logoutAll)
 	})
 	r.With(h.RequireUser).Get("/me", h.me)
+	r.With(h.RequireUser).Patch("/me", h.updateMe)
 }
 
 type tokenRefreshResponse struct {
@@ -63,6 +67,25 @@ type userResponse struct {
 	PlatformRoles []string  `json:"platform_roles" enums:"admin"`
 	CreatedAt     time.Time `json:"created_at" format:"date-time"`
 } //@name User
+
+type patchString struct {
+	Set   bool
+	Null  bool
+	Value string
+}
+
+func (f *patchString) UnmarshalJSON(b []byte) error {
+	f.Set = true
+	if string(b) == "null" {
+		f.Null = true
+		return nil
+	}
+	return json.Unmarshal(b, &f.Value)
+}
+
+type updateMeRequest struct {
+	DisplayName patchString `json:"display_name,omitempty" swaggertype:"string" minLength:"3" maxLength:"80" example:"Ada Lovelace"`
+} //@name UserUpdate
 
 // @Summary		Start Google sign-in
 // @Description	Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a `__Secure-qa_handoff` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to `{origin}/sign-in?error={code}` instead.
@@ -324,18 +347,91 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, "load user", err)
 		return
 	}
+	h.writeUser(w, p.User, roles)
+}
+
+// @Summary		Change the display name
+// @Description	JSON merge patch on the signed-in user: send `display_name` to change it. Answers with the updated user, as GET /me does. Tickets the user already holds keep the name they were created with.
+// @Description	The name is trimmed and runs of whitespace become one space; it must then be 3 to 80 characters. Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`; `null` gives `not_allowed` (the name cannot be cleared); `too_short`, `too_long`, and `invalid_format` for control characters; a field other than `display_name` gives `unknown_field`.
+// @Description	Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. No `Idempotency-Key` is needed: sending the same name again gives the same answer.
+// @Tags			account
+// @Accept			json,application/merge-patch+json
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			body	body		updateMeRequest	true	"Fields to change"
+// @Success		200		{object}	userResponse
+// @Failure		400		{object}	httpx.Problem	"malformed_request"
+// @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired or account_disabled"
+// @Failure		403		{object}	httpx.Problem	"origin_mismatch"
+// @Failure		422		{object}	httpx.Problem	"validation_failed"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds until the rate limit resets"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
+// @Router			/me [patch]
+func (h *Handler) updateMe(w http.ResponseWriter, r *http.Request) {
+	p, _ := PrincipalFromContext(r.Context())
+	var req updateMeRequest
+	if !httpx.ReadBody(w, r, &req) {
+		return
+	}
+	name, field := checkUpdateMe(req)
+	if field != nil {
+		_ = httpx.WriteValidationFailed(w, r, []httpx.FieldError{*field})
+		return
+	}
+
+	user, err := h.svc.UpdateDisplayName(r.Context(), p.User.ID, name)
+	if errors.Is(err, ErrUnauthenticated) {
+		writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
+		return
+	}
+	if err != nil {
+		h.internalError(w, r, "update display name", err)
+		return
+	}
+	roles, err := h.svc.PlatformRoles(r.Context(), user.ID)
+	if err != nil {
+		h.internalError(w, r, "load user", err)
+		return
+	}
+	h.writeUser(w, user, roles)
+}
+
+func checkUpdateMe(req updateMeRequest) (string, *httpx.FieldError) {
+	const pointer = "/display_name"
+	switch {
+	case !req.DisplayName.Set:
+		return "", &httpx.FieldError{Pointer: "", Code: "no_fields", Message: "send at least one field to change"}
+	case req.DisplayName.Null:
+		return "", &httpx.FieldError{Pointer: pointer, Code: "not_allowed", Message: "cannot be null"}
+	}
+	name, code := cleanDisplayName(req.DisplayName.Value)
+	switch code {
+	case "":
+		return name, nil
+	case "too_short":
+		return "", &httpx.FieldError{Pointer: pointer, Code: code, Message: fmt.Sprintf("must be at least %d characters", minDisplayNameLen)}
+	case "too_long":
+		return "", &httpx.FieldError{Pointer: pointer, Code: code, Message: fmt.Sprintf("must be at most %d characters", maxDisplayNameLen)}
+	default:
+		return "", &httpx.FieldError{Pointer: pointer, Code: code, Message: "must not contain control characters"}
+	}
+}
+
+func (h *Handler) writeUser(w http.ResponseWriter, u repo.AppUser, roles []string) {
 	var avatar *string
-	if p.User.AvatarUrl.Valid {
-		avatar = &p.User.AvatarUrl.String
+	if u.AvatarUrl.Valid {
+		avatar = &u.AvatarUrl.String
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	_ = httpx.Write(w, http.StatusOK, userResponse{
-		ID:            p.User.ID,
-		Email:         p.User.Email,
-		DisplayName:   p.User.DisplayName,
+		ID:            u.ID,
+		Email:         u.Email,
+		DisplayName:   u.DisplayName,
 		AvatarURL:     avatar,
 		PlatformRoles: roles,
-		CreatedAt:     p.User.CreatedAt.UTC(),
+		CreatedAt:     u.CreatedAt.UTC(),
 	})
 }
 
