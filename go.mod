@@ -3,6 +3,7 @@ module github.com/Fuwad13/quezen
 go 1.27.3
 
 require (
+	github.com/boombuler/barcode v1.1.1
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/cors v1.2.2
@@ -11,6 +12,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/joho/godotenv v1.5.1
+	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/swaggo/http-swagger/v2 v2.0.2
@@ -52,4 +54,5 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/xerrors v0.0.0-20200804184101-5ec99f83aff1 // indirect
 )
