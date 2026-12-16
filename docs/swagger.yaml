@@ -355,6 +355,25 @@ definitions:
     - ref
     - state
     type: object
+  JoinerTicketStreamEvent:
+    properties:
+      end:
+        $ref: '#/definitions/StreamEnd'
+      type:
+        enum:
+        - snapshot
+        - view
+        - end
+        type: string
+      version:
+        minimum: 1
+        type: integer
+      view:
+        $ref: '#/definitions/JoinerTicket'
+    required:
+    - type
+    - version
+    type: object
   Member:
     properties:
       added_at:
@@ -769,6 +788,25 @@ definitions:
     - version
     - waiting_count
     type: object
+  PublicQueueStreamEvent:
+    properties:
+      end:
+        $ref: '#/definitions/StreamEnd'
+      type:
+        enum:
+        - snapshot
+        - view
+        - end
+        type: string
+      version:
+        minimum: 1
+        type: integer
+      view:
+        $ref: '#/definitions/PublicQueue'
+    required:
+    - type
+    - version
+    type: object
   Queue:
     properties:
       cap:
@@ -1001,6 +1039,20 @@ definitions:
     required:
     - basis
     - seconds
+    type: object
+  StreamEnd:
+    properties:
+      reason:
+        enum:
+        - ticket_ended
+        - queue_deleted
+        - session_ended
+        - token_expired
+        - access_revoked
+        - server_shutdown
+        type: string
+    required:
+    - reason
     type: object
   TicketCommandResult:
     properties:
@@ -1920,6 +1972,54 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
       summary: Get a queue's public page
+      tags:
+      - public
+  /public/queues/{slug}/stream:
+    get:
+      description: |-
+        A server-sent event stream of the queue's public page, for the join page. No sign-in. Open it with `EventSource`; each `data` line is one `PublicQueueStreamEvent` in JSON and `view` is the same `PublicQueue` that `GET /public/queues/{slug}` answers.
+        The stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
+        An `end` event comes before the server closes the stream for good: `queue_deleted` (call `EventSource.close()`) or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds.
+        Errors come before the stream starts, as problem+json. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
+      parameters:
+      - description: The queue's public slug
+        in: path
+        name: slug
+        required: true
+        type: string
+      produces:
+      - text/event-stream
+      - application/problem+json
+      responses:
+        "200":
+          description: A text/event-stream; each data line is one of these
+          schema:
+            $ref: '#/definitions/PublicQueueStreamEvent'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout (the stream could not open within 10 seconds)
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Follow a queue's public page live
       tags:
       - public
   /public/queues/{slug}/tickets:
@@ -4187,6 +4287,56 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
       summary: Leave the queue
+      tags:
+      - public
+  /tickets/{ticketToken}/stream:
+    get:
+      description: |-
+        A server-sent event stream of the joiner's ticket, for the status page, opened with the private `token` from the join answer. No sign-in: the token is the credential. Open it with `EventSource`; each `data` line is one `JoinerTicketStreamEvent` in JSON and `view` is the same `JoinerTicket` that `GET /tickets/{ticketToken}` answers.
+        The stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view (position, people ahead and expected wait move as others are served or leave). `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
+        An `end` event comes before the server closes the stream for good: `ticket_ended` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds.
+        Errors come before the stream starts, as problem+json. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      produces:
+      - text/event-stream
+      - application/problem+json
+      responses:
+        "200":
+          description: A text/event-stream; each data line is one of these
+          schema:
+            $ref: '#/definitions/JoinerTicketStreamEvent'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout (the stream could not open within 10 seconds)
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Follow a ticket live
       tags:
       - public
 securityDefinitions:
