@@ -451,6 +451,50 @@ func (q *Queries) MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64,
 	return column_1, err
 }
 
+const setTicketNotifications = `-- name: SetTicketNotifications :one
+UPDATE ticket
+SET
+    notifications_on = $2
+WHERE
+    id = $1
+RETURNING
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+`
+
+type SetTicketNotificationsParams struct {
+	ID              int64 `json:"id"`
+	NotificationsOn bool  `json:"notifications_on"`
+}
+
+func (q *Queries) SetTicketNotifications(ctx context.Context, arg SetTicketNotificationsParams) (Ticket, error) {
+	row := q.db.QueryRow(ctx, setTicketNotifications, arg.ID, arg.NotificationsOn)
+	var i Ticket
+	err := row.Scan(
+		&i.ID,
+		&i.QueueID,
+		&i.NumberEpoch,
+		&i.Number,
+		&i.DisplayName,
+		&i.Phone,
+		&i.TokenHash,
+		&i.LinkTokenHash,
+		&i.State,
+		&i.OrderKey,
+		&i.NearFrontArmed,
+		&i.NearFrontCrossings,
+		&i.NotificationsOn,
+		&i.SmsSent,
+		&i.LastDeliveryStatus,
+		&i.LastDeliveryAt,
+		&i.AddedBy,
+		&i.UserID,
+		&i.JoinedAt,
+		&i.CalledAt,
+		&i.EndedAt,
+	)
+	return i, err
+}
+
 const takeTicketNumber = `-- name: TakeTicketNumber :one
 UPDATE queue
 SET

@@ -136,3 +136,12 @@ WHERE
     id = $1
 RETURNING
     *;
+
+-- name: SetTicketNotifications :one
+UPDATE ticket
+SET
+    notifications_on = $2
+WHERE
+    id = $1
+RETURNING
+    *;

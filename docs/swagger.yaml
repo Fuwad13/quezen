@@ -947,6 +947,11 @@ definitions:
     - ticket
     - version
     type: object
+  TicketNotificationsUpdate:
+    properties:
+      notifications_on:
+        type: boolean
+    type: object
   TokenRefresh:
     properties:
       access_expires_at:
@@ -1680,6 +1685,88 @@ paths:
       security:
       - BearerAuth: []
       summary: Get one of my tickets
+      tags:
+      - my-tickets
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Sets whether one of the signed-in user's tickets gets notifications, with the same rules as `PATCH /tickets/{ticketToken}`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
+        Send `{"notifications_on": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{"pointer": "", "code": "no_fields"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`. Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.
+        Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's public ref
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketRef
+        required: true
+        type: string
+      - description: The new setting
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/TicketNotificationsUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: The ticket with the new setting
+          schema:
+            $ref: '#/definitions/JoinerTicket'
+        "400":
+          description: malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired or account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Turn notifications on or off for one of my tickets
       tags:
       - my-tickets
   /me/tickets/{ticketRef}/leave:
@@ -3831,6 +3918,78 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
       summary: Get a ticket
+      tags:
+      - public
+    patch:
+      consumes:
+      - application/json
+      description: |-
+        Sets whether this ticket gets notifications, opened with the private `token` from the join answer. No sign-in: the token is the credential. Send `{"notifications_on": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{"pointer": "", "code": "no_fields"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`.
+        Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.
+        Works while the queue is open, paused or closed. Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
+      parameters:
+      - description: The ticket's private token from the join answer
+        in: path
+        maxLength: 22
+        minLength: 22
+        name: ticketToken
+        required: true
+        type: string
+      - description: The new setting
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/TicketNotificationsUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: The ticket with the new setting
+          schema:
+            $ref: '#/definitions/JoinerTicket'
+        "400":
+          description: malformed_request
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "410":
+          description: queue_deleted
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      summary: Turn ticket notifications on or off
       tags:
       - public
   /tickets/{ticketToken}/leave:
