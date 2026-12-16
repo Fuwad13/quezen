@@ -534,6 +534,279 @@ const docTemplate = `{
                 }
             }
         },
+        "/me/invitations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Pending invitations addressed to the caller's account email, the address Google verified when the account was made, matched case-insensitively. Newest first. Expired invitations and those to deleted queues are left out.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "List my invitations",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/MyInvitationList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/me/invitations/{invitationId}/accept": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Makes the caller a member of the queue in the offered role. Only for an invitation addressed to the caller's account email; any other id answers 404 ` + "`" + `not_found` + "`" + `, as does an invitation to a deleted queue. Adds the member, raises the queue's ` + "`" + `version` + "`" + ` by 1 and writes a ` + "`" + `member_added` + "`" + ` event, in one transaction under the queue lock.\n409 ` + "`" + `invitation_not_pending` + "`" + ` when the invitation expired or was revoked, accepted or declined; ` + "`" + `already_member` + "`" + ` when the caller is already a member; ` + "`" + `member_limit` + "`" + ` when the queue has 20 members.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "Accept an invitation",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Invitation id",
+                        "name": "invitationId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AcceptedInvitation"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invitation_not_pending, already_member, member_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/me/invitations/{invitationId}/decline": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Turns down an invitation addressed to the caller's account email; any other id answers 404 ` + "`" + `not_found` + "`" + `. 409 ` + "`" + `invitation_not_pending` + "`" + ` when it expired or was revoked, accepted or declined. Writes no queue event.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on accept.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "Decline an invitation",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Invitation id",
+                        "name": "invitationId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Declined"
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invitation_not_pending",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/meta": {
             "get": {
                 "description": "What the web app needs before any other call: the API version, the Web Push public key (null while the instance has none), the notification channels it offers (empty for now) and its limits. Needs no sign-in.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
@@ -1341,6 +1614,325 @@ const docTemplate = `{
                     },
                     "422": {
                         "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/invitations": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The queue's pending invitations, newest first, at most 20 live ones. An invitation past its expiry stays in the list with ` + "`" + `status` + "`" + ` ` + "`" + `expired` + "`" + ` until the host revokes it or creates another invitation. Accepted, declined and revoked invitations are not listed. Needs ` + "`" + `queue.manage_members` + "`" + ` (host only); other members get 403 ` + "`" + `forbidden` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "List a queue's invitations",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/InvitationList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Invites an email address as ` + "`" + `manager` + "`" + ` or ` + "`" + `staff` + "`" + `. The invitation expires 7 days after it is made. No email is sent: the host tells the person, who signs in with Google using that address and accepts it from ` + "`" + `GET /me/invitations` + "`" + `. The answer is the same whether or not an account exists for the address. Creating an invitation writes no queue event and leaves the queue's ` + "`" + `version` + "`" + ` unchanged. Needs ` + "`" + `queue.manage_members` + "`" + ` (host only).\nThe email is matched case-insensitively. 409 ` + "`" + `already_member` + "`" + ` when a member of the queue has that email, ` + "`" + `invitation_pending` + "`" + ` when it already has a pending invitation (revoke it first to change the role), ` + "`" + `member_limit` + "`" + ` when the queue has 20 members (host included), and ` + "`" + `invitation_limit` + "`" + ` when it has 20 pending invitations. Invitations past their expiry do not count and are stored as ` + "`" + `expired` + "`" + ` by this call.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "Invite someone to a queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "Who to invite and as what",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InvitationCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/Invitation"
+                        },
+                        "headers": {
+                            "Location": {
+                                "type": "string",
+                                "description": "/api/v1/queues/{queueId}/invitations/{invitationId}"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "already_member, invitation_pending, member_limit, invitation_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/invitations/{invitationId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Withdraws a pending invitation, including one past its expiry, which removes it from the list. An invitation that was already accepted, declined or revoked answers 409 ` + "`" + `invitation_not_pending` + "`" + `; an id that is not an invitation of this queue answers 404 ` + "`" + `not_found` + "`" + `. Writes no queue event and leaves the queue's ` + "`" + `version` + "`" + ` unchanged. Needs ` + "`" + `queue.manage_members` + "`" + ` (host only).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "invitations"
+                ],
+                "summary": "Revoke an invitation",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Invitation id",
+                        "name": "invitationId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Revoked"
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invitation_not_pending",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -2200,6 +2792,36 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "AcceptedInvitation": {
+            "type": "object",
+            "required": [
+                "queue_id",
+                "queue_name",
+                "role",
+                "version"
+            ],
+            "properties": {
+                "queue_id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 42
+                },
+                "queue_name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "manager",
+                        "staff"
+                    ]
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
         "Channels": {
             "type": "object",
             "required": [
@@ -2278,6 +2900,87 @@ const docTemplate = `{
                     "enum": [
                         "ok"
                     ]
+                }
+            }
+        },
+        "Invitation": {
+            "type": "object",
+            "required": [
+                "created_at",
+                "email",
+                "expires_at",
+                "id",
+                "role",
+                "status"
+            ],
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "email": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 7
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "manager",
+                        "staff"
+                    ]
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "pending",
+                        "expired"
+                    ]
+                }
+            }
+        },
+        "InvitationCreate": {
+            "type": "object",
+            "required": [
+                "email",
+                "role"
+            ],
+            "properties": {
+                "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 320,
+                    "minLength": 3,
+                    "example": "helper@example.com"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "manager",
+                        "staff"
+                    ]
+                }
+            }
+        },
+        "InvitationList": {
+            "type": "object",
+            "required": [
+                "invitations"
+            ],
+            "properties": {
+                "invitations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Invitation"
+                    }
                 }
             }
         },
@@ -2617,6 +3320,60 @@ const docTemplate = `{
                 }
             }
         },
+        "MyInvitation": {
+            "type": "object",
+            "required": [
+                "created_at",
+                "expires_at",
+                "id",
+                "invited_by_name",
+                "queue_name",
+                "role"
+            ],
+            "properties": {
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "expires_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 7
+                },
+                "invited_by_name": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "queue_name": {
+                    "type": "string"
+                },
+                "role": {
+                    "type": "string",
+                    "enum": [
+                        "manager",
+                        "staff"
+                    ]
+                }
+            }
+        },
+        "MyInvitationList": {
+            "type": "object",
+            "required": [
+                "invitations"
+            ],
+            "properties": {
+                "invitations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/MyInvitation"
+                    }
+                }
+            }
+        },
         "Permission": {
             "type": "string",
             "enum": [
@@ -2664,6 +3421,11 @@ const docTemplate = `{
                         "not_found",
                         "invalid_transition",
                         "host_queue_limit",
+                        "already_member",
+                        "invitation_pending",
+                        "invitation_not_pending",
+                        "member_limit",
+                        "invitation_limit",
                         "host_role_locked",
                         "queue_paused",
                         "queue_closed",
