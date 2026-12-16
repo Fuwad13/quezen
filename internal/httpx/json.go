@@ -47,11 +47,12 @@ type Problem struct {
 	Title              string            `json:"title"`
 	Status             int               `json:"status"`
 	Detail             string            `json:"detail,omitempty"`
-	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,rate_limited,queue_busy,nobody_waiting,timeout,internal_error"`
+	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,already_in_queue,rate_limited,queue_busy,nobody_waiting,timeout,internal_error"`
 	RequestID          string            `json:"request_id"`
 	Errors             []FieldError      `json:"errors,omitempty"`
 	RequiredPermission access.Permission `json:"required_permission,omitempty"`
 	CurrentState       string            `json:"current_state,omitempty" enums:"open,paused,closed,waiting,called,served,no_show,left,removed,cancelled"`
+	TicketRef          string            `json:"ticket_ref,omitempty" minLength:"22" maxLength:"22" example:"q7Zt0Jx3m1Wc8V2bN5rS4A"`
 } //@name Problem
 
 type FieldError struct {

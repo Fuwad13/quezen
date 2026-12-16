@@ -23,6 +23,8 @@ type Handler struct {
 	logger       *zap.SugaredLogger
 	joinPerQueue ratelimiter.RateLimiter
 	joinPerIP    ratelimiter.RateLimiter
+	optionalUser func(http.Handler) http.Handler
+	requireUser  func(http.Handler) http.Handler
 }
 
 func NewHandler(svc *Service, logger *zap.SugaredLogger, joinPerQueue, joinPerIP ratelimiter.RateLimiter) *Handler {
@@ -33,14 +35,18 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Route("/public/queues/{slug}", func(r chi.Router) {
 		r.Get("/", h.publicQueue)
 		r.With(
+			middlewareOr(h.optionalUser),
 			httpx.RateLimitBy(h.joinPerQueue, h.logger, func(r *http.Request) string {
 				return httpx.RemoteClientIP(r) + "|" + chi.URLParam(r, "slug")
 			}),
 			httpx.RateLimitBy(h.joinPerIP, h.logger, httpx.RemoteClientIP),
+			h.perAccount(h.joinPerQueue, func(r *http.Request) string { return "|" + chi.URLParam(r, "slug") }),
+			h.perAccount(h.joinPerIP, func(*http.Request) string { return "" }),
 		).Post("/tickets", h.join)
 	})
 	r.Get("/tickets/{ticketToken}", h.ticket)
 	r.Post("/tickets/{ticketToken}/leave", h.leave)
+	h.meRoutes(r)
 }
 
 // @Summary		Get a queue's public page
@@ -66,23 +72,27 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 	_ = httpx.Write(w, http.StatusOK, view)
 }
 
-// @Summary		Join a queue as a guest
-// @Description	Takes a ticket in the queue. No sign-in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
+// @Summary		Join a queue
+// @Description	Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
 // @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
-// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, on top of the API-wide limit.
+// @Description	Sign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.
+// @Description	An access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.
+// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.
 // @Tags			public
 // @Accept			json
 // @Produce		json,application/problem+json
 // @Param			slug			path		string			true	"The queue's public slug"
 // @Param			Idempotency-Key	header		string			true	"UUID made by the client for this join"	format(uuid)
-// @Param			body			body		joinRequest		true	"Who is joining"
+// @Param			body			body		joinRequest		true	"Who is joining; display_name may be left out when signed in"
 // @Success		200				{object}	joinResponse	"A retry of an earlier join: the same ticket as it is now"
 // @Success		201				{object}	joinResponse	"Joined"
 // @Header			200,201			{string}	Location		"/api/v1/tickets/{token}, the ticket in the API"
 // @Failure		400				{object}	httpx.Problem	"idempotency_key_required, malformed_request"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired or account_disabled, only when an access token is sent"
+// @Failure		403				{object}	httpx.Problem	"origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"queue_paused, queue_closed, queue_full"
+// @Failure		409				{object}	httpx.Problem	"queue_paused, queue_closed, queue_full, already_in_queue (with ticket_ref)"
 // @Failure		410				{object}	httpx.Problem	"queue_deleted"
 // @Failure		422				{object}	httpx.Problem	"validation_failed, sms_not_enabled, idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
@@ -100,7 +110,7 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ReadBody(w, r, &req) {
 		return
 	}
-	resp, token, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req)
+	resp, token, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req, accountFrom(r))
 	if err == nil {
 		w.Header().Set("Location", ticketPath+token)
 	}

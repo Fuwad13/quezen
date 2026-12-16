@@ -98,33 +98,37 @@ func (s *Service) Leave(ctx context.Context, token string) (queuecmd.Response, e
 		if err != nil {
 			return 0, nil, fmt.Errorf("lock ticket: %w", err)
 		}
-		switch t.State {
-		case stateLeft:
-			view, err := s.joinerView(ctx, q, row, t)
-			return http.StatusOK, view, err
-		case stateWaiting, stateCalled:
-		default:
-			return 0, nil, queuecmd.TicketInvalidTransition(t.State)
-		}
-		ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: stateLeft})
-		if err != nil {
-			return 0, nil, fmt.Errorf("end ticket: %w", err)
-		}
-		updated, err := q.BumpQueueVersion(ctx, row.ID)
-		if err != nil {
-			return 0, nil, fmt.Errorf("bump queue version: %w", err)
-		}
-		if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
-			Type:     "ticket_left",
-			Actor:    queuecmd.JoinerActor(),
-			TicketID: &t.ID,
-			Payload:  map[string]any{"number": t.Number, "before": beforeOf(t)},
-		}); err != nil {
-			return 0, nil, err
-		}
-		view, err := s.joinerView(ctx, q, updated, ended)
-		return http.StatusOK, view, err
+		return s.leaveLocked(ctx, q, row, t)
 	})
+}
+
+func (s *Service) leaveLocked(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (int, any, error) {
+	switch t.State {
+	case stateLeft:
+		view, err := s.joinerView(ctx, q, row, t)
+		return http.StatusOK, view, err
+	case stateWaiting, stateCalled:
+	default:
+		return 0, nil, queuecmd.TicketInvalidTransition(t.State)
+	}
+	ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: stateLeft})
+	if err != nil {
+		return 0, nil, fmt.Errorf("end ticket: %w", err)
+	}
+	updated, err := q.BumpQueueVersion(ctx, row.ID)
+	if err != nil {
+		return 0, nil, fmt.Errorf("bump queue version: %w", err)
+	}
+	if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{
+		Type:     "ticket_left",
+		Actor:    queuecmd.JoinerActor(),
+		TicketID: &t.ID,
+		Payload:  map[string]any{"number": t.Number, "before": beforeOf(t)},
+	}); err != nil {
+		return 0, nil, err
+	}
+	view, err := s.joinerView(ctx, q, updated, ended)
+	return http.StatusOK, view, err
 }
 
 func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicket, error) {

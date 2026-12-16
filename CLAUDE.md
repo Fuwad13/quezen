@@ -22,7 +22,7 @@ internal/db/postgresql/  pool, WithTx, migrations/, queries/, sqlc/ (generated),
 docs/                    generated Swagger spec
 ```
 
-A feature package has `dto.go` (request and response types), `errors.go`, `service.go` (logic and SQL calls) and `handler.go` (annotated handlers and a `Routes(r chi.Router)` method). `cmd/api/main.go` builds the service and handler; `mount()` in `cmd/api/api.go` mounts `Routes` inside the request-timeout group. Routes for signed-in users sit behind `auth.Handler.RequireUser`, and the handler reads the user with `auth.PrincipalFromContext`.
+A feature package has `dto.go` (request and response types), `errors.go`, `service.go` (logic and SQL calls) and `handler.go` (annotated handlers and a `Routes(r chi.Router)` method). `cmd/api/main.go` builds the service and handler; `mount()` in `cmd/api/api.go` mounts `Routes` inside the request-timeout group. Routes for signed-in users sit behind `auth.Handler.RequireUser`, and the handler reads the user with `auth.PrincipalFromContext`. The join route, open to guests and signed-in users, sits behind `auth.Handler.OptionalUser`.
 
 ## The API docs are the frontend's contract
 
@@ -47,7 +47,7 @@ For every new or changed handler:
 - Commands are POST sub-resources (`/queues/{queueId}/pause`), not field updates. Settings edits are `PATCH` merge patches: absent means unchanged, `null` clears a nullable field.
 - Lists use opaque cursors: `limit` 1 to 200 (default 50) and `next_cursor`, null on the last page.
 - Permissions, not role names, decide access. A caller who is not a member gets 404 `not_found`, never 403, so ids reveal nothing. A member without the permission gets 403 `forbidden` with `required_permission`. A command in the wrong state gets 409 `invalid_transition` with `current_state`.
-- Every state-changing queue route needs an `Idempotency-Key` UUID header. A retry with the same key replays the first stored answer; the same key on a different request is 422 `idempotency_key_reused`. The one exception is `POST /tickets/{ticketToken}/leave`: leaving is safe to repeat, so it runs in `queuecmd.RunLocked` (lock timeout and `queue_busy`, no stored answer).
+- Every state-changing queue route needs an `Idempotency-Key` UUID header. A retry with the same key replays the first stored answer; the same key on a different request is 422 `idempotency_key_reused`. The exceptions are `POST /tickets/{ticketToken}/leave` and `POST /me/tickets/{ticketRef}/leave`: leaving is safe to repeat, so they run in `queuecmd.RunLocked` (lock timeout and `queue_busy`, no stored answer).
 - Ticket tokens are credentials. They never reach logs, queue events or `idempotency_record`; the request logger logs routes under `/api/v1/tickets/` by their route pattern.
 
 ## Commands that change a queue
