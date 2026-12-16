@@ -111,3 +111,59 @@ WHERE
     id = $1
 RETURNING
     *;
+
+-- name: NeighbourOrderKeys :many
+SELECT
+    order_key
+FROM
+    ticket
+WHERE
+    queue_id = sqlc.arg (queue_id)
+    AND state = 'waiting'
+    AND id <> sqlc.arg (ticket_id)
+ORDER BY
+    order_key
+OFFSET
+    sqlc.arg (skip)
+LIMIT
+    2;
+
+-- name: MoveTicketBack :one
+UPDATE ticket
+SET
+    state = 'waiting',
+    called_at = NULL,
+    order_key = $2
+WHERE
+    id = $1
+RETURNING
+    *;
+
+-- name: RenumberWaitingNegative :exec
+UPDATE ticket
+SET
+    order_key = - order_key
+WHERE
+    queue_id = $1
+    AND state = 'waiting';
+
+-- name: RenumberWaiting :exec
+UPDATE ticket t
+SET
+    order_key = r.rank * 1024
+FROM
+    (
+        SELECT
+            w.id,
+            row_number() OVER (
+                ORDER BY
+                    w.order_key DESC
+            ) AS rank
+        FROM
+            ticket w
+        WHERE
+            w.queue_id = $1
+            AND w.state = 'waiting'
+    ) r
+WHERE
+    t.id = r.id;
