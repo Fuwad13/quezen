@@ -24,6 +24,7 @@ type Querier interface {
 	CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue, error)
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
+	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
@@ -31,6 +32,7 @@ type Querier interface {
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
 	GetQueue(ctx context.Context, id int64) (Queue, error)
 	GetQueueBySlug(ctx context.Context, slug string) (Queue, error)
+	GetQueueMember(ctx context.Context, arg GetQueueMemberParams) (GetQueueMemberRow, error)
 	GetQueueWithPermission(ctx context.Context, arg GetQueueWithPermissionParams) (Queue, error)
 	GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (GetRefreshTokenByHashRow, error)
 	GetTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
@@ -40,6 +42,7 @@ type Querier interface {
 	InsertTicket(ctx context.Context, arg InsertTicketParams) (Ticket, error)
 	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
+	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
@@ -53,6 +56,7 @@ type Querier interface {
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
 	SetLockTimeout(ctx context.Context) error
+	SetQueueMemberRole(ctx context.Context, arg SetQueueMemberRoleParams) error
 	SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
