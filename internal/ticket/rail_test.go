@@ -175,7 +175,7 @@ func TestRailNeverShowsOtherJoiners(t *testing.T) {
 		if !strings.Contains(body, `"front_numbers":[`) {
 			t.Errorf("%s has no front_numbers: %s", name, body)
 		}
-		secrets := []string{"Secret Guest", "1712345678", "5678"}
+		secrets := []string{"Secret Guest", "1712345678", `"phone":`}
 		for _, other := range g {
 			secrets = append(secrets, other.Token, other.Ticket.Ref)
 		}
