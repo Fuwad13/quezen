@@ -53,7 +53,8 @@ func (h *Handler) Routes(r chi.Router) {
 }
 
 // @Summary		Get a queue's public page
-// @Description	What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts only, never anyone's name.
+// @Description	What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token.
+// @Description	`serving_number` is the number of the most recently called ticket still being called, null when there is none. `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides.
 // @Description	`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
 // @Tags			public
 // @Produce		json,application/problem+json
@@ -77,7 +78,7 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Join a queue
 // @Description	Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.
-// @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`.
+// @Description	The `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`. `ticket` and `queue` are the same as in `GET /tickets/{ticketToken}`.
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
 // @Description	Sign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.
 // @Description	An access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.

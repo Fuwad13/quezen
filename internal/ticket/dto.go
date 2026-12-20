@@ -16,6 +16,8 @@ const (
 
 	phoneMasked = "masked"
 	phoneFull   = "full"
+
+	maxFrontNumbers = 7
 )
 
 type joinRequest struct {
@@ -42,6 +44,9 @@ type publicQueue struct {
 	AcceptsJoins    bool              `json:"accepts_joins"`
 	BlockedReason   *string           `json:"blocked_reason" enums:"paused,closed,full" extensions:"x-nullable"`
 	WaitingCount    int32             `json:"waiting_count" minimum:"0"`
+	ServingNumber   *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
+	FrontNumbers    []int32           `json:"front_numbers"`
+	NextNumber      int32             `json:"next_number" minimum:"1"`
 	EWT             ewt               `json:"ewt"`
 	Channels        channels          `json:"channels"`
 	PhoneVisibility string            `json:"phone_visibility" enums:"masked,full"`
@@ -62,10 +67,12 @@ type joinerTicketInfo struct {
 } //@name JoinerTicketInfo
 
 type joinerQueue struct {
-	Slug     string            `json:"slug" example:"a1B2c3D4e5F6"`
-	Name     string            `json:"name"`
-	State    access.QueueState `json:"state"`
-	Channels channels          `json:"channels"`
+	Slug          string            `json:"slug" example:"a1B2c3D4e5F6"`
+	Name          string            `json:"name"`
+	State         access.QueueState `json:"state"`
+	ServingNumber *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
+	FrontNumbers  []int32           `json:"front_numbers"`
+	Channels      channels          `json:"channels"`
 } //@name JoinerQueue
 
 type joinResponse struct {
