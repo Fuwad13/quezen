@@ -42,6 +42,7 @@ type joinerSnapshot struct {
 	at       time.Time
 	interval time.Duration
 	channels channels
+	rail     railNumbers
 	tickets  map[int64]repo.Ticket
 	ahead    map[int64]int32
 }
@@ -126,6 +127,7 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 		if err != nil {
 			return fmt.Errorf("list active tickets: %w", err)
 		}
+		snap.rail = railNumbersOf(tickets)
 		var waiting int32
 		for _, t := range tickets {
 			snap.tickets[t.ID] = t
@@ -149,7 +151,7 @@ func (snap joinerSnapshot) view(ticketID int64) (joinerTicket, bool) {
 	if !ok {
 		return joinerTicket{}, false
 	}
-	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.channels, snap.at), true
+	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.channels, snap.rail, snap.at), true
 }
 
 func ticketEnded(state string) bool {
@@ -230,7 +232,7 @@ func (h *StreamHandler) publicStream(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Follow a ticket live
 // @Description	A server-sent event stream of the joiner's ticket, for the status page, opened with the private `token` from the join answer. No sign-in: the token is the credential. Open it with `EventSource`; each `data` line is one `JoinerTicketStreamEvent` in JSON and `view` is the same `JoinerTicket` that `GET /tickets/{ticketToken}` answers.
-// @Description	The stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view (position, people ahead and expected wait move as others are served or leave). `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
+// @Description	The stream starts with `retry: 3000`, then a `snapshot` event with the current view. After every change to the queue it sends a `view` event with the whole new view (position, people ahead, expected wait, `queue.serving_number` and `queue.front_numbers` move as others are served or leave). `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
 // @Description	An `end` event comes before the server closes the stream for good: `ticket_ended` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds.
 // @Description	Errors come before the stream starts, as problem+json. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`. `EventSource` does not retry after a non-200 answer, so handle 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
 // @Tags			public

@@ -155,3 +155,41 @@ WHERE
     id = $1
 RETURNING
     *;
+
+-- name: ListRailNumbers :many
+(
+    SELECT
+        c.state,
+        c.number,
+        c.order_key
+    FROM
+        ticket c
+    WHERE
+        c.queue_id = sqlc.arg (queue_id)
+        AND c.state = 'called'
+    ORDER BY
+        c.called_at DESC,
+        c.id DESC
+    LIMIT
+        1
+)
+UNION ALL
+(
+    SELECT
+        w.state,
+        w.number,
+        w.order_key
+    FROM
+        ticket w
+    WHERE
+        w.queue_id = sqlc.arg (queue_id)
+        AND w.state = 'waiting'
+    ORDER BY
+        w.order_key,
+        w.id
+    LIMIT
+        sqlc.arg (front_limit)
+)
+ORDER BY
+    state,
+    order_key;

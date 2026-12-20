@@ -56,12 +56,19 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return err
 		}
+		rail, err := s.railNumbers(ctx, q, row.ID)
+		if err != nil {
+			return err
+		}
 		view = publicQueue{
 			Version:         row.Version,
 			Slug:            row.Slug,
 			Name:            row.Name,
 			State:           row.State,
 			WaitingCount:    counts.Waiting,
+			ServingNumber:   rail.serving,
+			FrontNumbers:    rail.front,
+			NextNumber:      row.NextNumber,
 			Channels:        chans,
 			PhoneVisibility: phoneMasked,
 		}

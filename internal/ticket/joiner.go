@@ -143,19 +143,74 @@ func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queu
 	if err != nil {
 		return joinerTicket{}, err
 	}
-	return joinerViewOf(row, info, chans, s.now()), nil
+	rail, err := s.railNumbers(ctx, q, row.ID)
+	if err != nil {
+		return joinerTicket{}, err
+	}
+	return joinerViewOf(row, info, chans, rail, s.now()), nil
 }
 
-func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, now time.Time) joinerTicket {
+type railNumbers struct {
+	serving *int32
+	front   []int32
+}
+
+func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int64) (railNumbers, error) {
+	rows, err := q.ListRailNumbers(ctx, repo.ListRailNumbersParams{QueueID: queueID, FrontLimit: maxFrontNumbers})
+	if err != nil {
+		return railNumbers{}, fmt.Errorf("list rail numbers: %w", err)
+	}
+	rail := railNumbers{front: make([]int32, 0, maxFrontNumbers)}
+	for _, r := range rows {
+		if r.State == stateCalled {
+			rail.serving = &r.Number
+		} else {
+			rail.front = append(rail.front, r.Number)
+		}
+	}
+	return rail, nil
+}
+
+func railNumbersOf(tickets []repo.Ticket) railNumbers {
+	rail := railNumbers{front: make([]int32, 0, maxFrontNumbers)}
+	var latest *repo.Ticket
+	for i := range tickets {
+		t := &tickets[i]
+		switch {
+		case t.State == stateCalled:
+			if latest == nil || calledAfter(t, latest) {
+				latest = t
+			}
+		case t.State == stateWaiting && len(rail.front) < maxFrontNumbers:
+			rail.front = append(rail.front, t.Number)
+		}
+	}
+	if latest != nil {
+		number := latest.Number
+		rail.serving = &number
+	}
+	return rail
+}
+
+func calledAfter(a, b *repo.Ticket) bool {
+	if order := a.CalledAt.Compare(*b.CalledAt); order != 0 {
+		return order > 0
+	}
+	return a.ID > b.ID
+}
+
+func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail railNumbers, now time.Time) joinerTicket {
 	return joinerTicket{
 		Version:    row.Version,
 		ServerTime: now.UTC(),
 		Ticket:     info,
 		Queue: joinerQueue{
-			Slug:     row.Slug,
-			Name:     row.Name,
-			State:    row.State,
-			Channels: chans,
+			Slug:          row.Slug,
+			Name:          row.Name,
+			State:         row.State,
+			ServingNumber: rail.serving,
+			FrontNumbers:  rail.front,
+			Channels:      chans,
 		},
 	}
 }
@@ -163,6 +218,7 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, now tim
 // @Summary		Get a ticket
 // @Description	The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
 // @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
+// @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token.
 // @Description	A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Produce		json,application/problem+json

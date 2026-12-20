@@ -80,6 +80,7 @@ type Querier interface {
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
+	ListRailNumbers(ctx context.Context, arg ListRailNumbersParams) ([]ListRailNumbersRow, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
 	ListTicketPushSubscriptions(ctx context.Context, ticketID int64) ([]ListTicketPushSubscriptionsRow, error)

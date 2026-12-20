@@ -335,6 +335,76 @@ func (q *Queries) ListEstimatorEvents(ctx context.Context, arg ListEstimatorEven
 	return items, nil
 }
 
+const listRailNumbers = `-- name: ListRailNumbers :many
+(
+    SELECT
+        c.state,
+        c.number,
+        c.order_key
+    FROM
+        ticket c
+    WHERE
+        c.queue_id = $1
+        AND c.state = 'called'
+    ORDER BY
+        c.called_at DESC,
+        c.id DESC
+    LIMIT
+        1
+)
+UNION ALL
+(
+    SELECT
+        w.state,
+        w.number,
+        w.order_key
+    FROM
+        ticket w
+    WHERE
+        w.queue_id = $1
+        AND w.state = 'waiting'
+    ORDER BY
+        w.order_key,
+        w.id
+    LIMIT
+        $2
+)
+ORDER BY
+    state,
+    order_key
+`
+
+type ListRailNumbersParams struct {
+	QueueID    int64 `json:"queue_id"`
+	FrontLimit int32 `json:"front_limit"`
+}
+
+type ListRailNumbersRow struct {
+	State    string `json:"state"`
+	Number   int32  `json:"number"`
+	OrderKey int64  `json:"order_key"`
+}
+
+func (q *Queries) ListRailNumbers(ctx context.Context, arg ListRailNumbersParams) ([]ListRailNumbersRow, error) {
+	rows, err := q.db.Query(ctx, listRailNumbers, arg.QueueID, arg.FrontLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRailNumbersRow
+	for rows.Next() {
+		var i ListRailNumbersRow
+		if err := rows.Scan(&i.State, &i.Number, &i.OrderKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockQueueByTokenHash = `-- name: LockQueueByTokenHash :one
 SELECT
     q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.show_full_phone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at
