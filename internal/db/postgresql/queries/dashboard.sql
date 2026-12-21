@@ -15,6 +15,12 @@ SELECT
     (
         count(*) FILTER (
             WHERE
+                state = 'serving'
+        )
+    )::integer AS serving,
+    (
+        count(*) FILTER (
+            WHERE
                 state = 'served'
                 AND ended_at >= sqlc.arg (served_since)::timestamptz
         )
@@ -24,6 +30,6 @@ FROM
 WHERE
     queue_id = sqlc.arg (queue_id)
     AND (
-        state IN ('waiting', 'called')
+        state IN ('waiting', 'called', 'serving')
         OR ended_at >= sqlc.arg (served_since)::timestamptz
     );

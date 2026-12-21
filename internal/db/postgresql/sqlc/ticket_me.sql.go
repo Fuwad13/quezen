@@ -19,7 +19,7 @@ FROM
 WHERE
     queue_id = $1
     AND user_id = $2
-    AND state IN ('waiting', 'called')
+    AND state IN ('waiting', 'called', 'serving')
 `
 
 type GetUserActiveTicketInQueueParams struct {
@@ -36,7 +36,7 @@ func (q *Queries) GetUserActiveTicketInQueue(ctx context.Context, arg GetUserAct
 
 const getUserTicketByRef = `-- name: GetUserTicketByRef :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
 FROM
     ticket
 WHERE
@@ -78,19 +78,20 @@ func (q *Queries) GetUserTicketByRef(ctx context.Context, arg GetUserTicketByRef
 		&i.JoinedAt,
 		&i.CalledAt,
 		&i.EndedAt,
+		&i.ServiceStartedAt,
 	)
 	return i, err
 }
 
 const listUserActiveTickets = `-- name: ListUserActiveTickets :many
 SELECT
-    t.id, t.queue_id, t.number_epoch, t.number, t.display_name, t.phone, t.token_hash, t.link_token_hash, t.state, t.order_key, t.near_front_armed, t.near_front_crossings, t.notifications_on, t.sms_sent, t.last_delivery_status, t.last_delivery_at, t.added_by, t.user_id, t.joined_at, t.called_at, t.ended_at
+    t.id, t.queue_id, t.number_epoch, t.number, t.display_name, t.phone, t.token_hash, t.link_token_hash, t.state, t.order_key, t.near_front_armed, t.near_front_crossings, t.notifications_on, t.sms_sent, t.last_delivery_status, t.last_delivery_at, t.added_by, t.user_id, t.joined_at, t.called_at, t.ended_at, t.service_started_at
 FROM
     ticket t
     JOIN queue q ON q.id = t.queue_id
 WHERE
     t.user_id = $1
-    AND t.state IN ('waiting', 'called')
+    AND t.state IN ('waiting', 'called', 'serving')
     AND q.deleted_at IS NULL
 ORDER BY
     t.joined_at DESC,
@@ -130,6 +131,7 @@ func (q *Queries) ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) 
 			&i.JoinedAt,
 			&i.CalledAt,
 			&i.EndedAt,
+			&i.ServiceStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -192,7 +194,7 @@ func (q *Queries) LockQueueByUserTicketRef(ctx context.Context, arg LockQueueByU
 
 const lockUserTicketByRef = `-- name: LockUserTicketByRef :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
 FROM
     ticket
 WHERE
@@ -235,6 +237,7 @@ func (q *Queries) LockUserTicketByRef(ctx context.Context, arg LockUserTicketByR
 		&i.JoinedAt,
 		&i.CalledAt,
 		&i.EndedAt,
+		&i.ServiceStartedAt,
 	)
 	return i, err
 }

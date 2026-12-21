@@ -203,6 +203,7 @@ type Ticket struct {
 	JoinedAt           time.Time   `json:"joined_at"`
 	CalledAt           *time.Time  `json:"called_at"`
 	EndedAt            *time.Time  `json:"ended_at"`
+	ServiceStartedAt   *time.Time  `json:"service_started_at"`
 }
 
 type UserIdentity struct {

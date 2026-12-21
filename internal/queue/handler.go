@@ -254,7 +254,7 @@ func (h *Handler) resume(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Close a queue
-// @Description	Open or paused to closed. `keep_serving` keeps the active tickets so the team can finish the line; `cancel_all` ends every active ticket as cancelled. A closed queue refuses joins. A closed queue answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+// @Description	Open or paused to closed. `keep_serving` keeps the active tickets so the team can finish the line; `cancel_all` ends every active ticket (waiting, called or serving) as cancelled. A closed queue refuses joins. A closed queue answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
 // @Tags			queues
 // @Accept			json

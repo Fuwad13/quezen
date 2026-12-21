@@ -15,6 +15,7 @@ FROM
 WHERE
     queue_id = sqlc.arg (queue_id)
     AND type IN (
+        'ticket_serving_started',
         'ticket_served',
         'ticket_skipped',
         'ticket_removed',
@@ -45,6 +46,7 @@ SET
     state = $2,
     order_key = $3,
     called_at = $4,
+    service_started_at = $5,
     ended_at = NULL
 WHERE
     id = $1

@@ -180,7 +180,7 @@ SET
     ended_at = now()
 WHERE
     queue_id = $1
-    AND state IN ('waiting', 'called');
+    AND state IN ('waiting', 'called', 'serving');
 
 -- name: ListMyQueues :many
 SELECT
@@ -197,7 +197,7 @@ SELECT
             ticket t
         WHERE
             t.queue_id = q.id
-            AND t.state IN ('waiting', 'called')
+            AND t.state IN ('waiting', 'called', 'serving')
     )::integer AS active_count
 FROM
     queue_member m

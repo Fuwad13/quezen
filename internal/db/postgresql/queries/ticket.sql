@@ -28,7 +28,7 @@ FROM
     ticket
 WHERE
     queue_id = $1
-    AND state IN ('waiting', 'called');
+    AND state IN ('waiting', 'called', 'serving');
 
 -- name: MaxWaitingOrderKey :one
 SELECT
@@ -172,6 +172,22 @@ RETURNING
         c.id DESC
     LIMIT
         1
+)
+UNION ALL
+(
+    SELECT
+        s.state,
+        s.number,
+        row_number() OVER (
+            ORDER BY
+                s.service_started_at,
+                s.id
+        ) AS order_key
+    FROM
+        ticket s
+    WHERE
+        s.queue_id = sqlc.arg (queue_id)
+        AND s.state = 'serving'
 )
 UNION ALL
 (

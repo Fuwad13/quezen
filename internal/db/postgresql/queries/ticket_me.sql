@@ -6,7 +6,7 @@ FROM
 WHERE
     queue_id = $1
     AND user_id = $2
-    AND state IN ('waiting', 'called');
+    AND state IN ('waiting', 'called', 'serving');
 
 -- name: ListUserActiveTickets :many
 SELECT
@@ -16,7 +16,7 @@ FROM
     JOIN queue q ON q.id = t.queue_id
 WHERE
     t.user_id = $1
-    AND t.state IN ('waiting', 'called')
+    AND t.state IN ('waiting', 'called', 'serving')
     AND q.deleted_at IS NULL
 ORDER BY
     t.joined_at DESC,

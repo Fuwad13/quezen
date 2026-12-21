@@ -246,7 +246,7 @@ func (h *Handler) principal(w http.ResponseWriter, r *http.Request) (uuid.UUID, 
 }
 
 // @Summary		List my active tickets
-// @Description	The signed-in user's waiting and called tickets in every queue, newest join first, on any device. Needs an access token (Authorization header or `__Host-qa_at` cookie); no queue role is needed. Each item is the same view `GET /tickets/{ticketToken}` gives, with its own queue's `version`. Ended tickets and deleted queues are left out; read an ended ticket with `GET /me/tickets/{ticketRef}`.
+// @Description	The signed-in user's waiting, called and serving tickets in every queue, newest join first, on any device. Needs an access token (Authorization header or `__Host-qa_at` cookie); no queue role is needed. Each item is the same view `GET /tickets/{ticketToken}` gives, with its own queue's `version`. Ended tickets and deleted queues are left out; read an ended ticket with `GET /me/tickets/{ticketRef}`.
 // @Description	An account holds at most one active ticket per queue, so the list is short and has no paging; it shows at most 200 tickets. `items` is empty when there are none.
 // @Tags			my-tickets
 // @Produce		json,application/problem+json
@@ -302,7 +302,7 @@ func (h *Handler) myTicket(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Leave the queue with one of my tickets
 // @Description	Ends one of the signed-in user's tickets as `left`, with the same rules as `POST /tickets/{ticketToken}/leave`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
-// @Description	Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+// @Description	Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing. A waiting or called ticket can leave; a ticket being served (`serving`), or that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
 // @Tags			my-tickets
 // @Produce		json,application/problem+json
 // @Security		BearerAuth
@@ -331,7 +331,7 @@ func (h *Handler) leaveMine(w http.ResponseWriter, r *http.Request) {
 // @Summary		Turn notifications on or off for one of my tickets
 // @Description	Sets whether one of the signed-in user's tickets gets notifications, with the same rules as `PATCH /tickets/{ticketToken}`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
 // @Description	Send `{"notifications_on": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{"pointer": "", "code": "no_fields"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`. Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.
-// @Description	Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
+// @Description	Only a waiting or called ticket can change: a ticket being served (`serving`), or that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.
 // @Tags			my-tickets
 // @Accept			json
 // @Produce		json,application/problem+json

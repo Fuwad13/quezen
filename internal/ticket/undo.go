@@ -23,7 +23,7 @@ const (
 	userActiveKey     = "ticket_user_active_key"
 )
 
-var undoableEvents = []string{"ticket_served", "ticket_skipped", "ticket_removed", "ticket_moved_back"}
+var undoableEvents = []string{"ticket_serving_started", "ticket_served", "ticket_skipped", "ticket_removed", "ticket_moved_back"}
 
 var errEventNotFound = &queuecmd.Error{Status: http.StatusNotFound, Code: "not_found", Title: "Event not found"}
 
@@ -34,8 +34,8 @@ func undoNotAllowed(detail string) *queuecmd.Error {
 var errUndoExpired = &queuecmd.Error{Status: http.StatusConflict, Code: "undo_expired", Title: "The undo window has passed"}
 
 // @Summary		Undo a ticket action
-// @Description	Reverses one of the last ticket actions: `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position and call time it had before; the queue version rises by 1 and one `action_undone` event is written.
-// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+// @Description	Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
+// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `serving` while another ticket is being served, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
 // @Description	Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -132,6 +132,15 @@ func undoBlock(ctx context.Context, q *repo.Queries, ev repo.QueueEvent, now tim
 	if payload.Renumbered {
 		return before, undoNotAllowed("the line was renumbered by this move")
 	}
+	if payload.Before.State == stateServing {
+		busy, err := q.OtherServingTicket(ctx, repo.OtherServingTicketParams{QueueID: ev.QueueID, ID: ev.TicketID.Int64})
+		if err != nil {
+			return before, fmt.Errorf("check ticket in service: %w", err)
+		}
+		if busy {
+			return before, undoNotAllowed("another ticket is being served")
+		}
+	}
 	return payload.Before, nil
 }
 
@@ -156,7 +165,7 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 		if err != nil {
 			return 0, nil, fmt.Errorf("lock ticket: %w", err)
 		}
-		if t.State != stateWaiting && t.State != stateCalled {
+		if ticketEnded(t.State) {
 			counts, err := q.CountActiveTickets(ctx, row.ID)
 			if err != nil {
 				return 0, nil, fmt.Errorf("count tickets: %w", err)
@@ -178,7 +187,7 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 				}
 			}
 		}
-		restored, err := q.RestoreTicket(ctx, repo.RestoreTicketParams{ID: t.ID, State: before.State, OrderKey: key, CalledAt: before.CalledAt})
+		restored, err := q.RestoreTicket(ctx, repo.RestoreTicketParams{ID: t.ID, State: before.State, OrderKey: key, CalledAt: before.CalledAt, ServiceStartedAt: before.ServiceStartedAt})
 		if queuecmd.IsUniqueViolation(err, userActiveKey) {
 			return 0, nil, undoNotAllowed("this person already holds another active ticket")
 		}

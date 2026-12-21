@@ -36,7 +36,7 @@ func (e *memberEnv) snapshot(id int64) string {
 	e.t.Helper()
 	var s string
 	if err := e.pool.QueryRow(context.Background(), `
-SELECT state || '|' || order_key || '|' || coalesce(called_at::text, '') || '|' || coalesce(ended_at::text, '') FROM ticket WHERE id = $1`, id).Scan(&s); err != nil {
+SELECT state || '|' || order_key || '|' || coalesce(called_at::text, '') || '|' || coalesce(service_started_at::text, '') || '|' || coalesce(ended_at::text, '') FROM ticket WHERE id = $1`, id).Scan(&s); err != nil {
 		e.t.Fatal(err)
 	}
 	return s

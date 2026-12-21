@@ -83,7 +83,7 @@ SET
     ended_at = now()
 WHERE
     queue_id = $1
-    AND state IN ('waiting', 'called')
+    AND state IN ('waiting', 'called', 'serving')
 `
 
 func (q *Queries) CancelActiveTickets(ctx context.Context, queueID int64) (int64, error) {
@@ -382,7 +382,7 @@ SELECT
             ticket t
         WHERE
             t.queue_id = q.id
-            AND t.state IN ('waiting', 'called')
+            AND t.state IN ('waiting', 'called', 'serving')
     )::integer AS active_count
 FROM
     queue_member m

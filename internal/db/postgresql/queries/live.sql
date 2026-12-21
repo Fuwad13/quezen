@@ -12,7 +12,7 @@ FROM
     ticket
 WHERE
     queue_id = $1
-    AND state IN ('waiting', 'called')
+    AND state IN ('waiting', 'called', 'serving')
 ORDER BY
     order_key,
     id;

@@ -155,7 +155,7 @@ func (snap joinerSnapshot) view(ticketID int64) (joinerTicket, bool) {
 }
 
 func ticketEnded(state string) bool {
-	return state != stateWaiting && state != stateCalled
+	return state != stateWaiting && state != stateCalled && state != stateServing
 }
 
 func (h *StreamHandler) rebuildContext(r *http.Request) (context.Context, context.CancelFunc) {

@@ -806,7 +806,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The signed-in user's waiting and called tickets in every queue, newest join first, on any device. Needs an access token (Authorization header or `__Host-qa_at` cookie); no queue role is needed. Each item is the same view `GET /tickets/{ticketToken}` gives, with its own queue's `version`. Ended tickets and deleted queues are left out; read an ended ticket with `GET /me/tickets/{ticketRef}`.\nAn account holds at most one active ticket per queue, so the list is short and has no paging; it shows at most 200 tickets. `items` is empty when there are none.",
+                "description": "The signed-in user's waiting, called and serving tickets in every queue, newest join first, on any device. Needs an access token (Authorization header or `__Host-qa_at` cookie); no queue role is needed. Each item is the same view `GET /tickets/{ticketToken}` gives, with its own queue's `version`. Ended tickets and deleted queues are left out; read an ended ticket with `GET /me/tickets/{ticketRef}`.\nAn account holds at most one active ticket per queue, so the list is short and has no paging; it shows at most 200 tickets. `items` is empty when there are none.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -939,7 +939,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets whether one of the signed-in user's tickets gets notifications, with the same rules as `PATCH /tickets/{ticketToken}`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.\nSend `{\"notifications_on\": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{\"pointer\": \"\", \"code\": \"no_fields\"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`. Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.\nOnly a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
+                "description": "Sets whether one of the signed-in user's tickets gets notifications, with the same rules as `PATCH /tickets/{ticketToken}`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.\nSend `{\"notifications_on\": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{\"pointer\": \"\", \"code\": \"no_fields\"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`. Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.\nOnly a waiting or called ticket can change: a ticket being served (`serving`), or that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1060,7 +1060,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Ends one of the signed-in user's tickets as `left`, with the same rules as `POST /tickets/{ticketToken}/leave`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.\nSend no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
+                "description": "Ends one of the signed-in user's tickets as `left`, with the same rules as `POST /tickets/{ticketToken}/leave`. Needs an access token (Authorization header or `__Host-qa_at` cookie); cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.\nSend no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing. A waiting or called ticket can leave; a ticket being served (`serving`), or that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A ref that is not one of the caller's tickets answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -1505,7 +1505,7 @@
         },
         "/public/queues/{slug}": {
             "get": {
-                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token.\n`serving_number` is the number of the most recently called ticket still being called, null when there is none. `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with `number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).\n`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.",
+                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token.\n`serving_number` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. `serving_numbers` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with `number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).\n`blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -2557,7 +2557,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Open or paused to closed. `keep_serving` keeps the active tickets so the team can finish the line; `cancel_all` ends every active ticket as cancelled. A closed queue refuses joins. A closed queue answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.",
+                "description": "Open or paused to closed. `keep_serving` keeps the active tickets so the team can finish the line; `cancel_all` ends every active ticket (waiting, called or serving) as cancelled. A closed queue refuses joins. A closed queue answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2679,7 +2679,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\n`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.\n`tickets` lists every active ticket (at most 500): called first, oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "description": "Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\n`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.\n`tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -2751,7 +2751,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Reverses one of the last ticket actions: `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position and call time it had before; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `serving` while another ticket is being served, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4006,7 +4006,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The line as members see it, page by page. `status=active` (the default) lists called tickets first, oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.\n`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called ticket has 0 ahead and no position; a finished ticket has neither. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).\nPage with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "description": "The line as members see it, page by page. `status=active` (the default) lists serving tickets first, then called tickets, each oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.\n`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).\nPage with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4434,7 +4434,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Moves a waiting or called ticket further down the line; it becomes waiting and loses its call time. `mode=places` moves it back `places` places (1 to 500), counting a called ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.\nA waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the moved ticket.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.",
+                "description": "Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.\nA waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the moved ticket.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -4564,7 +4564,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Ends a waiting or called ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4682,7 +4682,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Marks a called ticket as served and ends it. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4690,7 +4690,7 @@
                 "tags": [
                     "tickets"
                 ],
-                "summary": "Serve a called ticket",
+                "summary": "Serve a ticket",
                 "parameters": [
                     {
                         "minimum": 1,
@@ -4800,7 +4800,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Ends a called ticket as `no_show`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4911,6 +4911,124 @@
                 }
             }
         },
+        "/queues/{queueId}/tickets/{ticketId}/start-serving": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per queue can be in service at a time: while another ticket is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Start serving a called ticket",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Ticket id",
+                        "name": "ticketId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/TicketCommandResult"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state), counter_busy",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/ready": {
             "get": {
                 "description": "Pings PostgreSQL, and Redis when enabled. Each check is `ok` or `unavailable`; any `unavailable` check makes the status `unavailable` with a 503.",
@@ -4939,7 +5057,7 @@
         },
         "/tickets/{ticketToken}": {
             "get": {
-                "description": "The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.\n`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.\n`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).\nA token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.",
+                "description": "The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.\n`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; `state` is `serving` once staff start serving it, and `ewt.status` is then `none`. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.\n`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).\nA token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5005,7 +5123,7 @@
                 }
             },
             "patch": {
-                "description": "Sets whether this ticket gets notifications, opened with the private `token` from the join answer. No sign-in: the token is the credential. Send `{\"notifications_on\": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{\"pointer\": \"\", \"code\": \"no_fields\"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`.\nSend no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.\nWorks while the queue is open, paused or closed. Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.",
+                "description": "Sets whether this ticket gets notifications, opened with the private `token` from the join answer. No sign-in: the token is the credential. Send `{\"notifications_on\": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{\"pointer\": \"\", \"code\": \"no_fields\"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`.\nSend no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.\nWorks while the queue is open, paused or closed. Only a waiting or called ticket can change: a ticket being served (`serving`), or that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5109,7 +5227,7 @@
         },
         "/tickets/{ticketToken}/leave": {
             "post": {
-                "description": "Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.\nWorks while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.",
+                "description": "Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.\nWorks while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket being served (`serving`), or that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5189,7 +5307,7 @@
         },
         "/tickets/{ticketToken}/push-subscriptions": {
             "post": {
-                "description": "Stores the browser's `PushSubscription` (the JSON from `subscription.toJSON()`) for the ticket, so the queue can send it browser notifications. No sign-in: the ticket token is the credential. Send no `Idempotency-Key`: the call is an upsert on the ticket and `endpoint`, so repeating it is safe and changes no queue state.\nA new endpoint answers 201 with its `id`; an endpoint the ticket already has gets its keys replaced and answers 200 with the same `id`. `expirationTime` is accepted and ignored. A ticket holds at most 5 endpoints; a sixth new one answers 409 `subscription_limit`.\n`endpoint` must be an https URL of at most 2048 characters. `keys.p256dh` is base64url for 65 bytes and `keys.auth` base64url for 16 bytes, padding optional; a wrong field answers 422 `validation_failed` with its JSON pointer. The queue must have web push on and the server must have it configured, else 409 `channel_disabled` (`channels.web_push` in the ticket view says which). Only waiting and called tickets can subscribe; others answer 409 `invalid_transition` with `current_state`. A token that is malformed or unknown answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
+                "description": "Stores the browser's `PushSubscription` (the JSON from `subscription.toJSON()`) for the ticket, so the queue can send it browser notifications. No sign-in: the ticket token is the credential. Send no `Idempotency-Key`: the call is an upsert on the ticket and `endpoint`, so repeating it is safe and changes no queue state.\nA new endpoint answers 201 with its `id`; an endpoint the ticket already has gets its keys replaced and answers 200 with the same `id`. `expirationTime` is accepted and ignored. A ticket holds at most 5 endpoints; a sixth new one answers 409 `subscription_limit`.\n`endpoint` must be an https URL of at most 2048 characters. `keys.p256dh` is base64url for 65 bytes and `keys.auth` base64url for 16 bytes, padding optional; a wrong field answers 422 `validation_failed` with its JSON pointer. The queue must have web push on and the server must have it configured, else 409 `channel_disabled` (`channels.web_push` in the ticket view says which). Only waiting and called tickets can subscribe; others, including `serving` tickets, answer 409 `invalid_transition` with `current_state`. A token that is malformed or unknown answers 404 `not_found`; a deleted queue answers 410 `queue_deleted`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5597,6 +5715,7 @@
                 "active",
                 "called",
                 "served_today",
+                "serving",
                 "waiting"
             ],
             "properties": {
@@ -5609,6 +5728,10 @@
                     "minimum": 0
                 },
                 "served_today": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "serving": {
                     "type": "integer",
                     "minimum": 0
                 },
@@ -5853,6 +5976,7 @@
                 "name",
                 "number_format",
                 "serving_number",
+                "serving_numbers",
                 "slug",
                 "state"
             ],
@@ -5876,6 +6000,12 @@
                     "type": "integer",
                     "minimum": 1,
                     "x-nullable": true
+                },
+                "serving_numbers": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "slug": {
                     "type": "string",
@@ -5973,6 +6103,7 @@
                     "enum": [
                         "waiting",
                         "called",
+                        "serving",
                         "served",
                         "no_show",
                         "left",
@@ -6080,6 +6211,7 @@
                 "number",
                 "people_ahead",
                 "position",
+                "service_started_at",
                 "state"
             ],
             "properties": {
@@ -6141,11 +6273,17 @@
                     "minimum": 1,
                     "x-nullable": true
                 },
+                "service_started_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
                 "state": {
                     "type": "string",
                     "enum": [
                         "waiting",
                         "called",
+                        "serving",
                         "served",
                         "no_show",
                         "left",
@@ -6495,6 +6633,7 @@
                         "subscription_limit",
                         "nobody_waiting",
                         "already_last",
+                        "counter_busy",
                         "undo_not_allowed",
                         "undo_expired",
                         "timeout",
@@ -6509,6 +6648,7 @@
                         "closed",
                         "waiting",
                         "called",
+                        "serving",
                         "served",
                         "no_show",
                         "left",
@@ -6563,6 +6703,7 @@
                 "number_format",
                 "phone_visibility",
                 "serving_number",
+                "serving_numbers",
                 "slug",
                 "state",
                 "version",
@@ -6618,6 +6759,12 @@
                     "type": "integer",
                     "minimum": 1,
                     "x-nullable": true
+                },
+                "serving_numbers": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
                 },
                 "slug": {
                     "type": "string",
@@ -7111,6 +7258,7 @@
                 "action": {
                     "type": "string",
                     "enum": [
+                        "ticket_serving_started",
                         "ticket_served",
                         "ticket_skipped",
                         "ticket_removed",

@@ -10,6 +10,7 @@ import (
 const (
 	stateWaiting = "waiting"
 	stateCalled  = "called"
+	stateServing = "serving"
 
 	blockedPaused = "paused"
 	blockedClosed = "closed"
@@ -46,6 +47,7 @@ type publicQueue struct {
 	BlockedReason   *string           `json:"blocked_reason" enums:"paused,closed,full" extensions:"x-nullable"`
 	WaitingCount    int32             `json:"waiting_count" minimum:"0"`
 	ServingNumber   *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
+	ServingNumbers  []int32           `json:"serving_numbers"`
 	FrontNumbers    []int32           `json:"front_numbers"`
 	NextNumber      int32             `json:"next_number" minimum:"1"`
 	NumberFormat    ticketfmt.Format  `json:"number_format"`
@@ -57,7 +59,7 @@ type publicQueue struct {
 type joinerTicketInfo struct {
 	Ref             string     `json:"ref" example:"q7Zt0Jx3m1Wc8V2bN5rS4A"`
 	Number          int32      `json:"number" minimum:"1"`
-	State           string     `json:"state" enums:"waiting,called,served,no_show,left,removed,cancelled"`
+	State           string     `json:"state" enums:"waiting,called,serving,served,no_show,left,removed,cancelled"`
 	Position        *int32     `json:"position" minimum:"1" extensions:"x-nullable"`
 	PeopleAhead     *int32     `json:"people_ahead" minimum:"0" extensions:"x-nullable"`
 	EWT             ewt        `json:"ewt"`
@@ -69,13 +71,14 @@ type joinerTicketInfo struct {
 } //@name JoinerTicketInfo
 
 type joinerQueue struct {
-	Slug          string            `json:"slug" example:"a1B2c3D4e5F6"`
-	Name          string            `json:"name"`
-	State         access.QueueState `json:"state"`
-	ServingNumber *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
-	FrontNumbers  []int32           `json:"front_numbers"`
-	NumberFormat  ticketfmt.Format  `json:"number_format"`
-	Channels      channels          `json:"channels"`
+	Slug           string            `json:"slug" example:"a1B2c3D4e5F6"`
+	Name           string            `json:"name"`
+	State          access.QueueState `json:"state"`
+	ServingNumber  *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
+	ServingNumbers []int32           `json:"serving_numbers"`
+	FrontNumbers   []int32           `json:"front_numbers"`
+	NumberFormat   ticketfmt.Format  `json:"number_format"`
+	Channels       channels          `json:"channels"`
 } //@name JoinerQueue
 
 type joinResponse struct {

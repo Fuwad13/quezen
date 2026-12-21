@@ -108,6 +108,7 @@ type Querier interface {
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
+	OtherServingTicket(ctx context.Context, arg OtherServingTicketParams) (bool, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
 	ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
@@ -124,6 +125,7 @@ type Querier interface {
 	SetTicketDeliveryStatus(ctx context.Context, arg SetTicketDeliveryStatusParams) error
 	SetTicketNotifications(ctx context.Context, arg SetTicketNotificationsParams) (Ticket, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
+	StartServingTicket(ctx context.Context, id int64) (Ticket, error)
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 	TouchAuthSession(ctx context.Context, id int64) error
 	TouchIdentity(ctx context.Context, arg TouchIdentityParams) error
