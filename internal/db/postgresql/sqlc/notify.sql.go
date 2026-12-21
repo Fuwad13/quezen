@@ -337,6 +337,16 @@ SELECT
     q.name AS queue_name,
     q.number_prefix,
     q.number_digits,
+    c.name AS counter_name,
+    (
+        SELECT
+            count(*)
+        FROM
+            counter a
+        WHERE
+            a.queue_id = t.queue_id
+            AND a.removed_at IS NULL
+    )::integer AS counter_count,
     q.state AS queue_state,
     (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
     NOT EXISTS (
@@ -352,6 +362,7 @@ SELECT
 FROM
     ticket t
     JOIN queue q ON q.id = t.queue_id
+    LEFT JOIN counter c ON c.id = t.counter_id
 WHERE
     t.id = $2
 `
@@ -372,6 +383,8 @@ type GetSendTargetRow struct {
 	QueueName          string            `json:"queue_name"`
 	NumberPrefix       string            `json:"number_prefix"`
 	NumberDigits       int16             `json:"number_digits"`
+	CounterName        pgtype.Text       `json:"counter_name"`
+	CounterCount       int32             `json:"counter_count"`
 	QueueState         access.QueueState `json:"queue_state"`
 	QueueDeleted       bool              `json:"queue_deleted"`
 	ChannelOn          bool              `json:"channel_on"`
@@ -391,6 +404,8 @@ func (q *Queries) GetSendTarget(ctx context.Context, arg GetSendTargetParams) (G
 		&i.QueueName,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.CounterName,
+		&i.CounterCount,
 		&i.QueueState,
 		&i.QueueDeleted,
 		&i.ChannelOn,

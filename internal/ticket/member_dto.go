@@ -32,8 +32,19 @@ const (
 var (
 	errNobodyWaiting = &queuecmd.Error{Status: http.StatusConflict, Code: "nobody_waiting", Title: "Nobody is waiting"}
 	errAlreadyLast   = &queuecmd.Error{Status: http.StatusConflict, Code: "already_last", Title: "Ticket is already last in line"}
-	errCounterBusy   = &queuecmd.Error{Status: http.StatusConflict, Code: "counter_busy", Title: "Another ticket is already being served", Detail: "serve or move back the ticket in service first"}
+	errCounterBusy   = &queuecmd.Error{Status: http.StatusConflict, Code: "counter_busy", Title: "Another ticket is already being served at this counter", Detail: "serve or move back the ticket in service first"}
 )
+
+type callRequest struct {
+	CounterID *int64 `json:"counter_id,omitempty" minimum:"1" example:"3"`
+} //@name CallRequest
+
+func (r callRequest) validate() error {
+	if r.CounterID != nil && *r.CounterID < 1 {
+		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/counter_id", Code: "not_allowed", Message: "is not a counter of this queue"})
+	}
+	return nil
+}
 
 type moveBackRequest struct {
 	Mode   string `json:"mode" enums:"places,end" example:"places"`
@@ -78,6 +89,7 @@ type memberTicket struct {
 	CalledAt         *time.Time `json:"called_at" format:"date-time" extensions:"x-nullable"`
 	ServiceStartedAt *time.Time `json:"service_started_at" format:"date-time" extensions:"x-nullable"`
 	EndedAt          *time.Time `json:"ended_at" format:"date-time" extensions:"x-nullable"`
+	CounterID        *int64     `json:"counter_id" minimum:"1" extensions:"x-nullable"`
 	NotificationsOn  bool       `json:"notifications_on"`
 	AddedByMember    bool       `json:"added_by_member"`
 
@@ -117,6 +129,10 @@ func newMemberTicket(t repo.Ticket, position *int32, fullPhone bool) memberTicke
 		NotificationsOn:  t.NotificationsOn,
 		AddedByMember:    t.AddedBy != nil,
 		LastDeliveryAt:   utc(t.LastDeliveryAt),
+	}
+	if t.CounterID.Valid {
+		id := t.CounterID.Int64
+		m.CounterID = &id
 	}
 	if t.LastDeliveryStatus.Valid {
 		status := t.LastDeliveryStatus.String

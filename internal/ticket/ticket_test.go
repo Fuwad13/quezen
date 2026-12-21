@@ -77,12 +77,16 @@ func (e *env) queue(cap int32) repo.Queue {
 		DefaultServiceMin:  5,
 		TimeZone:           "UTC",
 		NumberDigits:       1,
+		PublicNames:        "none",
 	}
 	if cap > 0 {
 		params.Cap = pgtype.Int4{Int32: cap, Valid: true}
 	}
 	row, err := repo.New(e.pool).CreateQueue(context.Background(), params)
 	if err != nil {
+		e.t.Fatal(err)
+	}
+	if err := repo.New(e.pool).CreateCounters(context.Background(), repo.CreateCountersParams{QueueID: row.ID, FromPosition: 1, ToPosition: 1}); err != nil {
 		e.t.Fatal(err)
 	}
 	return row

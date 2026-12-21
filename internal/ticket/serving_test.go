@@ -439,7 +439,7 @@ func TestOneActiveTicketCountsServing(t *testing.T) {
 func TestServingStartedConstraint(t *testing.T) {
 	e := newMemberEnv(t)
 	ids := e.ids(1)
-	_, err := e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'serving', called_at = now() WHERE id = $1`, ids[0])
+	_, err := e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'serving', called_at = now(), counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE id = $1`, ids[0])
 	var pgErr *pgconn.PgError
 	if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "ticket_serving_started_set" {
 		t.Fatalf("err = %v", err)

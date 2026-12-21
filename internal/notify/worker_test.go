@@ -7,6 +7,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/access"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 func ptr[T any](v T) *T {
@@ -40,14 +41,14 @@ func TestRenderEveryTrigger(t *testing.T) {
 			t.Errorf("%s %+v: key %s, want %s", c.trigger, c.params, k, c.key)
 		}
 		used[c.key] = true
-		m, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Digits: 1})
+		m, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Digits: 1}, "")
 		if err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
 		if !strings.HasPrefix(m.Body, c.body) || !strings.Contains(m.Title, "Rafi's Barber") {
 			t.Errorf("%s: %+v", c.key, m)
 		}
-		prefixed, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Prefix: "A", Digits: 3})
+		prefixed, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, "")
 		if err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
@@ -63,8 +64,26 @@ func TestRenderEveryTrigger(t *testing.T) {
 			t.Errorf("catalogue key %s is never used", key)
 		}
 	}
-	if _, err := render(TriggerEnded, jobParams{EndState: "served"}, "Q", 1, ticketfmt.Format{Digits: 1}); err == nil {
+	if _, err := render(TriggerEnded, jobParams{EndState: "served"}, "Q", 1, ticketfmt.Format{Digits: 1}, ""); err == nil {
 		t.Fatal("a message missing from the catalogue rendered")
+	}
+}
+
+func TestCalledNamesTheCounter(t *testing.T) {
+	m, err := render(TriggerCalled, jobParams{}, "Bank", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, "Counter 2")
+	if err != nil || m.Body != "Ticket A042, please come to Counter 2." {
+		t.Fatalf("body = %q, err %v", m.Body, err)
+	}
+	for _, row := range []repo.GetSendTargetRow{
+		{CounterCount: 1, CounterName: pgtype.Text{String: "Counter 1", Valid: true}},
+		{CounterCount: 2},
+	} {
+		if got := counterName(row); got != "" {
+			t.Errorf("counterName(%+v) = %q", row, got)
+		}
+	}
+	if got := counterName(repo.GetSendTargetRow{CounterCount: 2, CounterName: pgtype.Text{String: "Window B", Valid: true}}); got != "Window B" {
+		t.Errorf("counterName = %q", got)
 	}
 }
 

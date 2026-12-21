@@ -15,9 +15,11 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
@@ -61,11 +63,15 @@ func newMemberEnvWith(t *testing.T, webPush bool) *memberEnv {
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))
 	members := NewMemberHandler(svc, requireUser, logger)
+	counters := counter.NewHandler(counter.NewService(pool), requireUser, logger)
+	team := member.NewHandler(member.NewService(pool), requireUser, httpx.NewValidator(), logger)
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		queues.Routes(r)
 		tickets.Routes(r)
 		members.Routes(r)
+		counters.Routes(r)
+		team.Routes(r)
 	})
 	e := &memberEnv{env: &env{t: t, pool: pool, router: r}, svc: svc}
 	e.q = e.queue(0)

@@ -11,7 +11,7 @@ import (
 
 const listStreamTickets = `-- name: ListStreamTickets :many
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 FROM
     ticket
 WHERE
@@ -54,6 +54,7 @@ func (q *Queries) ListStreamTickets(ctx context.Context, queueID int64) ([]Ticke
 			&i.CalledAt,
 			&i.EndedAt,
 			&i.ServiceStartedAt,
+			&i.CounterID,
 		); err != nil {
 			return nil, err
 		}

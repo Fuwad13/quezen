@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -38,10 +39,16 @@ type ticketBefore struct {
 	OrderKey         int64      `json:"order_key"`
 	CalledAt         *time.Time `json:"called_at"`
 	ServiceStartedAt *time.Time `json:"service_started_at"`
+	CounterID        *int64     `json:"counter_id"`
 }
 
 func beforeOf(t repo.Ticket) ticketBefore {
-	return ticketBefore{State: t.State, OrderKey: t.OrderKey, CalledAt: utc(t.CalledAt), ServiceStartedAt: utc(t.ServiceStartedAt)}
+	b := ticketBefore{State: t.State, OrderKey: t.OrderKey, CalledAt: utc(t.CalledAt), ServiceStartedAt: utc(t.ServiceStartedAt)}
+	if t.CounterID.Valid {
+		id := t.CounterID.Int64
+		b.CounterID = &id
+	}
+	return b
 }
 
 func validToken(token string) bool {
@@ -147,7 +154,7 @@ func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queu
 	if err != nil {
 		return joinerTicket{}, err
 	}
-	rail, err := s.railNumbers(ctx, q, row.ID)
+	rail, err := s.railNumbers(ctx, q, row)
 	if err != nil {
 		return joinerTicket{}, err
 	}
@@ -158,10 +165,18 @@ type railNumbers struct {
 	serving   *int32
 	inService []int32
 	front     []int32
+	counters  []counter.PublicCounter
+	places    map[int64]counter.Place
 }
 
-func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int64) (railNumbers, error) {
-	rows, err := q.ListRailNumbers(ctx, repo.ListRailNumbersParams{QueueID: queueID, FrontLimit: maxFrontNumbers})
+func (r *railNumbers) addCounters(ctx context.Context, q *repo.Queries, row repo.Queue) error {
+	var err error
+	r.counters, r.places, err = counter.Public(ctx, q, row.ID, row.PublicNames)
+	return err
+}
+
+func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, row repo.Queue) (railNumbers, error) {
+	rows, err := q.ListRailNumbers(ctx, repo.ListRailNumbersParams{QueueID: row.ID, FrontLimit: maxFrontNumbers})
 	if err != nil {
 		return railNumbers{}, fmt.Errorf("list rail numbers: %w", err)
 	}
@@ -175,6 +190,9 @@ func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int6
 		default:
 			rail.front = append(rail.front, r.Number)
 		}
+	}
+	if err := rail.addCounters(ctx, q, row); err != nil {
+		return railNumbers{}, err
 	}
 	return rail, nil
 }
@@ -220,6 +238,9 @@ func calledAfter(a, b *repo.Ticket) bool {
 }
 
 func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail railNumbers, now time.Time) joinerTicket {
+	if place, ok := rail.places[info.counterID]; ok {
+		info.Counter = &place
+	}
 	return joinerTicket{
 		Version:    row.Version,
 		ServerTime: now.UTC(),
@@ -231,6 +252,7 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail ra
 			ServingNumber:  rail.serving,
 			ServingNumbers: rail.inService,
 			FrontNumbers:   rail.front,
+			Counters:       rail.counters,
 			NumberFormat:   ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:       chans,
 		},
@@ -241,6 +263,7 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail ra
 // @Description	The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
 // @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; `state` is `serving` once staff start serving it, and `ewt.status` is then `none`. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
 // @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
+// @Description	`queue.counters` is as on the public queue page. `ticket.counter` is the `position` and `name` of the counter the ticket was called to, null while waiting, after a move back, or when that counter was removed. With one counter, show it as "the counter".
 // @Description	A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Produce		json,application/problem+json

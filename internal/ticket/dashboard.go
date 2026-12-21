@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -42,14 +43,16 @@ type dashboard struct {
 	EWT             ewt                 `json:"ewt"`
 	ServiceInterval serviceIntervalView `json:"service_interval"`
 	Tickets         []memberTicket      `json:"tickets"`
+	Counters        []counter.Counter   `json:"counters"`
+	MyCounterID     *int64              `json:"my_counter_id" minimum:"1" extensions:"x-nullable"`
 	Channels        channels            `json:"channels"`
 	Undo            *undoInfo           `json:"undo" extensions:"x-nullable"`
 } //@name Dashboard
 
 // @Summary		Get a queue's dashboard
 // @Description	Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
-// @Description	`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
-// @Description	`tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+// @Description	`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` divided by the number of open counters (at least 1), rounded up to whole minutes, x 60.
+// @Description	`tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. Each ticket has the `counter_id` it was called to, null while waiting. `counters` lists the queue's counters as GET /queues/{queueId}/counters does, and `my_counter_id` is the caller's counter, or null when on none. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -107,7 +110,7 @@ func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64
 		if err != nil {
 			return err
 		}
-		view = base.forCaller(queueView, fullPhone)
+		view = base.forCaller(queueView, fullPhone, userID)
 		return nil
 	})
 	return view, err
@@ -135,6 +138,10 @@ func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Q
 	if err != nil {
 		return dashboardBase{}, fmt.Errorf("list tickets: %w", err)
 	}
+	counters, err := counter.Load(ctx, q, row.ID)
+	if err != nil {
+		return dashboardBase{}, err
+	}
 	base := dashboardBase{
 		row: row,
 		view: dashboard{
@@ -149,6 +156,7 @@ func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Q
 			},
 			EWT:             ewt{Status: ewtNone},
 			ServiceInterval: serviceIntervalView{Seconds: int32(math.Round(interval.Seconds())), Basis: basisDefault},
+			Counters:        counters,
 			Channels:        chans,
 		},
 		masked: make([]memberTicket, 0, len(rows)),
@@ -177,9 +185,17 @@ func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Q
 	return base, nil
 }
 
-func (b dashboardBase) forCaller(queueView queue.View, fullPhone bool) dashboard {
+func (b dashboardBase) forCaller(queueView queue.View, fullPhone bool, userID uuid.UUID) dashboard {
 	view := b.view
 	view.Queue = queueView
+	for _, c := range view.Counters {
+		for _, m := range c.Members {
+			if m.UserID == userID {
+				id := c.ID
+				view.MyCounterID = &id
+			}
+		}
+	}
 	view.Tickets = b.masked
 	if fullPhone {
 		view.Tickets = b.full

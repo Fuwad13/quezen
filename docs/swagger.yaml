@@ -22,6 +22,13 @@ definitions:
     - role
     - version
     type: object
+  CallRequest:
+    properties:
+      counter_id:
+        example: 3
+        minimum: 1
+        type: integer
+    type: object
   Channel:
     properties:
       available:
@@ -65,14 +72,107 @@ definitions:
     - sms
     - web_push
     type: object
+  Counter:
+    properties:
+      called:
+        items:
+          $ref: '#/definitions/CounterTicket'
+        type: array
+      id:
+        minimum: 1
+        type: integer
+      members:
+        items:
+          $ref: '#/definitions/CounterMember'
+        type: array
+      name:
+        example: Counter 1
+        type: string
+      position:
+        maximum: 5
+        minimum: 1
+        type: integer
+      serving:
+        allOf:
+        - $ref: '#/definitions/CounterTicket'
+        x-nullable: true
+      state:
+        enum:
+        - open
+        - closed
+        type: string
+    required:
+    - called
+    - id
+    - members
+    - name
+    - position
+    - serving
+    - state
+    type: object
+  CounterList:
+    properties:
+      counters:
+        items:
+          $ref: '#/definitions/Counter'
+        type: array
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - counters
+    - version
+    type: object
+  CounterMember:
+    properties:
+      display_name:
+        example: Rahim Uddin
+        type: string
+      user_id:
+        format: uuid
+        type: string
+    required:
+    - display_name
+    - user_id
+    type: object
+  CounterTicket:
+    properties:
+      id:
+        minimum: 1
+        type: integer
+      number:
+        minimum: 1
+        type: integer
+    required:
+    - id
+    - number
+    type: object
+  CounterUpdate:
+    properties:
+      name:
+        example: Window 2
+        maxLength: 24
+        minLength: 1
+        type: string
+    required:
+    - name
+    type: object
   Dashboard:
     properties:
       channels:
         $ref: '#/definitions/Channels'
+      counters:
+        items:
+          $ref: '#/definitions/Counter'
+        type: array
       counts:
         $ref: '#/definitions/DashboardCounts'
       ewt:
         $ref: '#/definitions/Ewt'
+      my_counter_id:
+        minimum: 1
+        type: integer
+        x-nullable: true
       queue:
         $ref: '#/definitions/Queue'
       server_time:
@@ -93,8 +193,10 @@ definitions:
         type: integer
     required:
     - channels
+    - counters
     - counts
     - ewt
+    - my_counter_id
     - queue
     - server_time
     - service_interval
@@ -296,6 +398,10 @@ definitions:
     properties:
       channels:
         $ref: '#/definitions/Channels'
+      counters:
+        items:
+          $ref: '#/definitions/PublicCounter'
+        type: array
       front_numbers:
         items:
           type: integer
@@ -319,6 +425,7 @@ definitions:
         $ref: '#/definitions/QueueState'
     required:
     - channels
+    - counters
     - front_numbers
     - name
     - number_format
@@ -350,6 +457,10 @@ definitions:
       called_at:
         format: date-time
         type: string
+        x-nullable: true
+      counter:
+        allOf:
+        - $ref: '#/definitions/TicketCounter'
         x-nullable: true
       ended_at:
         format: date-time
@@ -391,6 +502,7 @@ definitions:
         type: string
     required:
     - called_at
+    - counter
     - ended_at
     - ewt
     - has_phone
@@ -430,6 +542,10 @@ definitions:
         format: uri
         type: string
         x-nullable: true
+      counter_id:
+        minimum: 1
+        type: integer
+        x-nullable: true
       display_name:
         example: Rahim Uddin
         type: string
@@ -447,6 +563,7 @@ definitions:
     required:
     - added_at
     - avatar_url
+    - counter_id
     - display_name
     - email
     - is_me
@@ -469,6 +586,10 @@ definitions:
       called_at:
         format: date-time
         type: string
+        x-nullable: true
+      counter_id:
+        minimum: 1
+        type: integer
         x-nullable: true
       display_name:
         example: Rahim
@@ -526,6 +647,7 @@ definitions:
     required:
     - added_by_member
     - called_at
+    - counter_id
     - display_name
     - ended_at
     - id
@@ -558,14 +680,17 @@ definitions:
     type: object
   MemberUpdate:
     properties:
+      counter_id:
+        example: 3
+        minimum: 1
+        type: integer
+        x-nullable: true
       role:
         enum:
         - manager
         - staff
         example: staff
         type: string
-    required:
-    - role
     type: object
   Meta:
     properties:
@@ -734,6 +859,8 @@ definitions:
     - queue.manage_channels
     - ticket.operate
     - ticket.view_phone
+    - counter.manage
+    - ticket.operate_any_counter
     type: string
     x-enum-varnames:
     - QueueView
@@ -743,6 +870,8 @@ definitions:
     - QueueManageChannels
     - TicketOperate
     - TicketViewPhone
+    - CounterManage
+    - TicketAnyCounter
   PhoneView:
     properties:
       full:
@@ -792,6 +921,7 @@ definitions:
         - nobody_waiting
         - already_last
         - counter_busy
+        - counter_closed
         - undo_not_allowed
         - undo_expired
         - timeout
@@ -840,6 +970,46 @@ definitions:
     - title
     - type
     type: object
+  PublicCounter:
+    properties:
+      called:
+        items:
+          type: integer
+        type: array
+      name:
+        example: Counter 1
+        type: string
+      position:
+        maximum: 5
+        minimum: 1
+        type: integer
+      serving:
+        items:
+          $ref: '#/definitions/PublicCounterServing'
+        type: array
+      state:
+        enum:
+        - open
+        - closed
+        type: string
+    required:
+    - called
+    - name
+    - position
+    - serving
+    - state
+    type: object
+  PublicCounterServing:
+    properties:
+      name:
+        example: Rahim
+        type: string
+      number:
+        minimum: 1
+        type: integer
+    required:
+    - number
+    type: object
   PublicQueue:
     properties:
       accepts_joins:
@@ -853,6 +1023,10 @@ definitions:
         x-nullable: true
       channels:
         $ref: '#/definitions/Channels'
+      counters:
+        items:
+          $ref: '#/definitions/PublicCounter'
+        type: array
       description:
         type: string
         x-nullable: true
@@ -897,6 +1071,7 @@ definitions:
     - accepts_joins
     - blocked_reason
     - channels
+    - counters
     - description
     - ewt
     - front_numbers
@@ -971,6 +1146,10 @@ definitions:
       cap:
         type: integer
         x-nullable: true
+      counter_count:
+        maximum: 5
+        minimum: 1
+        type: integer
       created_at:
         format: date-time
         type: string
@@ -1001,6 +1180,11 @@ definitions:
       numbering_epoch:
         minimum: 1
         type: integer
+      public_names:
+        enum:
+        - none
+        - first_name
+        type: string
       show_full_phone:
         example: true
         type: boolean
@@ -1018,6 +1202,7 @@ definitions:
         type: integer
     required:
     - cap
+    - counter_count
     - created_at
     - default_service_min
     - description
@@ -1029,6 +1214,7 @@ definitions:
     - next_number
     - number_format
     - numbering_epoch
+    - public_names
     - show_full_phone
     - slug
     - state
@@ -1051,6 +1237,11 @@ definitions:
         maximum: 500
         minimum: 1
         type: integer
+      counter_count:
+        default: 1
+        maximum: 5
+        minimum: 1
+        type: integer
       default_service_min:
         default: 5
         maximum: 240
@@ -1071,6 +1262,12 @@ definitions:
         type: integer
       number_format:
         $ref: '#/definitions/NumberFormatInput'
+      public_names:
+        default: none
+        enum:
+        - none
+        - first_name
+        type: string
       show_full_phone:
         type: boolean
         x-deprecated: "true"
@@ -1151,6 +1348,10 @@ definitions:
         minimum: 1
         type: integer
         x-nullable: true
+      counter_count:
+        maximum: 5
+        minimum: 1
+        type: integer
       default_service_min:
         maximum: 240
         minimum: 1
@@ -1169,6 +1370,11 @@ definitions:
         type: integer
       number_format:
         $ref: '#/definitions/NumberFormatInput'
+      public_names:
+        enum:
+        - none
+        - first_name
+        type: string
       show_full_phone:
         type: boolean
         x-deprecated: "true"
@@ -1235,6 +1441,19 @@ definitions:
     required:
     - ticket
     - version
+    type: object
+  TicketCounter:
+    properties:
+      name:
+        example: Counter 2
+        type: string
+      position:
+        maximum: 5
+        minimum: 1
+        type: integer
+    required:
+    - name
+    - position
     type: object
   TicketNotificationsUpdate:
     properties:
@@ -2425,6 +2644,7 @@ paths:
       description: |-
         What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token. `phone_visibility` is always `full`: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.
         `serving_number` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. `serving_numbers` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with `number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
+        `counters` lists the queue's counters by position, with `name`, `state` (`open` or `closed`), `serving` (the ticket in service there, at most one, with `name`, the joiner's first name, only when the queue's `public_names` is `first_name`) and `called` (the numbers called to it, oldest call first). Never a phone, ref or token. `serving_number`, `serving_numbers` and `front_numbers` stay for clients that show one rail.
         `blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
       parameters:
       - description: The queue's public slug
@@ -2679,6 +2899,7 @@ paths:
         Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 `host_queue_limit`.
         Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `number_format` `{"prefix": "", "digits": 1}`; `"number_format": null` also takes the default. `show_full_phone` is deprecated and ignored: every member now sees full phone numbers, and `Queue.show_full_phone` is always `true`. It will be removed. `cap` is at most 500. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
+        `counter_count` (1 to 5, default 1) is how many service counters the queue has; they are created as "Counter 1" to "Counter N" in the same transaction. `public_names` (`none`, the default, or `first_name`) decides whether the public queue page and joiners see the first name of each ticket in service.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
       parameters:
       - description: UUID made by the client for this action
@@ -2879,6 +3100,7 @@ paths:
         Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`, which belongs to the whole form; `null` for a field that cannot be cleared gives `not_allowed`; an unknown `time_zone` (it must be an IANA zone name such as `Asia/Dhaka`) gives `invalid_format`.
         `number_format` replaces the whole format, so send both `prefix` and `digits`; `null` gives `{"pointer": "/number_format", "code": "not_allowed"}` and an unknown field inside it gives `unknown_field`. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
+        `counter_count` (1 to 5) also needs `counter.manage` (host or manager), else 403 `forbidden` with that `required_permission`. Raising it adds counters named "Counter N". Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 `counter_busy` and nothing changes, and members on removed counters are left on no counter. `public_names` is `none` or `first_name`, else `not_allowed`. A patch that only sets `counter_count` writes a `counters_changed` event with `{from, to}`; with other fields it writes `queue_updated` with `counter_count` in `fields`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
       parameters:
       - description: Queue id
@@ -2923,6 +3145,10 @@ paths:
           description: not_found
           schema:
             $ref: '#/definitions/Problem'
+        "409":
+          description: counter_busy
+          schema:
+            $ref: '#/definitions/Problem'
         "422":
           description: validation_failed, idempotency_key_reused
           schema:
@@ -2954,9 +3180,12 @@ paths:
       - queues
   /queues/{queueId}/call-next:
     post:
+      consumes:
+      - application/json
       description: |-
         Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).
-        Answers the queue's new `version` and the called ticket. Send no body.
+        Answers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.
+        Counters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{"pointer": "/counter_id", "code": "required"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
       parameters:
       - description: Queue id
@@ -2971,6 +3200,11 @@ paths:
         name: Idempotency-Key
         required: true
         type: string
+      - description: The counter to call to
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/CallRequest'
       produces:
       - application/json
       - application/problem+json
@@ -2996,11 +3230,11 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
         "409":
-          description: nobody_waiting
+          description: nobody_waiting, counter_closed
           schema:
             $ref: '#/definitions/Problem'
         "422":
-          description: idempotency_key_reused
+          description: validation_failed, idempotency_key_reused
           schema:
             $ref: '#/definitions/Problem'
         "429":
@@ -3241,12 +3475,462 @@ paths:
       summary: Close a queue
       tags:
       - queues
+  /queues/{queueId}/counters:
+    get:
+      description: |-
+        Every counter of the queue in position order (1 to 5), with its name, whether it is `open` or `closed`, the members on it, the tickets called to it (oldest call first) and the ticket in service at it, or null. Ticket names and phones are in the dashboard's `tickets`; match them by `id`. `version` is the queue version the list was read at. Needs `queue.view` (every member), so this route never answers 403.
+        A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List a queue's counters
+      tags:
+      - counters
+  /queues/{queueId}/counters/{counterId}:
+    patch:
+      consumes:
+      - application/json
+      - application/merge-patch+json
+      description: |-
+        Sets the counter's name, trimmed, 1 to 24 characters. Raises the queue's version by one and writes a `counters_changed` event; sending the current name changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `counter.manage` (host or manager).
+        A `counterId` that is not an active counter of the queue answers 404 `not_found`. Field errors: `/name` gives `required` or `too_long`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Counter id
+        in: path
+        minimum: 1
+        name: counterId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      - description: The new name
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/CounterUpdate'
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed, idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Rename a counter
+      tags:
+      - counters
+  /queues/{queueId}/counters/{counterId}/close:
+    post:
+      description: |-
+        Sets the counter's state to `closed`. Calls to it answer 409 `counter_closed`; tickets called to it or in service there stay, and can still be served, skipped or moved back. Raises the queue's version by one and writes a `counter_closed` event. A counter that is not `open` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.
+        A `counterId` that is not an active counter of the queue answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Counter id
+        in: path
+        minimum: 1
+        name: counterId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Close a counter
+      tags:
+      - counters
+  /queues/{queueId}/counters/{counterId}/join:
+    post:
+      description: |-
+        Puts the caller on the counter, moving them off any other counter of the queue. A member is on at most one counter. Raises the queue's version by one and writes a `counter_member_assigned` event. A change that changes nothing answers 200 with the list, without a new version or event. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role). Host and manager put other members on counters with PATCH /queues/{queueId}/members/{userId}.
+        A `counterId` that is not an active counter of the queue answers 404 `not_found`. A closed counter can be joined.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Counter id
+        in: path
+        minimum: 1
+        name: counterId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Work at a counter
+      tags:
+      - counters
+  /queues/{queueId}/counters/{counterId}/open:
+    post:
+      description: |-
+        Sets the counter's state to `open`. It can be called to again. Raises the queue's version by one and writes a `counter_opened` event. A counter that is not `closed` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.
+        A `counterId` that is not an active counter of the queue answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Counter id
+        in: path
+        minimum: 1
+        name: counterId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission), origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "409":
+          description: invalid_transition (with current_state)
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Open a counter
+      tags:
+      - counters
+  /queues/{queueId}/counters/leave:
+    post:
+      description: |-
+        Takes the caller off their counter. Tickets called to it or in service there stay. Raises the queue's version by one and writes a `counter_member_assigned` event; a caller on no counter changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role).
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: UUID made by the client for this action
+        format: uuid
+        in: header
+        name: Idempotency-Key
+        required: true
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/CounterList'
+        "400":
+          description: malformed_request, idempotency_key_required
+          schema:
+            $ref: '#/definitions/Problem'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: origin_mismatch
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: idempotency_key_reused
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: queue_busy (retry with the same Idempotency-Key), timeout
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying, sent with queue_busy
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Leave your counter
+      tags:
+      - counters
   /queues/{queueId}/dashboard:
     get:
       description: |-
         Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
-        `version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
-        `tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+        `version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` divided by the number of open counters (at least 1), rounded up to whole minutes, x 60.
+        `tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. Each ticket has the `counter_id` it was called to, null while waiting. `counters` lists the queue's counters as GET /queues/{queueId}/counters does, and `my_counter_id` is the caller's counter, or null when on none. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
       - description: Queue id
@@ -3296,8 +3980,8 @@ paths:
     post:
       description: |-
         Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
-        Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `serving` while another ticket is being served, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
-        Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. Answers the queue's new `version` and the restored ticket. Send no body.
+        Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed since, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+        Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -3597,7 +4281,7 @@ paths:
   /queues/{queueId}/members:
     get:
       description: |-
-        Everyone who works on the queue, with their role: the host first, then the others in the order they were added. `is_me` marks the caller. A queue has at most 20 members, so the list has no paging. Needs `queue.view` (every member).
+        Everyone who works on the queue, with their role and the counter they are on (`counter_id`, null when on none): the host first, then the others in the order they were added. `is_me` marks the caller. A queue has at most 20 members, so the list has no paging. Needs `queue.view` (every member).
         A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
@@ -3729,8 +4413,9 @@ paths:
       - application/json
       - application/merge-patch+json
       description: |-
-        Switches a member between `manager` and `staff`. The host's role cannot change: 409 `host_role_locked`. Sending the member's current role answers 200 and changes nothing. A change raises the queue's version by one and writes a `member_role_changed` event. Answers with the member after the change. Needs `queue.manage_members` (host only).
-        A `userId` that is not a member of the queue answers 404 `not_found`. A `role` other than `manager` or `staff` answers 422 with the field error `{"pointer": "/role", "code": "not_allowed"}`; a missing or null `role` gives `required`.
+        JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{"pointer": "", "code": "no_fields"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. Tickets at a counter stay when its member leaves it.
+        A change raises the queue's version by one and writes one event: `member_role_changed` when the role changes (with the counter change in its payload), else `counter_member_assigned`. Sending values the member already has answers 200 and changes nothing. Answers with the member after the change.
+        A `userId` that is not a member of the queue answers 404 `not_found`. Field errors: a `role` other than `manager` or `staff`, or `null`, gives `{"pointer": "/role", "code": "not_allowed"}`; a `counter_id` that is not an active counter of the queue gives `{"pointer": "/counter_id", "code": "not_allowed"}`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
       parameters:
       - description: Queue id
@@ -3751,7 +4436,7 @@ paths:
         name: Idempotency-Key
         required: true
         type: string
-      - description: The new role
+      - description: Fields to change
         in: body
         name: body
         required: true
@@ -3811,7 +4496,7 @@ paths:
             $ref: '#/definitions/Problem'
       security:
       - BearerAuth: []
-      summary: Change a member's role
+      summary: Change a member's role or counter
       tags:
       - members
   /queues/{queueId}/pause:
@@ -4380,9 +5065,12 @@ paths:
       - tickets
   /queues/{queueId}/tickets/{ticketId}/call:
     post:
+      consumes:
+      - application/json
       description: |-
         Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
-        Answers the queue's new `version` and the called ticket. Send no body.
+        Answers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.
+        Counters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{"pointer": "/counter_id", "code": "required"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -4403,6 +5091,11 @@ paths:
         name: Idempotency-Key
         required: true
         type: string
+      - description: The counter to call to
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/CallRequest'
       produces:
       - application/json
       - application/problem+json
@@ -4428,11 +5121,11 @@ paths:
           schema:
             $ref: '#/definitions/Problem'
         "409":
-          description: invalid_transition (with current_state)
+          description: invalid_transition (with current_state), counter_closed
           schema:
             $ref: '#/definitions/Problem'
         "422":
-          description: idempotency_key_reused
+          description: validation_failed, idempotency_key_reused
           schema:
             $ref: '#/definitions/Problem'
         "429":
@@ -4465,9 +5158,10 @@ paths:
       consumes:
       - application/json
       description: |-
-        Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
+        Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time, its `counter_id` and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
         A waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
         Answers the queue's new `version` and the moved ticket.
+        Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.
       parameters:
       - description: Queue id
@@ -4556,6 +5250,7 @@ paths:
       description: |-
         Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
         Answers the queue's new `version` and the ticket. Send no body.
+        Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -4638,6 +5333,7 @@ paths:
       description: |-
         Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
         Answers the queue's new `version` and the ticket. Send no body.
+        Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -4720,6 +5416,7 @@ paths:
       description: |-
         Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
         Answers the queue's new `version` and the ticket. Send no body.
+        Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -4800,8 +5497,9 @@ paths:
   /queues/{queueId}/tickets/{ticketId}/start-serving:
     post:
       description: |-
-        Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per queue can be in service at a time: while another ticket is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+        Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per counter can be in service at a time: while another ticket at the same counter is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
         Answers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.
+        Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
       parameters:
       - description: Queue id
@@ -4904,6 +5602,7 @@ paths:
         The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
         `position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; `state` is `serving` once staff start serving it, and `ewt.status` is then `none`. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
         `queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
+        `queue.counters` is as on the public queue page. `ticket.counter` is the `position` and `name` of the counter the ticket was called to, null while waiting, after a move back, or when that counter was removed. With one counter, show it as "the counter".
         A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
       parameters:
       - description: The ticket's private token from the join answer

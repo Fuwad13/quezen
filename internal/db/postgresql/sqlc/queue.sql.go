@@ -46,7 +46,7 @@ WHERE
     id = $1
     AND deleted_at IS NULL
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 func (q *Queries) BumpQueueVersion(ctx context.Context, id int64) (Queue, error) {
@@ -71,6 +71,7 @@ func (q *Queries) BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -156,13 +157,14 @@ INSERT INTO
         time_zone,
         number_prefix,
         number_digits,
+        public_names,
         version,
         created_by
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10)
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 type CreateQueueParams struct {
@@ -175,6 +177,7 @@ type CreateQueueParams struct {
 	TimeZone           string      `json:"time_zone"`
 	NumberPrefix       string      `json:"number_prefix"`
 	NumberDigits       int16       `json:"number_digits"`
+	PublicNames        string      `json:"public_names"`
 	CreatedBy          *uuid.UUID  `json:"created_by"`
 }
 
@@ -189,6 +192,7 @@ func (q *Queries) CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue
 		arg.TimeZone,
 		arg.NumberPrefix,
 		arg.NumberDigits,
+		arg.PublicNames,
 		arg.CreatedBy,
 	)
 	var i Queue
@@ -211,6 +215,7 @@ func (q *Queries) CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -271,7 +276,7 @@ func (q *Queries) GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (a
 
 const getQueueWithPermission = `-- name: GetQueueWithPermission :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names
 FROM
     queue q
     JOIN queue_member m ON m.queue_id = q.id
@@ -311,6 +316,7 @@ func (q *Queries) GetQueueWithPermission(ctx context.Context, arg GetQueueWithPe
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -481,7 +487,7 @@ func (q *Queries) LockIdempotencyKey(ctx context.Context, lockKey string) error 
 
 const lockQueueWithPermission = `-- name: LockQueueWithPermission :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names
 FROM
     queue q
     JOIN queue_member m ON m.queue_id = q.id
@@ -523,6 +529,7 @@ func (q *Queries) LockQueueWithPermission(ctx context.Context, arg LockQueueWith
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -563,7 +570,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 type SetQueueStateParams struct {
@@ -593,6 +600,7 @@ func (q *Queries) SetQueueState(ctx context.Context, arg SetQueueStateParams) (Q
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -607,7 +615,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 func (q *Queries) SoftDeleteQueue(ctx context.Context, id int64) (Queue, error) {
@@ -632,6 +640,7 @@ func (q *Queries) SoftDeleteQueue(ctx context.Context, id int64) (Queue, error) 
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
@@ -647,12 +656,13 @@ SET
     time_zone = $7,
     number_prefix = $8,
     number_digits = $9,
+    public_names = $10,
     version = version + 1,
     updated_at = now()
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 type UpdateQueueSettingsParams struct {
@@ -665,6 +675,7 @@ type UpdateQueueSettingsParams struct {
 	TimeZone           string      `json:"time_zone"`
 	NumberPrefix       string      `json:"number_prefix"`
 	NumberDigits       int16       `json:"number_digits"`
+	PublicNames        string      `json:"public_names"`
 }
 
 func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error) {
@@ -678,6 +689,7 @@ func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettin
 		arg.TimeZone,
 		arg.NumberPrefix,
 		arg.NumberDigits,
+		arg.PublicNames,
 	)
 	var i Queue
 	err := row.Scan(
@@ -699,6 +711,7 @@ func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettin
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }

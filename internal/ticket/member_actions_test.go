@@ -91,11 +91,11 @@ func (e *memberEnv) setTicketState(id int64, state string) {
 	var sql string
 	switch state {
 	case stateWaiting:
-		sql = `UPDATE ticket SET state = $2, called_at = NULL, ended_at = NULL WHERE id = $1`
+		sql = `UPDATE ticket SET state = $2, called_at = NULL, ended_at = NULL, counter_id = NULL WHERE id = $1`
 	case stateCalled:
-		sql = `UPDATE ticket SET state = $2, called_at = now(), ended_at = NULL WHERE id = $1`
+		sql = `UPDATE ticket SET state = $2, called_at = now(), ended_at = NULL, counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE id = $1`
 	case stateServing:
-		sql = `UPDATE ticket SET state = $2, called_at = now() - interval '2 minutes', service_started_at = date_trunc('second', now()) - interval '1 minute', ended_at = NULL WHERE id = $1`
+		sql = `UPDATE ticket SET state = $2, called_at = now() - interval '2 minutes', service_started_at = date_trunc('second', now()) - interval '1 minute', ended_at = NULL, counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE id = $1`
 	default:
 		sql = `UPDATE ticket SET state = $2, ended_at = now() WHERE id = $1`
 	}

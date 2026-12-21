@@ -135,6 +135,17 @@ func LockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 	return row, nil
 }
 
+func Require(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) error {
+	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{QueueID: queueID, UserID: userID, Permission: permission})
+	if err != nil {
+		return fmt.Errorf("check permission: %w", err)
+	}
+	if !ok {
+		return Forbidden(permission)
+	}
+	return nil
+}
+
 func Refusal(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) error {
 	_, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: queueID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {

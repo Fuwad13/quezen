@@ -41,10 +41,13 @@ SELECT
     u.email,
     u.avatar_url,
     m.role,
-    m.created_at
+    m.created_at,
+    cm.counter_id
 FROM
     queue_member m
     JOIN app_user u ON u.id = m.user_id
+    LEFT JOIN counter_member cm ON cm.queue_id = m.queue_id
+    AND cm.user_id = m.user_id
 WHERE
     m.queue_id = $1
     AND m.user_id = $2
@@ -62,6 +65,7 @@ type GetQueueMemberRow struct {
 	AvatarUrl   pgtype.Text      `json:"avatar_url"`
 	Role        access.QueueRole `json:"role"`
 	CreatedAt   time.Time        `json:"created_at"`
+	CounterID   pgtype.Int8      `json:"counter_id"`
 }
 
 func (q *Queries) GetQueueMember(ctx context.Context, arg GetQueueMemberParams) (GetQueueMemberRow, error) {
@@ -74,6 +78,7 @@ func (q *Queries) GetQueueMember(ctx context.Context, arg GetQueueMemberParams) 
 		&i.AvatarUrl,
 		&i.Role,
 		&i.CreatedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
@@ -85,10 +90,13 @@ SELECT
     u.email,
     u.avatar_url,
     m.role,
-    m.created_at
+    m.created_at,
+    cm.counter_id
 FROM
     queue_member m
     JOIN app_user u ON u.id = m.user_id
+    LEFT JOIN counter_member cm ON cm.queue_id = m.queue_id
+    AND cm.user_id = m.user_id
 WHERE
     m.queue_id = $1
 ORDER BY
@@ -104,6 +112,7 @@ type ListQueueMembersRow struct {
 	AvatarUrl   pgtype.Text      `json:"avatar_url"`
 	Role        access.QueueRole `json:"role"`
 	CreatedAt   time.Time        `json:"created_at"`
+	CounterID   pgtype.Int8      `json:"counter_id"`
 }
 
 func (q *Queries) ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error) {
@@ -122,6 +131,7 @@ func (q *Queries) ListQueueMembers(ctx context.Context, queueID int64) ([]ListQu
 			&i.AvatarUrl,
 			&i.Role,
 			&i.CreatedAt,
+			&i.CounterID,
 		); err != nil {
 			return nil, err
 		}

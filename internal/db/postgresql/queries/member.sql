@@ -5,10 +5,13 @@ SELECT
     u.email,
     u.avatar_url,
     m.role,
-    m.created_at
+    m.created_at,
+    cm.counter_id
 FROM
     queue_member m
     JOIN app_user u ON u.id = m.user_id
+    LEFT JOIN counter_member cm ON cm.queue_id = m.queue_id
+    AND cm.user_id = m.user_id
 WHERE
     m.queue_id = $1
 ORDER BY
@@ -23,10 +26,13 @@ SELECT
     u.email,
     u.avatar_url,
     m.role,
-    m.created_at
+    m.created_at,
+    cm.counter_id
 FROM
     queue_member m
     JOIN app_user u ON u.id = m.user_id
+    LEFT JOIN counter_member cm ON cm.queue_id = m.queue_id
+    AND cm.user_id = m.user_id
 WHERE
     m.queue_id = $1
     AND m.user_id = $2;

@@ -241,6 +241,16 @@ SELECT
     q.name AS queue_name,
     q.number_prefix,
     q.number_digits,
+    c.name AS counter_name,
+    (
+        SELECT
+            count(*)
+        FROM
+            counter a
+        WHERE
+            a.queue_id = t.queue_id
+            AND a.removed_at IS NULL
+    )::integer AS counter_count,
     q.state AS queue_state,
     (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
     NOT EXISTS (
@@ -256,6 +266,7 @@ SELECT
 FROM
     ticket t
     JOIN queue q ON q.id = t.queue_id
+    LEFT JOIN counter c ON c.id = t.counter_id
 WHERE
     t.id = sqlc.arg (ticket_id);
 

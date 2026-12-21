@@ -26,4 +26,6 @@ const (
 	QueueManageChannels Permission = "queue.manage_channels"
 	TicketOperate       Permission = "ticket.operate"
 	TicketViewPhone     Permission = "ticket.view_phone"
+	CounterManage       Permission = "counter.manage"
+	TicketAnyCounter    Permission = "ticket.operate_any_counter"
 )

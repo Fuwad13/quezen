@@ -57,7 +57,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return err
 		}
-		rail, err := s.railNumbers(ctx, q, row.ID)
+		rail, err := s.railNumbers(ctx, q, row)
 		if err != nil {
 			return err
 		}
@@ -70,6 +70,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			ServingNumber:   rail.serving,
 			ServingNumbers:  rail.inService,
 			FrontNumbers:    rail.front,
+			Counters:        rail.counters,
 			NextNumber:      row.NextNumber,
 			NumberFormat:    ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:        chans,
@@ -277,6 +278,7 @@ func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) 
 		EndedAt:         utc(t.EndedAt),
 		NotificationsOn: t.NotificationsOn,
 		HasPhone:        t.Phone.Valid,
+		counterID:       t.CounterID.Int64,
 	}
 	switch t.State {
 	case stateCalled, stateServing:
@@ -300,8 +302,17 @@ func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue)
 	for i, r := range rows {
 		events[i] = estimatorEvent{Type: r.Type, At: r.At}
 	}
-	interval, history := serviceInterval(events, now, row.DefaultServiceMin)
+	counts, err := q.CountCounters(ctx, row.ID)
+	if err != nil {
+		return 0, false, fmt.Errorf("count counters: %w", err)
+	}
+	interval, history := serviceInterval(events, now, defaultMinutes(row.DefaultServiceMin, counts.Open))
 	return interval, history, nil
+}
+
+func defaultMinutes(serviceMin, openCounters int32) int32 {
+	open := max(openCounters, 1)
+	return (serviceMin + open - 1) / open
 }
 
 func (s *Service) queueBySlug(ctx context.Context, q *repo.Queries, slug string) (repo.Queue, error) {

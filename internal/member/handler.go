@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -29,13 +28,13 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(h.requireUser)
 		r.Get("/queues/{queueId}/members", h.list)
-		r.Patch("/queues/{queueId}/members/{userId}", h.changeRole)
+		r.Patch("/queues/{queueId}/members/{userId}", h.update)
 		r.Delete("/queues/{queueId}/members/{userId}", h.remove)
 	})
 }
 
 // @Summary		List a queue's members
-// @Description	Everyone who works on the queue, with their role: the host first, then the others in the order they were added. `is_me` marks the caller. A queue has at most 20 members, so the list has no paging. Needs `queue.view` (every member).
+// @Description	Everyone who works on the queue, with their role and the counter they are on (`counter_id`, null when on none): the host first, then the others in the order they were added. `is_me` marks the caller. A queue has at most 20 members, so the list has no paging. Needs `queue.view` (every member).
 // @Description	A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			members
@@ -63,9 +62,10 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	_ = httpx.Write(w, http.StatusOK, list)
 }
 
-// @Summary		Change a member's role
-// @Description	Switches a member between `manager` and `staff`. The host's role cannot change: 409 `host_role_locked`. Sending the member's current role answers 200 and changes nothing. A change raises the queue's version by one and writes a `member_role_changed` event. Answers with the member after the change. Needs `queue.manage_members` (host only).
-// @Description	A `userId` that is not a member of the queue answers 404 `not_found`. A `role` other than `manager` or `staff` answers 422 with the field error `{"pointer": "/role", "code": "not_allowed"}`; a missing or null `role` gives `required`.
+// @Summary		Change a member's role or counter
+// @Description	JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{"pointer": "", "code": "no_fields"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. Tickets at a counter stay when its member leaves it.
+// @Description	A change raises the queue's version by one and writes one event: `member_role_changed` when the role changes (with the counter change in its payload), else `counter_member_assigned`. Sending values the member already has answers 200 and changes nothing. Answers with the member after the change.
+// @Description	A `userId` that is not a member of the queue answers 404 `not_found`. Field errors: a `role` other than `manager` or `staff`, or `null`, gives `{"pointer": "/role", "code": "not_allowed"}`; a `counter_id` that is not an active counter of the queue gives `{"pointer": "/counter_id", "code": "not_allowed"}`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			members
 // @Accept			json,application/merge-patch+json
@@ -74,7 +74,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Param			queueId			path		int					true	"Queue id"									minimum(1)
 // @Param			userId			path		string				true	"The member's user id"						format(uuid)
 // @Param			Idempotency-Key	header		string				true	"UUID made by the client for this action"	format(uuid)
-// @Param			body			body		changeRoleRequest	true	"The new role"
+// @Param			body			body		updateMemberRequest	true	"Fields to change"
 // @Success		200				{object}	memberResponse
 // @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
@@ -88,7 +88,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
 // @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
 // @Router			/queues/{queueId}/members/{userId} [patch]
-func (h *Handler) changeRole(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 	queueID, target, ok := h.ids(w, r)
 	if !ok {
 		return
@@ -97,11 +97,11 @@ func (h *Handler) changeRole(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req changeRoleRequest
-	if !httpx.ReadAndValidate(w, r, h.validate, &req) {
+	var req updateMemberRequest
+	if !httpx.ReadBody(w, r, &req) {
 		return
 	}
-	resp, err := h.svc.ChangeRole(r.Context(), userID(r), idem, queueID, target, access.QueueRole(req.Role))
+	resp, err := h.svc.Update(r.Context(), userID(r), idem, queueID, target, req)
 	queuecmd.Respond(w, r, h.logger, resp, err)
 }
 
