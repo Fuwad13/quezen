@@ -383,6 +383,9 @@ func TestJoinerWhileServing(t *testing.T) {
 	if empty = e.public(e.q.Slug); empty.ServingNumbers == nil || len(empty.ServingNumbers) != 0 {
 		t.Fatalf("serving_numbers after serve = %v", empty.ServingNumbers)
 	}
+	if body := string(e.ticket(tokens[0]).body); !strings.Contains(body, `"serving_numbers":[]`) {
+		t.Fatalf("ended ticket view %s", body)
+	}
 }
 
 func TestJoinerStreamStaysOpenWhileServing(t *testing.T) {
@@ -424,7 +427,7 @@ func TestOneActiveTicketCountsServing(t *testing.T) {
 	u := s.user("Bea")
 	mine := s.joinedAs(u, row.Slug)
 	s.setTicket(mine.Token, stateServing)
-	if res := s.joinAs(u, row.Slug, uuid.NewString(), map[string]any{}); res.status != http.StatusConflict || res.problem(t).Code != "already_in_queue" {
+	if res := s.joinAs(u, row.Slug, uuid.NewString(), map[string]any{}); res.status != http.StatusConflict || res.problem(t).Code != "already_in_queue" || res.problem(t).TicketRef != mine.Ticket.Ref {
 		t.Fatalf("second join: %d %s", res.status, res.body)
 	}
 	list := s.myTickets(u)
