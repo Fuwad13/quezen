@@ -87,7 +87,7 @@ func (s *Service) setNotificationsLocked(ctx context.Context, q *repo.Queries, r
 // @Summary		Turn ticket notifications on or off
 // @Description	Sets whether this ticket gets notifications, opened with the private `token` from the join answer. No sign-in: the token is the credential. Send `{"notifications_on": true}` or `false`. It is a merge patch: an empty body answers 422 `validation_failed` with the field error `{"pointer": "", "code": "no_fields"}`, `null` gives `not_allowed` at `/notifications_on`, and a field other than `notifications_on` gives `unknown_field`.
 // @Description	Send no `Idempotency-Key`: setting a value twice is safe, and a ticket that already has the value answers 200 with the ticket as it is, changing nothing. A change raises the queue `version` by 1.
-// @Description	Works while the queue is open, paused or closed. Only a waiting or called ticket can change: a ticket that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
+// @Description	Works while the queue is open, paused or closed. Only a waiting or called ticket can change: a ticket being served (`serving`), or that was served, skipped (`no_show`), left, removed or cancelled answers 409 `invalid_transition` with `current_state`, even if it already has the value. A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Accept			json
 // @Produce		json,application/problem+json

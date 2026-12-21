@@ -19,11 +19,15 @@ FROM
     ticket
 WHERE
     queue_id = sqlc.arg (queue_id)
-    AND state IN ('waiting', 'called')
+    AND state IN ('waiting', 'called', 'serving')
     AND (
         NOT sqlc.arg (has_cursor)::boolean
         OR (
-            (state = 'waiting')::integer,
+            CASE state
+                WHEN 'serving' THEN -1
+                WHEN 'called' THEN 0
+                ELSE 1
+            END,
             COALESCE(called_at, 'epoch'::timestamptz),
             CASE
                 WHEN state = 'waiting' THEN order_key
@@ -38,7 +42,11 @@ WHERE
         )
     )
 ORDER BY
-    (state = 'waiting')::integer,
+    CASE state
+        WHEN 'serving' THEN -1
+        WHEN 'called' THEN 0
+        ELSE 1
+    END,
     COALESCE(called_at, 'epoch'::timestamptz),
     CASE
         WHEN state = 'waiting' THEN order_key
@@ -112,6 +120,29 @@ WHERE
 RETURNING
     *;
 
+-- name: StartServingTicket :one
+UPDATE ticket
+SET
+    state = 'serving',
+    service_started_at = now()
+WHERE
+    id = $1
+RETURNING
+    *;
+
+-- name: OtherServingTicket :one
+SELECT
+    EXISTS (
+        SELECT
+            1
+        FROM
+            ticket
+        WHERE
+            queue_id = $1
+            AND state = 'serving'
+            AND id <> $2
+    );
+
 -- name: NeighbourOrderKeys :many
 SELECT
     order_key
@@ -133,6 +164,7 @@ UPDATE ticket
 SET
     state = 'waiting',
     called_at = NULL,
+    service_started_at = NULL,
     order_key = $2
 WHERE
     id = $1

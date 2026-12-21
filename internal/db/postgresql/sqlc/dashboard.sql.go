@@ -27,6 +27,12 @@ SELECT
     (
         count(*) FILTER (
             WHERE
+                state = 'serving'
+        )
+    )::integer AS serving,
+    (
+        count(*) FILTER (
+            WHERE
                 state = 'served'
                 AND ended_at >= $1::timestamptz
         )
@@ -36,7 +42,7 @@ FROM
 WHERE
     queue_id = $2
     AND (
-        state IN ('waiting', 'called')
+        state IN ('waiting', 'called', 'serving')
         OR ended_at >= $1::timestamptz
     )
 `
@@ -49,12 +55,18 @@ type CountDashboardTicketsParams struct {
 type CountDashboardTicketsRow struct {
 	Waiting     int32 `json:"waiting"`
 	Called      int32 `json:"called"`
+	Serving     int32 `json:"serving"`
 	ServedToday int32 `json:"served_today"`
 }
 
 func (q *Queries) CountDashboardTickets(ctx context.Context, arg CountDashboardTicketsParams) (CountDashboardTicketsRow, error) {
 	row := q.db.QueryRow(ctx, countDashboardTickets, arg.ServedSince, arg.QueueID)
 	var i CountDashboardTicketsRow
-	err := row.Scan(&i.Waiting, &i.Called, &i.ServedToday)
+	err := row.Scan(
+		&i.Waiting,
+		&i.Called,
+		&i.Serving,
+		&i.ServedToday,
+	)
 	return i, err
 }

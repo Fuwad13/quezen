@@ -52,6 +52,7 @@ FROM
 WHERE
     queue_id = $1
     AND type IN (
+        'ticket_serving_started',
         'ticket_served',
         'ticket_skipped',
         'ticket_removed',
@@ -132,18 +133,20 @@ SET
     state = $2,
     order_key = $3,
     called_at = $4,
+    service_started_at = $5,
     ended_at = NULL
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
 `
 
 type RestoreTicketParams struct {
-	ID       int64      `json:"id"`
-	State    string     `json:"state"`
-	OrderKey int64      `json:"order_key"`
-	CalledAt *time.Time `json:"called_at"`
+	ID               int64      `json:"id"`
+	State            string     `json:"state"`
+	OrderKey         int64      `json:"order_key"`
+	CalledAt         *time.Time `json:"called_at"`
+	ServiceStartedAt *time.Time `json:"service_started_at"`
 }
 
 func (q *Queries) RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error) {
@@ -152,6 +155,7 @@ func (q *Queries) RestoreTicket(ctx context.Context, arg RestoreTicketParams) (T
 		arg.State,
 		arg.OrderKey,
 		arg.CalledAt,
+		arg.ServiceStartedAt,
 	)
 	var i Ticket
 	err := row.Scan(
@@ -176,6 +180,7 @@ func (q *Queries) RestoreTicket(ctx context.Context, arg RestoreTicketParams) (T
 		&i.JoinedAt,
 		&i.CalledAt,
 		&i.EndedAt,
+		&i.ServiceStartedAt,
 	)
 	return i, err
 }

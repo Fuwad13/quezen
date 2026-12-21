@@ -94,6 +94,8 @@ func (e *memberEnv) setTicketState(id int64, state string) {
 		sql = `UPDATE ticket SET state = $2, called_at = NULL, ended_at = NULL WHERE id = $1`
 	case stateCalled:
 		sql = `UPDATE ticket SET state = $2, called_at = now(), ended_at = NULL WHERE id = $1`
+	case stateServing:
+		sql = `UPDATE ticket SET state = $2, called_at = now() - interval '2 minutes', service_started_at = date_trunc('second', now()) - interval '1 minute', ended_at = NULL WHERE id = $1`
 	default:
 		sql = `UPDATE ticket SET state = $2, ended_at = now() WHERE id = $1`
 	}

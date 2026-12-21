@@ -68,6 +68,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			State:           row.State,
 			WaitingCount:    counts.Waiting,
 			ServingNumber:   rail.serving,
+			ServingNumbers:  rail.inService,
 			FrontNumbers:    rail.front,
 			NextNumber:      row.NextNumber,
 			NumberFormat:    ticketfmt.New(row.NumberPrefix, row.NumberDigits),
@@ -281,7 +282,7 @@ func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) 
 		HasPhone:        t.Phone.Valid,
 	}
 	switch t.State {
-	case stateCalled:
+	case stateCalled, stateServing:
 		zero := int32(0)
 		info.PeopleAhead = &zero
 	case stateWaiting:

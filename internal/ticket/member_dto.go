@@ -32,6 +32,7 @@ const (
 var (
 	errNobodyWaiting = &queuecmd.Error{Status: http.StatusConflict, Code: "nobody_waiting", Title: "Nobody is waiting"}
 	errAlreadyLast   = &queuecmd.Error{Status: http.StatusConflict, Code: "already_last", Title: "Ticket is already last in line"}
+	errCounterBusy   = &queuecmd.Error{Status: http.StatusConflict, Code: "counter_busy", Title: "Another ticket is already being served", Detail: "serve or move back the ticket in service first"}
 )
 
 type moveBackRequest struct {
@@ -66,18 +67,19 @@ type phoneView struct {
 } //@name PhoneView
 
 type memberTicket struct {
-	ID              int64      `json:"id" minimum:"1"`
-	Number          int32      `json:"number" minimum:"1"`
-	DisplayName     string     `json:"display_name" example:"Rahim"`
-	Phone           *phoneView `json:"phone,omitempty"`
-	State           string     `json:"state" enums:"waiting,called,served,no_show,left,removed,cancelled"`
-	Position        *int32     `json:"position" minimum:"1" extensions:"x-nullable"`
-	PeopleAhead     *int32     `json:"people_ahead" minimum:"0" extensions:"x-nullable"`
-	JoinedAt        time.Time  `json:"joined_at" format:"date-time"`
-	CalledAt        *time.Time `json:"called_at" format:"date-time" extensions:"x-nullable"`
-	EndedAt         *time.Time `json:"ended_at" format:"date-time" extensions:"x-nullable"`
-	NotificationsOn bool       `json:"notifications_on"`
-	AddedByMember   bool       `json:"added_by_member"`
+	ID               int64      `json:"id" minimum:"1"`
+	Number           int32      `json:"number" minimum:"1"`
+	DisplayName      string     `json:"display_name" example:"Rahim"`
+	Phone            *phoneView `json:"phone,omitempty"`
+	State            string     `json:"state" enums:"waiting,called,serving,served,no_show,left,removed,cancelled"`
+	Position         *int32     `json:"position" minimum:"1" extensions:"x-nullable"`
+	PeopleAhead      *int32     `json:"people_ahead" minimum:"0" extensions:"x-nullable"`
+	JoinedAt         time.Time  `json:"joined_at" format:"date-time"`
+	CalledAt         *time.Time `json:"called_at" format:"date-time" extensions:"x-nullable"`
+	ServiceStartedAt *time.Time `json:"service_started_at" format:"date-time" extensions:"x-nullable"`
+	EndedAt          *time.Time `json:"ended_at" format:"date-time" extensions:"x-nullable"`
+	NotificationsOn  bool       `json:"notifications_on"`
+	AddedByMember    bool       `json:"added_by_member"`
 
 	LastDeliveryStatus *string    `json:"last_delivery_status" enums:"sent,failed" extensions:"x-nullable"`
 	LastDeliveryAt     *time.Time `json:"last_delivery_at" format:"date-time" extensions:"x-nullable"`
@@ -97,23 +99,24 @@ type ticketCommandResult struct {
 
 type undoInfo struct {
 	Version   int64     `json:"version" minimum:"1"`
-	Action    string    `json:"action" enums:"ticket_served,ticket_skipped,ticket_removed,ticket_moved_back"`
+	Action    string    `json:"action" enums:"ticket_serving_started,ticket_served,ticket_skipped,ticket_removed,ticket_moved_back"`
 	TicketID  int64     `json:"ticket_id" minimum:"1"`
 	ExpiresAt time.Time `json:"expires_at" format:"date-time"`
 } //@name UndoInfo
 
 func newMemberTicket(t repo.Ticket, position *int32, fullPhone bool) memberTicket {
 	m := memberTicket{
-		ID:              t.ID,
-		Number:          t.Number,
-		DisplayName:     t.DisplayName,
-		State:           t.State,
-		JoinedAt:        t.JoinedAt.UTC(),
-		CalledAt:        utc(t.CalledAt),
-		EndedAt:         utc(t.EndedAt),
-		NotificationsOn: t.NotificationsOn,
-		AddedByMember:   t.AddedBy != nil,
-		LastDeliveryAt:  utc(t.LastDeliveryAt),
+		ID:               t.ID,
+		Number:           t.Number,
+		DisplayName:      t.DisplayName,
+		State:            t.State,
+		JoinedAt:         t.JoinedAt.UTC(),
+		CalledAt:         utc(t.CalledAt),
+		ServiceStartedAt: utc(t.ServiceStartedAt),
+		EndedAt:          utc(t.EndedAt),
+		NotificationsOn:  t.NotificationsOn,
+		AddedByMember:    t.AddedBy != nil,
+		LastDeliveryAt:   utc(t.LastDeliveryAt),
 	}
 	if t.LastDeliveryStatus.Valid {
 		status := t.LastDeliveryStatus.String
@@ -125,7 +128,7 @@ func newMemberTicket(t repo.Ticket, position *int32, fullPhone bool) memberTicke
 			p, ahead := *position, *position-1
 			m.Position, m.PeopleAhead = &p, &ahead
 		}
-	case stateCalled:
+	case stateCalled, stateServing:
 		zero := int32(0)
 		m.PeopleAhead = &zero
 	}
@@ -153,8 +156,11 @@ type endedCursor struct {
 
 func activeCursorOf(t repo.Ticket) activeCursor {
 	c := activeCursor{calledAt: time.Unix(0, 0), id: t.ID}
-	if t.State == stateWaiting {
+	switch t.State {
+	case stateWaiting:
 		c.group, c.orderKey = 1, t.OrderKey
+	case stateServing:
+		c.group = -1
 	}
 	if t.CalledAt != nil {
 		c.calledAt = *t.CalledAt
@@ -204,7 +210,7 @@ func cursorParts(cursor, prefix string, n int) ([]int64, bool) {
 
 func decodeActiveCursor(cursor string) (activeCursor, bool) {
 	p, ok := cursorParts(cursor, "a", 4)
-	if !ok || (p[0] != 0 && p[0] != 1) || p[3] < 1 {
+	if !ok || p[0] < -1 || p[0] > 1 || p[3] < 1 {
 		return activeCursor{}, false
 	}
 	return activeCursor{group: int32(p[0]), calledAt: time.UnixMicro(p[1]), orderKey: p[2], id: p[3]}, true

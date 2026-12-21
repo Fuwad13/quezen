@@ -1,10 +1,12 @@
 package ticket
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,13 +34,14 @@ type joinerTicket struct {
 } //@name JoinerTicket
 
 type ticketBefore struct {
-	State    string     `json:"state"`
-	OrderKey int64      `json:"order_key"`
-	CalledAt *time.Time `json:"called_at"`
+	State            string     `json:"state"`
+	OrderKey         int64      `json:"order_key"`
+	CalledAt         *time.Time `json:"called_at"`
+	ServiceStartedAt *time.Time `json:"service_started_at"`
 }
 
 func beforeOf(t repo.Ticket) ticketBefore {
-	return ticketBefore{State: t.State, OrderKey: t.OrderKey, CalledAt: utc(t.CalledAt)}
+	return ticketBefore{State: t.State, OrderKey: t.OrderKey, CalledAt: utc(t.CalledAt), ServiceStartedAt: utc(t.ServiceStartedAt)}
 }
 
 func validToken(token string) bool {
@@ -152,8 +155,9 @@ func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queu
 }
 
 type railNumbers struct {
-	serving *int32
-	front   []int32
+	serving   *int32
+	inService []int32
+	front     []int32
 }
 
 func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int64) (railNumbers, error) {
@@ -161,11 +165,14 @@ func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int6
 	if err != nil {
 		return railNumbers{}, fmt.Errorf("list rail numbers: %w", err)
 	}
-	rail := railNumbers{front: make([]int32, 0, maxFrontNumbers)}
+	rail := railNumbers{inService: []int32{}, front: make([]int32, 0, maxFrontNumbers)}
 	for _, r := range rows {
-		if r.State == stateCalled {
+		switch r.State {
+		case stateCalled:
 			rail.serving = &r.Number
-		} else {
+		case stateServing:
+			rail.inService = append(rail.inService, r.Number)
+		default:
 			rail.front = append(rail.front, r.Number)
 		}
 	}
@@ -173,11 +180,14 @@ func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, queueID int6
 }
 
 func railNumbersOf(tickets []repo.Ticket) railNumbers {
-	rail := railNumbers{front: make([]int32, 0, maxFrontNumbers)}
+	rail := railNumbers{inService: []int32{}, front: make([]int32, 0, maxFrontNumbers)}
 	var latest *repo.Ticket
+	var serving []*repo.Ticket
 	for i := range tickets {
 		t := &tickets[i]
 		switch {
+		case t.State == stateServing:
+			serving = append(serving, t)
 		case t.State == stateCalled:
 			if latest == nil || calledAfter(t, latest) {
 				latest = t
@@ -189,6 +199,15 @@ func railNumbersOf(tickets []repo.Ticket) railNumbers {
 	if latest != nil {
 		number := latest.Number
 		rail.serving = &number
+	}
+	slices.SortFunc(serving, func(a, b *repo.Ticket) int {
+		if order := a.ServiceStartedAt.Compare(*b.ServiceStartedAt); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.ID, b.ID)
+	})
+	for _, t := range serving {
+		rail.inService = append(rail.inService, t.Number)
 	}
 	return rail
 }
@@ -206,21 +225,22 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail ra
 		ServerTime: now.UTC(),
 		Ticket:     info,
 		Queue: joinerQueue{
-			Slug:          row.Slug,
-			Name:          row.Name,
-			State:         row.State,
-			ServingNumber: rail.serving,
-			FrontNumbers:  rail.front,
-			NumberFormat:  ticketfmt.New(row.NumberPrefix, row.NumberDigits),
-			Channels:      chans,
+			Slug:           row.Slug,
+			Name:           row.Name,
+			State:          row.State,
+			ServingNumber:  rail.serving,
+			ServingNumbers: rail.inService,
+			FrontNumbers:   rail.front,
+			NumberFormat:   ticketfmt.New(row.NumberPrefix, row.NumberDigits),
+			Channels:       chans,
 		},
 	}
 }
 
 // @Summary		Get a ticket
 // @Description	The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
-// @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
-// @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
+// @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; `state` is `serving` once staff start serving it, and `ewt.status` is then `none`. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
+// @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
 // @Description	A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Produce		json,application/problem+json
@@ -244,7 +264,7 @@ func (h *Handler) ticket(w http.ResponseWriter, r *http.Request) {
 
 // @Summary		Leave the queue
 // @Description	Ends the ticket as `left`. No sign-in: the token is the credential. Send no body and no `Idempotency-Key`: leaving is safe to repeat, and a ticket that has already left answers 200 with the ticket as it is, changing nothing.
-// @Description	Works while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.
+// @Description	Works while the queue is open, paused or closed. A waiting or called ticket can leave; a ticket being served (`serving`), or that was served, skipped (`no_show`), removed or cancelled answers 409 `invalid_transition` with `current_state`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Produce		json,application/problem+json
 // @Param			ticketToken	path		string			true	"The ticket's private token from the join answer"	minLength(22)	maxLength(22)

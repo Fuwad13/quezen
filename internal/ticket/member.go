@@ -39,6 +39,7 @@ func (h *MemberHandler) Routes(r chi.Router) {
 		r.Post("/queues/{queueId}/call-next", h.callNext)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/call", h.call)
 		r.Get("/queues/{queueId}/dashboard", h.dashboard)
+		r.Post("/queues/{queueId}/tickets/{ticketId}/start-serving", h.startServing)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/serve", h.serve)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/skip", h.skip)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/remove", h.remove)
@@ -48,8 +49,8 @@ func (h *MemberHandler) Routes(r chi.Router) {
 }
 
 // @Summary		List a queue's tickets
-// @Description	The line as members see it, page by page. `status=active` (the default) lists called tickets first, oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.
-// @Description	`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called ticket has 0 ahead and no position; a finished ticket has neither. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).
+// @Description	The line as members see it, page by page. `status=active` (the default) lists serving tickets first, then called tickets, each oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.
+// @Description	`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).
 // @Description	Page with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			tickets
@@ -189,8 +190,35 @@ func (h *MemberHandler) call(w http.ResponseWriter, r *http.Request) {
 	h.ticketCommand(w, r, h.svc.CallTicket)
 }
 
-// @Summary		Serve a called ticket
-// @Description	Marks a called ticket as served and ends it. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Summary		Start serving a called ticket
+// @Description	Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per queue can be in service at a time: while another ticket is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Answers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
+// @Tags			tickets
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			ticketId		path		int		true	"Ticket id"									minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	ticketCommandResult
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_busy"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/tickets/{ticketId}/start-serving [post]
+func (h *MemberHandler) startServing(w http.ResponseWriter, r *http.Request) {
+	h.ticketCommand(w, r, h.svc.StartServing)
+}
+
+// @Summary		Serve a ticket
+// @Description	Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -217,7 +245,7 @@ func (h *MemberHandler) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Skip a called ticket
-// @Description	Ends a called ticket as `no_show`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -244,7 +272,7 @@ func (h *MemberHandler) skip(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Remove a ticket
-// @Description	Ends a waiting or called ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
+// @Description	Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -271,7 +299,7 @@ func (h *MemberHandler) remove(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Move a ticket back in line
-// @Description	Moves a waiting or called ticket further down the line; it becomes waiting and loses its call time. `mode=places` moves it back `places` places (1 to 500), counting a called ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
+// @Description	Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
 // @Description	A waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the moved ticket.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.
@@ -512,7 +540,29 @@ func callTicket(ctx context.Context, q *repo.Queries, t repo.Ticket, outOfOrder 
 }
 
 func (s *Service) ServeTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateServed, "ticket_served", stateCalled))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateServed, "ticket_served", stateCalled, stateServing))
+}
+
+func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
+		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+			if t.State != stateCalled {
+				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
+			}
+			busy, err := q.OtherServingTicket(ctx, repo.OtherServingTicketParams{QueueID: t.QueueID, ID: t.ID})
+			if err != nil {
+				return ticketChange{}, fmt.Errorf("check ticket in service: %w", err)
+			}
+			if busy {
+				return ticketChange{}, errCounterBusy
+			}
+			started, err := q.StartServingTicket(ctx, t.ID)
+			if err != nil {
+				return ticketChange{}, fmt.Errorf("start serving ticket: %w", err)
+			}
+			return ticketChange{Ticket: started, Event: "ticket_serving_started"}, nil
+		},
+	)
 }
 
 func (s *Service) SkipTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
@@ -520,7 +570,7 @@ func (s *Service) SkipTicket(ctx context.Context, userID uuid.UUID, idem queuecm
 }
 
 func (s *Service) RemoveTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateRemoved, "ticket_removed", stateWaiting, stateCalled))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateRemoved, "ticket_removed", stateWaiting, stateCalled, stateServing))
 }
 
 func endTicket(ctx context.Context, state, event string, from ...string) changeTicketFunc {
@@ -539,7 +589,7 @@ func endTicket(ctx context.Context, state, event string, from ...string) changeT
 func (s *Service) MoveTicketBack(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64, req moveBackRequest) (queuecmd.Response, error) {
 	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
 		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
-			if t.State != stateWaiting && t.State != stateCalled {
+			if t.State != stateWaiting && t.State != stateCalled && t.State != stateServing {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 			}
 			var ahead int32
