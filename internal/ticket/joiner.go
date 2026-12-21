@@ -12,6 +12,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 )
@@ -210,6 +211,7 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail ra
 			State:         row.State,
 			ServingNumber: rail.serving,
 			FrontNumbers:  rail.front,
+			NumberFormat:  ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:      chans,
 		},
 	}
@@ -218,7 +220,7 @@ func joinerViewOf(row repo.Queue, info joinerTicketInfo, chans channels, rail ra
 // @Summary		Get a ticket
 // @Description	The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
 // @Description	`position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called ticket has 0 ahead and no position. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
-// @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token.
+// @Description	`queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
 // @Description	A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
 // @Tags			public
 // @Produce		json,application/problem+json

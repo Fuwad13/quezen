@@ -1,10 +1,14 @@
 package queue
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"io"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 )
 
 const (
@@ -27,24 +31,55 @@ func (f *Field[T]) UnmarshalJSON(b []byte) error {
 	return json.Unmarshal(b, &f.Value)
 }
 
+type numberFormatInput struct {
+	Prefix *string `json:"prefix" maxLength:"3" example:"A"`
+	Digits *int    `json:"digits" minimum:"1" maximum:"5" example:"3"`
+	set    bool
+	null   bool
+} //@name NumberFormatInput
+
+func (n *numberFormatInput) UnmarshalJSON(b []byte) error {
+	n.set = true
+	if string(b) == "null" {
+		n.null = true
+		return nil
+	}
+	var fields struct {
+		Prefix *string `json:"prefix"`
+		Digits *int    `json:"digits"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(b))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&fields); err != nil {
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("number_format must be a single JSON object")
+	}
+	n.Prefix, n.Digits = fields.Prefix, fields.Digits
+	return nil
+}
+
 type createQueueRequest struct {
-	Name               string  `json:"name" validate:"required,max=80" minLength:"1" maxLength:"80" example:"Main counter"`
-	Description        *string `json:"description,omitempty" validate:"omitempty,max=500" maxLength:"500"`
-	Cap                *int32  `json:"cap,omitempty" validate:"omitempty,min=1,max=500" minimum:"1" maximum:"500"`
-	NearFrontThreshold *int32  `json:"near_front_threshold,omitempty" validate:"omitempty,min=1,max=20" minimum:"1" maximum:"20" default:"3"`
-	DefaultServiceMin  *int32  `json:"default_service_min,omitempty" validate:"omitempty,min=1,max=240" minimum:"1" maximum:"240" default:"5"`
-	TimeZone           *string `json:"time_zone,omitempty" validate:"omitempty,max=64" maxLength:"64" example:"Asia/Dhaka"`
-	ShowFullPhone      *bool   `json:"show_full_phone,omitempty" default:"false"`
+	Name               string             `json:"name" validate:"required,max=80" minLength:"1" maxLength:"80" example:"Main counter"`
+	Description        *string            `json:"description,omitempty" validate:"omitempty,max=500" maxLength:"500"`
+	Cap                *int32             `json:"cap,omitempty" validate:"omitempty,min=1,max=500" minimum:"1" maximum:"500"`
+	NearFrontThreshold *int32             `json:"near_front_threshold,omitempty" validate:"omitempty,min=1,max=20" minimum:"1" maximum:"20" default:"3"`
+	DefaultServiceMin  *int32             `json:"default_service_min,omitempty" validate:"omitempty,min=1,max=240" minimum:"1" maximum:"240" default:"5"`
+	TimeZone           *string            `json:"time_zone,omitempty" validate:"omitempty,max=64" maxLength:"64" example:"Asia/Dhaka"`
+	ShowFullPhone      *bool              `json:"show_full_phone,omitempty" default:"false"`
+	NumberFormat       *numberFormatInput `json:"number_format,omitempty"`
 } //@name QueueCreate
 
 type updateQueueRequest struct {
-	Name               Field[string] `json:"name,omitempty" swaggertype:"string" minLength:"1" maxLength:"80"`
-	Description        Field[string] `json:"description,omitempty" swaggertype:"string" maxLength:"500" extensions:"x-nullable"`
-	Cap                Field[int32]  `json:"cap,omitempty" swaggertype:"integer" minimum:"1" maximum:"500" extensions:"x-nullable"`
-	NearFrontThreshold Field[int32]  `json:"near_front_threshold,omitempty" swaggertype:"integer" minimum:"1" maximum:"20"`
-	DefaultServiceMin  Field[int32]  `json:"default_service_min,omitempty" swaggertype:"integer" minimum:"1" maximum:"240"`
-	TimeZone           Field[string] `json:"time_zone,omitempty" swaggertype:"string" maxLength:"64" example:"Asia/Dhaka"`
-	ShowFullPhone      Field[bool]   `json:"show_full_phone,omitempty" swaggertype:"boolean"`
+	Name               Field[string]     `json:"name,omitempty" swaggertype:"string" minLength:"1" maxLength:"80"`
+	Description        Field[string]     `json:"description,omitempty" swaggertype:"string" maxLength:"500" extensions:"x-nullable"`
+	Cap                Field[int32]      `json:"cap,omitempty" swaggertype:"integer" minimum:"1" maximum:"500" extensions:"x-nullable"`
+	NearFrontThreshold Field[int32]      `json:"near_front_threshold,omitempty" swaggertype:"integer" minimum:"1" maximum:"20"`
+	DefaultServiceMin  Field[int32]      `json:"default_service_min,omitempty" swaggertype:"integer" minimum:"1" maximum:"240"`
+	TimeZone           Field[string]     `json:"time_zone,omitempty" swaggertype:"string" maxLength:"64" example:"Asia/Dhaka"`
+	ShowFullPhone      Field[bool]       `json:"show_full_phone,omitempty" swaggertype:"boolean"`
+	NumberFormat       numberFormatInput `json:"number_format,omitempty"`
 } //@name QueueUpdate
 
 type closeQueueRequest struct {
@@ -68,6 +103,7 @@ type View struct {
 	DefaultServiceMin  int32             `json:"default_service_min"`
 	TimeZone           string            `json:"time_zone" example:"Asia/Dhaka"`
 	ShowFullPhone      bool              `json:"show_full_phone"`
+	NumberFormat       ticketfmt.Format  `json:"number_format"`
 	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
 	NextNumber         int32             `json:"next_number" minimum:"1"`
 	Version            int64             `json:"version" minimum:"1"`

@@ -120,6 +120,8 @@ type Queue struct {
 	CreatedAt          time.Time         `json:"created_at"`
 	UpdatedAt          time.Time         `json:"updated_at"`
 	DeletedAt          *time.Time        `json:"deleted_at"`
+	NumberPrefix       string            `json:"number_prefix"`
+	NumberDigits       int16             `json:"number_digits"`
 }
 
 type QueueEvent struct {

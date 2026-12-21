@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 )
 
 const (
@@ -47,6 +48,7 @@ type publicQueue struct {
 	ServingNumber   *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
 	FrontNumbers    []int32           `json:"front_numbers"`
 	NextNumber      int32             `json:"next_number" minimum:"1"`
+	NumberFormat    ticketfmt.Format  `json:"number_format"`
 	EWT             ewt               `json:"ewt"`
 	Channels        channels          `json:"channels"`
 	PhoneVisibility string            `json:"phone_visibility" enums:"masked,full"`
@@ -72,6 +74,7 @@ type joinerQueue struct {
 	State         access.QueueState `json:"state"`
 	ServingNumber *int32            `json:"serving_number" minimum:"1" extensions:"x-nullable"`
 	FrontNumbers  []int32           `json:"front_numbers"`
+	NumberFormat  ticketfmt.Format  `json:"number_format"`
 	Channels      channels          `json:"channels"`
 } //@name JoinerQueue
 

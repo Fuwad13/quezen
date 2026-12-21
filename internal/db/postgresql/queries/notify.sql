@@ -239,6 +239,8 @@ SELECT
     t.near_front_armed,
     t.near_front_crossings,
     q.name AS queue_name,
+    q.number_prefix,
+    q.number_digits,
     q.state AS queue_state,
     (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
     NOT EXISTS (

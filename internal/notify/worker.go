@@ -14,6 +14,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -164,7 +165,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	if !current(j.Trigger, p, t) {
 		return w.stale(ctx, q, j)
 	}
-	msg, err := render(j.Trigger, p, t.QueueName, t.Number)
+	msg, err := render(j.Trigger, p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits))
 	if err != nil {
 		w.logger.Errorw("render notification", "job_id", j.ID, "trigger", j.Trigger, "error", err)
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"})

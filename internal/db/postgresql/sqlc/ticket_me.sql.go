@@ -143,7 +143,7 @@ func (q *Queries) ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) 
 
 const lockQueueByUserTicketRef = `-- name: LockQueueByUserTicketRef :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.show_full_phone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.show_full_phone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits
 FROM
     queue q
     JOIN ticket t ON t.queue_id = q.id
@@ -184,6 +184,8 @@ func (q *Queries) LockQueueByUserTicketRef(ctx context.Context, arg LockQueueByU
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeletedAt,
+		&i.NumberPrefix,
+		&i.NumberDigits,
 	)
 	return i, err
 }

@@ -45,6 +45,7 @@ func newFixture(t *testing.T) fixture {
 		NearFrontThreshold: 3,
 		DefaultServiceMin:  5,
 		TimeZone:           "UTC",
+		NumberDigits:       1,
 		CreatedBy:          &user,
 	})
 	if err != nil {
