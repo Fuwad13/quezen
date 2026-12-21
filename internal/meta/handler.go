@@ -10,11 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
-const (
-	retentionDays = 7
-
-	cacheControl = "public, max-age=300"
-)
+const cacheControl = "public, max-age=300"
 
 type Handler struct {
 	body metaResponse
@@ -29,7 +25,6 @@ func NewHandler(apiVersion, webPushPublicKey string) *Handler {
 			MembersPerQueue:            invitation.MaxMembers,
 			PendingInvitationsPerQueue: invitation.MaxPendingInvitations,
 			ActiveTicketsPerQueue:      queuecmd.MaxActiveTickets,
-			RetentionDays:              retentionDays,
 		},
 	}
 	if webPushPublicKey != "" {
@@ -45,7 +40,7 @@ func (h *Handler) Routes(r chi.Router) {
 
 // @Summary		Instance configuration
 // @Description	What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.
-// @Description	`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.
+// @Description	`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet. `limits.retention_days` is null: tickets and their history are kept as long as the queue is, and deleting the queue's data is not automatic; a number would mean records older than that many days are removed.
 // @Description	May be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.
 // @Tags			meta
 // @Produce		json,application/problem+json

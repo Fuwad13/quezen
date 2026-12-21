@@ -295,6 +295,287 @@ definitions:
     required:
     - status
     type: object
+  HistoryActor:
+    properties:
+      display_name:
+        type: string
+        x-nullable: true
+      type:
+        enum:
+        - user
+        - joiner
+        - system
+        type: string
+      user_id:
+        format: uuid
+        type: string
+        x-nullable: true
+    required:
+    - display_name
+    - type
+    - user_id
+    type: object
+  HistoryCounter:
+    properties:
+      id:
+        minimum: 1
+        type: integer
+      name:
+        example: Counter 2
+        type: string
+      position:
+        maximum: 5
+        minimum: 1
+        type: integer
+    required:
+    - id
+    - name
+    - position
+    type: object
+  HistoryCounterDay:
+    properties:
+      counter:
+        $ref: '#/definitions/HistoryCounter'
+      figures:
+        $ref: '#/definitions/HistoryFigures'
+    required:
+    - counter
+    - figures
+    type: object
+  HistoryDay:
+    properties:
+      counters:
+        items:
+          $ref: '#/definitions/HistoryCounterDay'
+        type: array
+      date:
+        example: "2026-12-21"
+        format: date
+        type: string
+      figures:
+        $ref: '#/definitions/HistoryFigures'
+      joined:
+        minimum: 0
+        type: integer
+    required:
+    - counters
+    - date
+    - figures
+    - joined
+    type: object
+  HistoryFigures:
+    properties:
+      avg_service_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      avg_wait_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      cancelled:
+        minimum: 0
+        type: integer
+      left:
+        minimum: 0
+        type: integer
+      max_wait_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      no_show:
+        minimum: 0
+        type: integer
+      removed:
+        minimum: 0
+        type: integer
+      served:
+        minimum: 0
+        type: integer
+    required:
+    - avg_service_seconds
+    - avg_wait_seconds
+    - cancelled
+    - left
+    - max_wait_seconds
+    - no_show
+    - removed
+    - served
+    type: object
+  HistoryMember:
+    properties:
+      display_name:
+        example: Rahim Uddin
+        type: string
+      user_id:
+        format: uuid
+        type: string
+    required:
+    - display_name
+    - user_id
+    type: object
+  HistoryPage:
+    properties:
+      from:
+        example: "2026-12-21"
+        format: date
+        type: string
+      items:
+        items:
+          $ref: '#/definitions/HistoryTicket'
+        type: array
+      next_cursor:
+        type: string
+        x-nullable: true
+      time_zone:
+        example: Asia/Dhaka
+        type: string
+      to:
+        example: "2026-12-21"
+        format: date
+        type: string
+    required:
+    - from
+    - items
+    - next_cursor
+    - time_zone
+    - to
+    type: object
+  HistoryStep:
+    properties:
+      actor:
+        $ref: '#/definitions/HistoryActor'
+      at:
+        format: date-time
+        type: string
+      counter:
+        allOf:
+        - $ref: '#/definitions/HistoryCounter'
+        x-nullable: true
+      type:
+        example: ticket_called
+        type: string
+      version:
+        minimum: 1
+        type: integer
+    required:
+    - actor
+    - at
+    - counter
+    - type
+    - version
+    type: object
+  HistorySummary:
+    properties:
+      days:
+        items:
+          $ref: '#/definitions/HistoryDay'
+        type: array
+      from:
+        example: "2026-12-21"
+        format: date
+        type: string
+      time_zone:
+        example: Asia/Dhaka
+        type: string
+      to:
+        example: "2026-12-21"
+        format: date
+        type: string
+    required:
+    - days
+    - from
+    - time_zone
+    - to
+    type: object
+  HistoryTicket:
+    properties:
+      counter:
+        allOf:
+        - $ref: '#/definitions/HistoryCounter'
+        x-nullable: true
+      display_name:
+        example: Rahim
+        type: string
+      ended_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      ended_by:
+        allOf:
+        - $ref: '#/definitions/HistoryMember'
+        x-nullable: true
+      first_called_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      id:
+        minimum: 1
+        type: integer
+      joined_at:
+        format: date-time
+        type: string
+      label:
+        example: A042
+        type: string
+      number:
+        minimum: 1
+        type: integer
+      outcome:
+        enum:
+        - served
+        - no_show
+        - left
+        - removed
+        - cancelled
+        - waiting
+        - called
+        - serving
+        type: string
+      phone:
+        example: "+8801712345678"
+        type: string
+        x-nullable: true
+      service_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      service_started_at:
+        format: date-time
+        type: string
+        x-nullable: true
+      wait_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+    required:
+    - counter
+    - display_name
+    - ended_at
+    - ended_by
+    - first_called_at
+    - id
+    - joined_at
+    - label
+    - number
+    - outcome
+    - phone
+    - service_seconds
+    - service_started_at
+    - wait_seconds
+    type: object
+  HistoryTicketDetail:
+    properties:
+      ticket:
+        $ref: '#/definitions/HistoryTicket'
+      timeline:
+        items:
+          $ref: '#/definitions/HistoryStep'
+        type: array
+    required:
+    - ticket
+    - timeline
+    type: object
   Invitation:
     properties:
       created_at:
@@ -734,9 +1015,9 @@ definitions:
         minimum: 1
         type: integer
       retention_days:
-        example: 7
         minimum: 1
         type: integer
+        x-nullable: true
     required:
     - active_tickets_per_queue
     - members_per_queue
@@ -861,6 +1142,7 @@ definitions:
     - ticket.view_phone
     - counter.manage
     - ticket.operate_any_counter
+    - queue.view_history
     type: string
     x-enum-varnames:
     - QueueView
@@ -872,6 +1154,7 @@ definitions:
     - TicketViewPhone
     - CounterManage
     - TicketAnyCounter
+    - QueueViewHistory
   PhoneView:
     properties:
       full:
@@ -2606,7 +2889,7 @@ paths:
     get:
       description: |-
         What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.
-        `web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.
+        `web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet. `limits.retention_days` is null: tickets and their history are kept as long as the queue is, and deleting the queue's data is not automatic; a number would mean records older than that many days are removed.
         May be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.
       produces:
       - application/json
@@ -4059,6 +4342,318 @@ paths:
       summary: Undo a ticket action
       tags:
       - tickets
+  /queues/{queueId}/history:
+    get:
+      description: |-
+        The queue's finished tickets (served, no_show, left, removed, cancelled) that ended in a range of days, newest end first. `from` and `to` are dates in the queue's `time_zone`, both included; each defaults to the other, and both to today. The range is at most 31 days. Filter by `outcome` and by `counter_id` (the counter the ticket was last called to). Page with `limit` and the `next_cursor` from the previous page, keeping the same filters; `next_cursor` is null on the last page.
+        Each row has the full phone, the formatted `label`, `first_called_at` (the first call; a move back does not clear it), `wait_seconds` (first call minus join, null when never called), `service_seconds` (end minus service start, null when service was never started, also when a called ticket was served directly), the counter (kept when the counter was later removed) and `ended_by`, the member who served, skipped or removed it (null when the joiner left, the queue cancelled it or the member's account is gone).
+        Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Field errors: `/from` and `/to` give `invalid_format` for a date that is not `YYYY-MM-DD`, `/to` gives `out_of_range` when before `from` or more than 31 days on; `/outcome` gives `not_allowed`; `/counter_id` gives `invalid_format`; `/limit` gives `out_of_range`; `/cursor` gives `invalid_format`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: First day, in the queue's time zone
+        format: date
+        in: query
+        name: from
+        type: string
+      - description: Last day, included
+        format: date
+        in: query
+        name: to
+        type: string
+      - description: Only this outcome
+        enum:
+        - served
+        - no_show
+        - left
+        - removed
+        - cancelled
+        in: query
+        name: outcome
+        type: string
+      - description: Only tickets at this counter
+        in: query
+        minimum: 1
+        name: counter_id
+        type: integer
+      - default: 50
+        description: Page size
+        in: query
+        maximum: 200
+        minimum: 1
+        name: limit
+        type: integer
+      - description: next_cursor from the previous page
+        in: query
+        name: cursor
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/HistoryPage'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: List finished tickets
+      tags:
+      - history
+  /queues/{queueId}/history.csv:
+    get:
+      description: |-
+        The rows of GET /queues/{queueId}/history for the same range and filters, all of them, as a CSV file with a header row: `number` (the formatted label), `name`, `phone`, `joined_at`, `first_called_at`, `service_started_at`, `ended_at` (RFC 3339 in the queue's `time_zone`), `outcome`, `wait_seconds`, `service_seconds`, `counter` (its name) and `ended_by` (the member's name). Empty cells mean null. Cells are quoted as CSV needs, and a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets show it as text; phone numbers therefore read `'+880...`.
+        `Content-Disposition` names the file after the queue and the range, such as `morning-clinic-2026-12-21.csv` or `morning-clinic-2026-12-01-to-2026-12-21.csv`. `limit` and `cursor` do not apply.
+        Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. Errors are problem+json, as on the list, and come before any CSV.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token, so a plain link or `<a download>` works in the browser.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: First day, in the queue's time zone
+        format: date
+        in: query
+        name: from
+        type: string
+      - description: Last day, included
+        format: date
+        in: query
+        name: to
+        type: string
+      - description: Only this outcome
+        enum:
+        - served
+        - no_show
+        - left
+        - removed
+        - cancelled
+        in: query
+        name: outcome
+        type: string
+      - description: Only tickets at this counter
+        in: query
+        minimum: 1
+        name: counter_id
+        type: integer
+      produces:
+      - text/csv
+      - application/problem+json
+      responses:
+        "200":
+          description: text/csv; charset=utf-8
+          headers:
+            Content-Disposition:
+              description: attachment; filename=\"morning-clinic-2026-12-21.csv\
+              type: string
+          schema:
+            type: file
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Download finished tickets as CSV
+      tags:
+      - history
+  /queues/{queueId}/history/{ticketId}:
+    get:
+      description: |-
+        One ticket of the queue, shaped as a history row (an active ticket has no `ended_at` and its `outcome` is its current state), with its `timeline`: every queue event about it, oldest first, with the event `type`, its time and who did it. `actor.type` is `user` (a member, with `user_id` and `display_name`, both null when the account is gone), `joiner` (the person in line) or `system`. A `ticket_called` step also has the `counter` it was called to. Never tokens or refs.
+        Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. An unknown ticket, or one of another queue, answers 404 `not_found`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: Ticket id
+        in: path
+        minimum: 1
+        name: ticketId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/HistoryTicketDetail'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Get a ticket's history
+      tags:
+      - history
+  /queues/{queueId}/history/summary:
+    get:
+      description: |-
+        One entry per day of the range (`from` and `to` as on the list, at most 31 days), empty days included, oldest first. `joined` counts tickets that joined that day; the other figures count tickets that ended that day: `served`, `no_show`, `left`, `removed`, `cancelled`, `avg_wait_seconds` and `max_wait_seconds` over those that were called, and `avg_service_seconds` over those whose service was started. An average or maximum with nothing to measure is null.
+        `counters` gives the same figures, without `joined`, for each counter that had a ticket end that day, by the counter the ticket was last called to, in position order; removed counters are kept. Tickets never called count only in the day's figures.
+        Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. Field errors as on the list for `/from` and `/to`.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: First day, in the queue's time zone
+        format: date
+        in: query
+        name: from
+        type: string
+      - description: Last day, included
+        format: date
+        in: query
+        name: to
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/HistorySummary'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Summarise history by day
+      tags:
+      - history
   /queues/{queueId}/invitations:
     get:
       description: |-

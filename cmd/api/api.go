@@ -14,6 +14,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/health"
+	"github.com/Fuwad13/quezen/internal/history"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/invitation"
 	"github.com/Fuwad13/quezen/internal/member"
@@ -59,6 +60,7 @@ type application struct {
 	memberTickets *ticket.MemberHandler
 	channels      *channel.Handler
 	counters      *counter.Handler
+	history       *history.Handler
 	streams       router
 	rateLimiter   ratelimiter.RateLimiter
 }
@@ -140,6 +142,9 @@ func (app *application) mount() {
 				}
 				if app.counters != nil {
 					app.counters.Routes(r)
+				}
+				if app.history != nil {
+					app.history.Routes(r)
 				}
 				if app.tickets != nil {
 					app.tickets.Routes(r)

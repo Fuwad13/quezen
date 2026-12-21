@@ -4,13 +4,17 @@ import (
 	"context"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
-const beforeCounters = 20261221105234
+const (
+	beforeCounters = 20261221105234
+	beforeHistory  = 20261221111858
+)
 
 func TestMain(m *testing.M) {
 	os.Exit(pgtest.Main(m))
@@ -73,5 +77,91 @@ VALUES
 	}
 	if publicNames != "none" {
 		t.Fatalf("public_names = %q", publicNames)
+	}
+}
+
+func TestHistoryBackfill(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.New(t)
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, beforeHistory); err != nil {
+		t.Fatal(err)
+	}
+	var queueID int64
+	if err := pool.QueryRow(ctx, `INSERT INTO queue (slug, name) VALUES ('histtest0001', 'Q') RETURNING id`).Scan(&queueID); err != nil {
+		t.Fatal(err)
+	}
+	var first, second, counter string
+	if err := pool.QueryRow(ctx, `INSERT INTO app_user (id, email, display_name) VALUES (gen_random_uuid(), 'a@example.test', 'Ann') RETURNING id`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO app_user (id, email, display_name) VALUES (gen_random_uuid(), 'b@example.test', 'Bob') RETURNING id`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO counter (queue_id, position, name) VALUES ($1, 1, 'Counter 1') RETURNING id::text`, queueID).Scan(&counter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, state, order_key, called_at, ended_at, counter_id)
+VALUES
+    ($1, 1, 1, 'A', decode(repeat('01', 32), 'hex'), 'served', 1, '2026-12-10 09:20Z', '2026-12-10 09:30Z', $2::bigint),
+    ($1, 1, 2, 'B', decode(repeat('02', 32), 'hex'), 'left', 2, NULL, '2026-12-10 09:40Z', NULL),
+    ($1, 1, 3, 'C', decode(repeat('03', 32), 'hex'), 'called', 3, '2026-12-10 09:50Z', NULL, $2::bigint)`, queueID, counter); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO queue_event (queue_id, version, type, actor_type, actor_user_id, ticket_id, at)
+SELECT $1, v, type, 'user', actor::uuid, (SELECT id FROM ticket WHERE queue_id = $1 AND number = n), at::timestamptz
+FROM (VALUES
+    (1, 'ticket_called', $2, 1, '2026-12-10 09:10Z'),
+    (2, 'ticket_called', $2, 1, '2026-12-10 09:20Z'),
+    (3, 'ticket_served', $2, 1, '2026-12-10 09:25Z'),
+    (4, 'action_undone', $2, 1, '2026-12-10 09:26Z'),
+    (5, 'ticket_served', $3, 1, '2026-12-10 09:30Z')
+) AS e (v, type, actor, n, at)`, queueID, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, `SELECT number, first_called_at, ended_by::text FROM ticket WHERE queue_id = $1 ORDER BY number`, queueID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type got struct {
+		first *time.Time
+		by    *string
+	}
+	out := map[int32]got{}
+	for rows.Next() {
+		var n int32
+		var g got
+		if err := rows.Scan(&n, &g.first, &g.by); err != nil {
+			t.Fatal(err)
+		}
+		out[n] = g
+	}
+	want := func(s string) time.Time {
+		v, _ := time.Parse(time.RFC3339, s)
+		return v
+	}
+	if g := out[1]; g.first == nil || !g.first.Equal(want("2026-12-10T09:10:00Z")) || g.by == nil || *g.by != second {
+		t.Errorf("served ticket = %v %v", g.first, g.by)
+	}
+	if g := out[2]; g.first != nil || g.by != nil {
+		t.Errorf("left ticket = %v %v", g.first, g.by)
+	}
+	if g := out[3]; g.first == nil || !g.first.Equal(want("2026-12-10T09:50:00Z")) || g.by != nil {
+		t.Errorf("called ticket = %v %v", g.first, g.by)
+	}
+	var perms int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM role_permission WHERE permission = 'queue.view_history'`).Scan(&perms); err != nil || perms != 2 {
+		t.Fatalf("view_history grants = %d, %v", perms, err)
 	}
 }

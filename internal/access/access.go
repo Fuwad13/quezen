@@ -28,4 +28,5 @@ const (
 	TicketViewPhone     Permission = "ticket.view_phone"
 	CounterManage       Permission = "counter.manage"
 	TicketAnyCounter    Permission = "ticket.operate_any_counter"
+	QueueViewHistory    Permission = "queue.view_history"
 )
