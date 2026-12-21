@@ -11,3 +11,10 @@ var errHostLimit = &queuecmd.Error{
 	Code:   "host_queue_limit",
 	Title:  "You host the maximum number of queues",
 }
+
+var errCounterBusy = &queuecmd.Error{
+	Status: http.StatusConflict,
+	Code:   "counter_busy",
+	Title:  "A counter you are removing has tickets called or in service",
+	Detail: "Serve, skip or move back the tickets at those counters first.",
+}

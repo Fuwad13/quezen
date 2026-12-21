@@ -47,6 +47,7 @@ SET
     order_key = $3,
     called_at = $4,
     service_started_at = $5,
+    counter_id = $6,
     ended_at = NULL
 WHERE
     id = $1

@@ -34,11 +34,12 @@ INSERT INTO
         time_zone,
         number_prefix,
         number_digits,
+        public_names,
         version,
         created_by
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1, $10)
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
 RETURNING
     *;
 
@@ -141,6 +142,7 @@ SET
     time_zone = $7,
     number_prefix = $8,
     number_digits = $9,
+    public_names = $10,
     version = version + 1,
     updated_at = now()
 WHERE

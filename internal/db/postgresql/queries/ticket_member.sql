@@ -114,7 +114,8 @@ FOR UPDATE;
 UPDATE ticket
 SET
     state = 'called',
-    called_at = now()
+    called_at = now(),
+    counter_id = $2
 WHERE
     id = $1
 RETURNING
@@ -129,19 +130,6 @@ WHERE
     id = $1
 RETURNING
     *;
-
--- name: OtherServingTicket :one
-SELECT
-    EXISTS (
-        SELECT
-            1
-        FROM
-            ticket
-        WHERE
-            queue_id = $1
-            AND state = 'serving'
-            AND id <> $2
-    );
 
 -- name: NeighbourOrderKeys :many
 SELECT
@@ -165,6 +153,7 @@ SET
     state = 'waiting',
     called_at = NULL,
     service_started_at = NULL,
+    counter_id = NULL,
     order_key = $2
 WHERE
     id = $1

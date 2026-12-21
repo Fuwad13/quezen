@@ -69,7 +69,7 @@ func (s *Service) dashboardFor(ctx context.Context, base dashboardBase, userID u
 		return dashboard{}, false, nil
 	}
 	fullPhone := slices.Contains(perms, access.TicketViewPhone)
-	return base.forCaller(queueView, fullPhone), true, nil
+	return base.forCaller(queueView, fullPhone, userID), true, nil
 }
 
 func (s *Service) userTicketByRef(ctx context.Context, userID uuid.UUID, ref string) (repo.Ticket, error) {

@@ -16,12 +16,15 @@ type Querier interface {
 	AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) error
 	AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error
 	ArmNearFront(ctx context.Context, queueID int64) ([]ArmNearFrontRow, error)
+	AssignCounterMember(ctx context.Context, arg AssignCounterMemberParams) error
 	BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
-	CallTicket(ctx context.Context, id int64) (Ticket, error)
+	CallTicket(ctx context.Context, arg CallTicketParams) (Ticket, error)
 	CancelActiveTickets(ctx context.Context, queueID int64) (int64, error)
 	CancelPendingTicketJobs(ctx context.Context, arg CancelPendingTicketJobsParams) (int64, error)
 	ClaimNotificationJobs(ctx context.Context, arg ClaimNotificationJobsParams) ([]ClaimNotificationJobsRow, error)
 	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
+	CountBusyCountersFrom(ctx context.Context, arg CountBusyCountersFromParams) (int32, error)
+	CountCounters(ctx context.Context, queueID int64) (CountCountersRow, error)
 	CountDashboardTickets(ctx context.Context, arg CountDashboardTicketsParams) (CountDashboardTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
 	CountInvitationQueueMembers(ctx context.Context, queueID int64) (int64, error)
@@ -29,6 +32,7 @@ type Querier interface {
 	CountPushSubscriptions(ctx context.Context, ticketID int64) (int64, error)
 	CountWaitingAhead(ctx context.Context, arg CountWaitingAheadParams) (int32, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
+	CreateCounters(ctx context.Context, arg CreateCountersParams) error
 	CreateIdempotencyRecord(ctx context.Context, arg CreateIdempotencyRecordParams) error
 	CreateIdentity(ctx context.Context, arg CreateIdentityParams) (UserIdentity, error)
 	CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue, error)
@@ -43,9 +47,11 @@ type Querier interface {
 	FinishNotificationJob(ctx context.Context, arg FinishNotificationJobParams) (int64, error)
 	GetAuthSession(ctx context.Context, id int64) (AuthSession, error)
 	GetChannelSetting(ctx context.Context, arg GetChannelSettingParams) (GetChannelSettingRow, error)
+	GetCounter(ctx context.Context, arg GetCounterParams) (Counter, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetJoinedEventID(ctx context.Context, ticketID pgtype.Int8) (int64, error)
+	GetMemberCounter(ctx context.Context, arg GetMemberCounterParams) (int64, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
 	GetPlanEvent(ctx context.Context, arg GetPlanEventParams) (GetPlanEventRow, error)
 	GetPlanTicket(ctx context.Context, id int64) (GetPlanTicketRow, error)
@@ -74,6 +80,9 @@ type Querier interface {
 	ListActiveTickets(ctx context.Context, arg ListActiveTicketsParams) ([]Ticket, error)
 	ListCancelledNowTicketIDs(ctx context.Context, queueID int64) ([]int64, error)
 	ListChannelSettings(ctx context.Context, queueID int64) ([]ListChannelSettingsRow, error)
+	ListCounterMembers(ctx context.Context, queueID int64) ([]ListCounterMembersRow, error)
+	ListCounterTickets(ctx context.Context, queueID int64) ([]ListCounterTicketsRow, error)
+	ListCounters(ctx context.Context, queueID int64) ([]Counter, error)
 	ListEndedTickets(ctx context.Context, arg ListEndedTicketsParams) ([]Ticket, error)
 	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
@@ -108,9 +117,11 @@ type Querier interface {
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
-	OtherServingTicket(ctx context.Context, arg OtherServingTicketParams) (bool, error)
+	OtherServingAtCounter(ctx context.Context, arg OtherServingAtCounterParams) (bool, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
 	ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error)
+	RemoveCountersFrom(ctx context.Context, arg RemoveCountersFromParams) error
+	RenameCounter(ctx context.Context, arg RenameCounterParams) (Counter, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
 	RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error)
@@ -118,6 +129,7 @@ type Querier interface {
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
+	SetCounterState(ctx context.Context, arg SetCounterStateParams) (Counter, error)
 	SetLockTimeout(ctx context.Context) error
 	SetNearFrontQuietly(ctx context.Context, id int64) error
 	SetQueueMemberRole(ctx context.Context, arg SetQueueMemberRoleParams) error
@@ -129,6 +141,8 @@ type Querier interface {
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 	TouchAuthSession(ctx context.Context, id int64) error
 	TouchIdentity(ctx context.Context, arg TouchIdentityParams) error
+	UnassignCounterMember(ctx context.Context, arg UnassignCounterMemberParams) (int64, error)
+	UnassignCountersFrom(ctx context.Context, arg UnassignCountersFromParams) error
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error

@@ -11,6 +11,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/channel"
 	"github.com/Fuwad13/quezen/internal/config"
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -136,6 +137,7 @@ func main() {
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
+	app.counters = counter.NewHandler(counter.NewService(pool), authHandler.RequireUser, logger)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

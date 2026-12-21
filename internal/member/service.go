@@ -7,8 +7,10 @@ import (
 	"net/http"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -50,32 +52,95 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (me
 	return list, err
 }
 
-func (s *Service) ChangeRole(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, target uuid.UUID, role access.QueueRole) (queuecmd.Response, error) {
+func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, target uuid.UUID, req updateMemberRequest) (queuecmd.Response, error) {
+	if err := checkUpdate(req); err != nil {
+		return queuecmd.Response{}, err
+	}
 	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
-		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueManageMembers)
+		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueView)
 		if err != nil {
 			return 0, nil, err
+		}
+		if req.Role.Set {
+			if err := queuecmd.Require(ctx, q, row.ID, userID, access.QueueManageMembers); err != nil {
+				return 0, nil, err
+			}
+		}
+		if req.CounterID.Set {
+			if err := queuecmd.Require(ctx, q, row.ID, userID, access.CounterManage); err != nil {
+				return 0, nil, err
+			}
 		}
 		m, err := getMember(ctx, q, row.ID, target)
 		if err != nil {
 			return 0, nil, err
 		}
-		if m.Role == access.RoleHost {
+		role := access.QueueRole(req.Role.Value)
+		if req.Role.Set && m.Role == access.RoleHost {
 			return 0, nil, errHostLocked
 		}
-		if m.Role == role {
-			return http.StatusOK, toMember(m, userID), nil
+		var counterEvent string
+		var counterPayload any
+		if req.CounterID.Set {
+			var to *int64
+			if !req.CounterID.Null {
+				c, err := q.GetCounter(ctx, repo.GetCounterParams{ID: req.CounterID.Value, QueueID: row.ID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return 0, nil, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/counter_id", Code: "not_allowed", Message: "is not a counter of this queue"})
+				}
+				if err != nil {
+					return 0, nil, fmt.Errorf("get counter: %w", err)
+				}
+				to = &c.ID
+			}
+			if counterEvent, counterPayload, err = counter.Assign(ctx, q, row.ID, userID, target, to); err != nil {
+				return 0, nil, err
+			}
 		}
-		if err := q.SetQueueMemberRole(ctx, repo.SetQueueMemberRoleParams{QueueID: row.ID, UserID: target, Role: role}); err != nil {
-			return 0, nil, fmt.Errorf("set member role: %w", err)
+		roleChanged := req.Role.Set && m.Role != role
+		if roleChanged {
+			if err := q.SetQueueMemberRole(ctx, repo.SetQueueMemberRoleParams{QueueID: row.ID, UserID: target, Role: role}); err != nil {
+				return 0, nil, fmt.Errorf("set member role: %w", err)
+			}
+			payload := map[string]any{"user_id": target, "from": m.Role, "to": role}
+			if counterEvent != "" {
+				payload["counter"] = counterPayload
+			}
+			if err := bumpAndRecord(ctx, q, row.ID, userID, "member_role_changed", payload); err != nil {
+				return 0, nil, err
+			}
+		} else if counterEvent != "" {
+			if err := bumpAndRecord(ctx, q, row.ID, userID, counterEvent, counterPayload); err != nil {
+				return 0, nil, err
+			}
 		}
-		payload := map[string]any{"user_id": target, "from": m.Role, "to": role}
-		if err := bumpAndRecord(ctx, q, row.ID, userID, "member_role_changed", payload); err != nil {
+		updated, err := getMember(ctx, q, row.ID, target)
+		if err != nil {
 			return 0, nil, err
 		}
-		m.Role = role
-		return http.StatusOK, toMember(m, userID), nil
+		return http.StatusOK, toMember(updated, userID), nil
 	})
+}
+
+func checkUpdate(req updateMemberRequest) error {
+	if !req.Role.Set && !req.CounterID.Set {
+		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "", Code: "no_fields", Message: "send at least one field to change"})
+	}
+	var fields []httpx.FieldError
+	switch {
+	case !req.Role.Set:
+	case req.Role.Null:
+		fields = append(fields, httpx.FieldError{Pointer: "/role", Code: "not_allowed", Message: "cannot be null"})
+	case req.Role.Value != string(access.RoleManager) && req.Role.Value != string(access.RoleStaff):
+		fields = append(fields, httpx.FieldError{Pointer: "/role", Code: "not_allowed", Message: "must be manager or staff"})
+	}
+	if req.CounterID.Set && !req.CounterID.Null && req.CounterID.Value < 1 {
+		fields = append(fields, httpx.FieldError{Pointer: "/counter_id", Code: "not_allowed", Message: "is not a counter of this queue"})
+	}
+	if len(fields) > 0 {
+		return queuecmd.ValidationFailed(fields...)
+	}
+	return nil
 }
 
 func (s *Service) Remove(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, target uuid.UUID) (queuecmd.Response, error) {

@@ -67,7 +67,7 @@ func (e *env) problemCode(res result) string {
 
 func (e *env) endTicket(token, state string) {
 	e.t.Helper()
-	if _, err := e.pool.Exec(context.Background(), `UPDATE ticket SET state = $2, ended_at = CASE WHEN $2 IN ('waiting', 'called') THEN NULL ELSE now() END, called_at = CASE WHEN $2 = 'called' THEN now() ELSE called_at END WHERE token_hash = $1`, hashToken(token), state); err != nil {
+	if _, err := e.pool.Exec(context.Background(), `UPDATE ticket SET state = $2, ended_at = CASE WHEN $2 IN ('waiting', 'called') THEN NULL ELSE now() END, called_at = CASE WHEN $2 = 'called' THEN now() ELSE called_at END, counter_id = CASE WHEN $2 IN ('called', 'serving') THEN (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) ELSE counter_id END WHERE token_hash = $1`, hashToken(token), state); err != nil {
 		e.t.Fatal(err)
 	}
 }

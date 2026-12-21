@@ -49,6 +49,25 @@ type ChannelSetting struct {
 	UpdatedAt      time.Time   `json:"updated_at"`
 }
 
+type Counter struct {
+	ID        int64      `json:"id"`
+	QueueID   int64      `json:"queue_id"`
+	Position  int32      `json:"position"`
+	Name      string     `json:"name"`
+	State     string     `json:"state"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	RemovedAt *time.Time `json:"removed_at"`
+}
+
+type CounterMember struct {
+	QueueID    int64      `json:"queue_id"`
+	UserID     uuid.UUID  `json:"user_id"`
+	CounterID  int64      `json:"counter_id"`
+	AssignedBy *uuid.UUID `json:"assigned_by"`
+	AssignedAt time.Time  `json:"assigned_at"`
+}
+
 type IdempotencyRecord struct {
 	ID             int64     `json:"id"`
 	Scope          string    `json:"scope"`
@@ -121,6 +140,7 @@ type Queue struct {
 	DeletedAt          *time.Time        `json:"deleted_at"`
 	NumberPrefix       string            `json:"number_prefix"`
 	NumberDigits       int16             `json:"number_digits"`
+	PublicNames        string            `json:"public_names"`
 }
 
 type QueueEvent struct {
@@ -203,6 +223,7 @@ type Ticket struct {
 	CalledAt           *time.Time  `json:"called_at"`
 	EndedAt            *time.Time  `json:"ended_at"`
 	ServiceStartedAt   *time.Time  `json:"service_started_at"`
+	CounterID          pgtype.Int8 `json:"counter_id"`
 }
 
 type UserIdentity struct {

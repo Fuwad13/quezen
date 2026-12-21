@@ -52,9 +52,9 @@ func (e *env) setTicket(token, state string) {
 	case stateWaiting:
 		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'waiting', called_at = NULL, ended_at = NULL WHERE token_hash = $1`, hashToken(token))
 	case stateCalled:
-		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'called', called_at = now() WHERE token_hash = $1`, hashToken(token))
+		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'called', called_at = now(), counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE token_hash = $1`, hashToken(token))
 	case stateServing:
-		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'serving', called_at = now() - interval '2 minutes', service_started_at = now() - interval '1 minute' WHERE token_hash = $1`, hashToken(token))
+		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'serving', called_at = now() - interval '2 minutes', service_started_at = now() - interval '1 minute', counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE token_hash = $1`, hashToken(token))
 	default:
 		_, err = e.pool.Exec(context.Background(), `UPDATE ticket SET state = $2, ended_at = now() WHERE token_hash = $1`, hashToken(token), state)
 	}
@@ -417,7 +417,7 @@ func TestLeaveWaitsForQueueLockBeforeTicket(t *testing.T) {
 	go func() { done <- e.leave(token) }()
 	time.Sleep(300 * time.Millisecond)
 	if _, err := tx.Exec(ctx, `
-UPDATE ticket SET state = 'called', called_at = now() WHERE token_hash = $1`, hashToken(token)); err != nil {
+UPDATE ticket SET state = 'called', called_at = now(), counter_id = (SELECT c.id FROM counter c WHERE c.queue_id = ticket.queue_id AND c.position = 1 AND c.removed_at IS NULL) WHERE token_hash = $1`, hashToken(token)); err != nil {
 		t.Fatalf("member call after locking the queue: %v", err)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE queue SET version = version + 1 WHERE id = $1`, q.ID); err != nil {

@@ -128,6 +128,9 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 			return fmt.Errorf("list active tickets: %w", err)
 		}
 		snap.rail = railNumbersOf(tickets)
+		if err := snap.rail.addCounters(ctx, q, row); err != nil {
+			return err
+		}
 		var waiting int32
 		for _, t := range tickets {
 			snap.tickets[t.ID] = t

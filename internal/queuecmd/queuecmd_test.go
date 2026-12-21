@@ -46,9 +46,13 @@ func newFixture(t *testing.T) fixture {
 		DefaultServiceMin:  5,
 		TimeZone:           "UTC",
 		NumberDigits:       1,
+		PublicNames:        "none",
 		CreatedBy:          &user,
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.CreateCounters(ctx, repo.CreateCountersParams{QueueID: row.ID, FromPosition: 1, ToPosition: 1}); err != nil {
 		t.Fatal(err)
 	}
 	var ticketID int64

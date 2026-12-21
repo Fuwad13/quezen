@@ -1,6 +1,7 @@
 package member
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
@@ -8,8 +9,39 @@ import (
 	"github.com/google/uuid"
 )
 
-type changeRoleRequest struct {
-	Role string `json:"role" validate:"required,oneof=manager staff" enums:"manager,staff" example:"staff"`
+type nullableID struct {
+	Set   bool
+	Null  bool
+	Value int64
+}
+
+func (f *nullableID) UnmarshalJSON(b []byte) error {
+	f.Set = true
+	if string(b) == "null" {
+		f.Null = true
+		return nil
+	}
+	return json.Unmarshal(b, &f.Value)
+}
+
+type nullableRole struct {
+	Set   bool
+	Null  bool
+	Value string
+}
+
+func (f *nullableRole) UnmarshalJSON(b []byte) error {
+	f.Set = true
+	if string(b) == "null" {
+		f.Null = true
+		return nil
+	}
+	return json.Unmarshal(b, &f.Value)
+}
+
+type updateMemberRequest struct {
+	Role      nullableRole `json:"role,omitempty" swaggertype:"string" enums:"manager,staff" example:"staff"`
+	CounterID nullableID   `json:"counter_id,omitempty" swaggertype:"integer" minimum:"1" extensions:"x-nullable" example:"3"`
 } //@name MemberUpdate
 
 type memberResponse struct {
@@ -18,6 +50,7 @@ type memberResponse struct {
 	Email       string           `json:"email" format:"email" example:"rahim@example.com"`
 	AvatarURL   *string          `json:"avatar_url" format:"uri" extensions:"x-nullable"`
 	Role        access.QueueRole `json:"role"`
+	CounterID   *int64           `json:"counter_id" minimum:"1" extensions:"x-nullable"`
 	AddedAt     time.Time        `json:"added_at" format:"date-time"`
 	IsMe        bool             `json:"is_me"`
 } //@name Member
@@ -37,6 +70,9 @@ func toMember(row repo.GetQueueMemberRow, caller uuid.UUID) memberResponse {
 	}
 	if row.AvatarUrl.Valid {
 		m.AvatarURL = &row.AvatarUrl.String
+	}
+	if row.CounterID.Valid {
+		m.CounterID = &row.CounterID.Int64
 	}
 	return m
 }

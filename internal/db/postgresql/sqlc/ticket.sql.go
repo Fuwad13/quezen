@@ -71,7 +71,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 `
 
 type EndTicketParams struct {
@@ -105,13 +105,14 @@ func (q *Queries) EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, e
 		&i.CalledAt,
 		&i.EndedAt,
 		&i.ServiceStartedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
 
 const getQueue = `-- name: GetQueue :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 FROM
     queue
 WHERE
@@ -140,13 +141,14 @@ func (q *Queries) GetQueue(ctx context.Context, id int64) (Queue, error) {
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
 
 const getQueueBySlug = `-- name: GetQueueBySlug :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 FROM
     queue
 WHERE
@@ -175,13 +177,14 @@ func (q *Queries) GetQueueBySlug(ctx context.Context, slug string) (Queue, error
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
 
 const getTicketByTokenHash = `-- name: GetTicketByTokenHash :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 FROM
     ticket
 WHERE
@@ -214,6 +217,7 @@ func (q *Queries) GetTicketByTokenHash(ctx context.Context, tokenHash []byte) (T
 		&i.CalledAt,
 		&i.EndedAt,
 		&i.ServiceStartedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
@@ -242,7 +246,7 @@ VALUES
         $8
     )
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 `
 
 type InsertTicketParams struct {
@@ -291,6 +295,7 @@ func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) (Tic
 		&i.CalledAt,
 		&i.EndedAt,
 		&i.ServiceStartedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
@@ -428,7 +433,7 @@ func (q *Queries) ListRailNumbers(ctx context.Context, arg ListRailNumbersParams
 
 const lockQueueByTokenHash = `-- name: LockQueueByTokenHash :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names
 FROM
     queue q
     JOIN ticket t ON t.queue_id = q.id
@@ -460,13 +465,14 @@ func (q *Queries) LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Q
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
 
 const lockQueueForJoin = `-- name: LockQueueForJoin :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 FROM
     queue
 WHERE
@@ -496,13 +502,14 @@ func (q *Queries) LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }
 
 const lockTicketByTokenHash = `-- name: LockTicketByTokenHash :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 FROM
     ticket
 WHERE
@@ -536,6 +543,7 @@ func (q *Queries) LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (
 		&i.CalledAt,
 		&i.EndedAt,
 		&i.ServiceStartedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
@@ -564,7 +572,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id
 `
 
 type SetTicketNotificationsParams struct {
@@ -598,6 +606,7 @@ func (q *Queries) SetTicketNotifications(ctx context.Context, arg SetTicketNotif
 		&i.CalledAt,
 		&i.EndedAt,
 		&i.ServiceStartedAt,
+		&i.CounterID,
 	)
 	return i, err
 }
@@ -612,7 +621,7 @@ WHERE
     id = $1
     AND deleted_at IS NULL
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names
 `
 
 func (q *Queries) TakeTicketNumber(ctx context.Context, id int64) (Queue, error) {
@@ -637,6 +646,7 @@ func (q *Queries) TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 		&i.DeletedAt,
 		&i.NumberPrefix,
 		&i.NumberDigits,
+		&i.PublicNames,
 	)
 	return i, err
 }

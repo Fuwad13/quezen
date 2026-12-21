@@ -378,12 +378,15 @@ func TestChangeRoleRefusals(t *testing.T) {
 	for body, want := range map[string]string{
 		`{"role":"host"}`:  "not_allowed",
 		`{"role":"owner"}`: "not_allowed",
-		`{"role":null}`:    "required",
-		`{}`:               "required",
+		`{"role":null}`:    "not_allowed",
 	} {
 		if got := fieldCode(body); got != want {
 			t.Errorf("%s: code %s, want %s", body, got, want)
 		}
+	}
+	empty := expectProblem(t, e.patch(tm.host, tm.queueID, tm.staff, key(), `{}`), http.StatusUnprocessableEntity, "validation_failed")
+	if len(empty.Errors) != 1 || empty.Errors[0].Pointer != "" || empty.Errors[0].Code != "no_fields" {
+		t.Errorf("empty patch errors %+v", empty.Errors)
 	}
 	p := expectProblem(t, e.patch(tm.host, tm.queueID, tm.staff, key(), `{"role":"staff","x":1}`), http.StatusUnprocessableEntity, "validation_failed")
 	if len(p.Errors) != 1 || p.Errors[0].Code != "unknown_field" {

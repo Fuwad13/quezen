@@ -165,7 +165,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	if !current(j.Trigger, p, t) {
 		return w.stale(ctx, q, j)
 	}
-	msg, err := render(j.Trigger, p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits))
+	msg, err := render(j.Trigger, p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits), counterName(t))
 	if err != nil {
 		w.logger.Errorw("render notification", "job_id", j.ID, "trigger", j.Trigger, "error", err)
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"})
@@ -295,4 +295,11 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 			Payload:  map[string]string{"status": status, "trigger": j.Trigger, "channel": j.Channel},
 		})
 	})
+}
+
+func counterName(t repo.GetSendTargetRow) string {
+	if t.CounterCount < 2 || !t.CounterName.Valid {
+		return ""
+	}
+	return t.CounterName.String
 }

@@ -85,8 +85,8 @@ func (e *env) addTicket(queueID int64, n int, state string) {
 	token := make([]byte, 32)
 	copy(token, fmt.Sprintf("q%d-t%d", queueID, n))
 	_, err := e.pool.Exec(context.Background(), `
-INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, state, order_key, called_at)
-VALUES ($1, 1, $2, 'Guest', $3, $4, $5, CASE WHEN $4 = 'called' THEN now() END)`,
+INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, state, order_key, called_at, counter_id)
+VALUES ($1, 1, $2, 'Guest', $3, $4, $5, CASE WHEN $4 = 'called' THEN now() END, CASE WHEN $4 = 'called' THEN (SELECT c.id FROM counter c WHERE c.queue_id = $1 AND c.position = 1 AND c.removed_at IS NULL) END)`,
 		queueID, n, token, state, n*1000)
 	if err != nil {
 		e.t.Fatal(err)
@@ -230,7 +230,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if q.NumberingEpoch != 1 || q.NextNumber != 1 {
 		t.Errorf("numbering = %d/%d", q.NumberingEpoch, q.NextNumber)
 	}
-	if q.MyAccess.Role != access.RoleHost || len(q.MyAccess.Permissions) != 7 {
+	if q.MyAccess.Role != access.RoleHost || len(q.MyAccess.Permissions) != 9 {
 		t.Errorf("my_access = %+v", q.MyAccess)
 	}
 	var raw map[string]any

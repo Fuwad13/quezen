@@ -36,6 +36,9 @@ const (
 	slugAlphabet         = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	slugAttempts         = 3
 	slugUniqueConstraint = "queue_slug_key"
+	MaxCounters          = 5
+	PublicNamesNone      = "none"
+	PublicNamesFirst     = "first_name"
 )
 
 type Service struct {
@@ -64,7 +67,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	}
 }
 
-func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID, in repo.CreateQueueParams) (int, any, error) {
+func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID, in createInput) (int, any, error) {
 	if _, err := q.LockUserForUpdate(ctx, userID); err != nil {
 		return 0, nil, fmt.Errorf("lock user: %w", err)
 	}
@@ -79,11 +82,14 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 	if err != nil {
 		return 0, nil, err
 	}
-	in.Slug = slug
-	in.CreatedBy = &userID
-	row, err := q.CreateQueue(ctx, in)
+	in.params.Slug = slug
+	in.params.CreatedBy = &userID
+	row, err := q.CreateQueue(ctx, in.params)
 	if err != nil {
 		return 0, nil, fmt.Errorf("create queue: %w", err)
+	}
+	if err := q.CreateCounters(ctx, repo.CreateCountersParams{QueueID: row.ID, FromPosition: 1, ToPosition: in.counters}); err != nil {
+		return 0, nil, fmt.Errorf("create counters: %w", err)
 	}
 	if err := q.AddQueueMember(ctx, repo.AddQueueMemberParams{
 		QueueID: row.ID,
@@ -184,13 +190,57 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		})
 	}
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+		payload := map[string]any{}
+		if req.CounterCount.Set {
+			from, err := s.setCounterCount(ctx, q, userID, row.ID, req.CounterCount.Value)
+			if err != nil {
+				return repo.Queue{}, "", nil, err
+			}
+			payload["counter_count"] = map[string]int32{"from": from, "to": req.CounterCount.Value}
+		}
 		params, changed := applyPatch(row, req)
 		updated, err := q.UpdateQueueSettings(ctx, params)
 		if err != nil {
 			return repo.Queue{}, "", nil, fmt.Errorf("update queue: %w", err)
 		}
-		return updated, "queue_updated", map[string]any{"fields": changed}, nil
+		if len(changed) == 1 && req.CounterCount.Set {
+			return updated, "counters_changed", payload["counter_count"], nil
+		}
+		payload["fields"] = changed
+		return updated, "queue_updated", payload, nil
 	})
+}
+
+func (s *Service) setCounterCount(ctx context.Context, q *repo.Queries, userID uuid.UUID, queueID int64, to int32) (int32, error) {
+	if err := queuecmd.Require(ctx, q, queueID, userID, access.CounterManage); err != nil {
+		return 0, err
+	}
+	counts, err := q.CountCounters(ctx, queueID)
+	if err != nil {
+		return 0, fmt.Errorf("count counters: %w", err)
+	}
+	from := counts.Active
+	switch {
+	case to > from:
+		if err := q.CreateCounters(ctx, repo.CreateCountersParams{QueueID: queueID, FromPosition: from + 1, ToPosition: to}); err != nil {
+			return 0, fmt.Errorf("add counters: %w", err)
+		}
+	case to < from:
+		busy, err := q.CountBusyCountersFrom(ctx, repo.CountBusyCountersFromParams{QueueID: queueID, Keep: to})
+		if err != nil {
+			return 0, fmt.Errorf("count busy counters: %w", err)
+		}
+		if busy > 0 {
+			return 0, errCounterBusy
+		}
+		if err := q.UnassignCountersFrom(ctx, repo.UnassignCountersFromParams{QueueID: queueID, Keep: to}); err != nil {
+			return 0, fmt.Errorf("unassign counters: %w", err)
+		}
+		if err := q.RemoveCountersFrom(ctx, repo.RemoveCountersFromParams{QueueID: queueID, Keep: to}); err != nil {
+			return 0, fmt.Errorf("remove counters: %w", err)
+		}
+	}
+	return from, nil
 }
 
 func (s *Service) Pause(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error) {
@@ -306,6 +356,10 @@ func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue
 	if err != nil {
 		return View{}, fmt.Errorf("list permissions: %w", err)
 	}
+	counters, err := q.CountCounters(ctx, row.ID)
+	if err != nil {
+		return View{}, fmt.Errorf("count counters: %w", err)
+	}
 	v := View{
 		ID:                 row.ID,
 		Slug:               row.Slug,
@@ -317,6 +371,8 @@ func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue
 		TimeZone:           row.TimeZone,
 		ShowFullPhone:      true,
 		NumberFormat:       ticketfmt.New(row.NumberPrefix, row.NumberDigits),
+		CounterCount:       counters.Active,
+		PublicNames:        row.PublicNames,
 		NumberingEpoch:     row.NumberEpoch,
 		NextNumber:         row.NextNumber,
 		Version:            row.Version,
@@ -332,12 +388,25 @@ func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue
 	return v, nil
 }
 
-func normalizeCreate(req createQueueRequest) (repo.CreateQueueParams, error) {
+type createInput struct {
+	params   repo.CreateQueueParams
+	counters int32
+}
+
+func normalizeCreate(req createQueueRequest) (createInput, error) {
 	in := repo.CreateQueueParams{
 		NearFrontThreshold: defaultNearFront,
 		DefaultServiceMin:  defaultServiceMin,
 		TimeZone:           defaultTimeZone,
 		NumberDigits:       ticketfmt.MinDigits,
+		PublicNames:        PublicNamesNone,
+	}
+	counters := int32(1)
+	if req.CounterCount != nil {
+		counters = *req.CounterCount
+	}
+	if req.PublicNames != nil {
+		in.PublicNames = *req.PublicNames
 	}
 	var fields []httpx.FieldError
 	name, ok := cleanName(req.Name)
@@ -368,9 +437,9 @@ func normalizeCreate(req createQueueRequest) (repo.CreateQueueParams, error) {
 		in.NumberPrefix, in.NumberDigits = numberFormatValues(*req.NumberFormat)
 	}
 	if len(fields) > 0 {
-		return repo.CreateQueueParams{}, queuecmd.ValidationFailed(fields...)
+		return createInput{}, queuecmd.ValidationFailed(fields...)
 	}
-	return in, nil
+	return createInput{params: in, counters: counters}, nil
 }
 
 func checkPatch(req updateQueueRequest) error {
@@ -390,6 +459,8 @@ func checkPatch(req updateQueueRequest) error {
 	notNull("/time_zone", req.TimeZone.Set, req.TimeZone.Null)
 	notNull("/show_full_phone", req.ShowFullPhone.Set, req.ShowFullPhone.Null)
 	notNull("/number_format", req.NumberFormat.set, req.NumberFormat.null)
+	notNull("/counter_count", req.CounterCount.Set, req.CounterCount.Null)
+	notNull("/public_names", req.PublicNames.Set, req.PublicNames.Null)
 	if req.Description.Set {
 		set++
 	}
@@ -417,6 +488,10 @@ func checkPatch(req updateQueueRequest) error {
 	rangeCheck("/cap", req.Cap, 1, queuecmd.MaxActiveTickets)
 	rangeCheck("/near_front_threshold", req.NearFrontThreshold, 1, 20)
 	rangeCheck("/default_service_min", req.DefaultServiceMin, 1, 240)
+	rangeCheck("/counter_count", req.CounterCount, 1, MaxCounters)
+	if req.PublicNames.Set && !req.PublicNames.Null && req.PublicNames.Value != PublicNamesNone && req.PublicNames.Value != PublicNamesFirst {
+		fields = append(fields, httpx.FieldError{Pointer: "/public_names", Code: "not_allowed", Message: "must be none or first_name"})
+	}
 	if req.TimeZone.Set && !req.TimeZone.Null && !validTimeZone(req.TimeZone.Value) {
 		fields = append(fields, timeZoneError())
 	}
@@ -471,7 +546,7 @@ func alphanumeric(s string) bool {
 }
 
 func changesSettings(req updateQueueRequest) bool {
-	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set
+	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set || req.CounterCount.Set || req.PublicNames.Set
 }
 
 func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSettingsParams, []string) {
@@ -485,6 +560,7 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		TimeZone:           row.TimeZone,
 		NumberPrefix:       row.NumberPrefix,
 		NumberDigits:       row.NumberDigits,
+		PublicNames:        row.PublicNames,
 	}
 	changed := []string{}
 	if req.Name.Set {
@@ -517,6 +593,13 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 	if req.NumberFormat.set {
 		p.NumberPrefix, p.NumberDigits = numberFormatValues(req.NumberFormat)
 		changed = append(changed, "number_format")
+	}
+	if req.CounterCount.Set {
+		changed = append(changed, "counter_count")
+	}
+	if req.PublicNames.Set {
+		p.PublicNames = req.PublicNames.Value
+		changed = append(changed, "public_names")
 	}
 	return p, changed
 }

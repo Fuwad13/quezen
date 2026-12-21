@@ -25,7 +25,7 @@
   },
   "called": {
     "title": "It's your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}}, please come to the counter."
+    "body": "Ticket {{.Label}}, please come to {{.Counter}}."
   },
   "queue_status.paused": {
     "title": "{{.Queue}} is paused",
