@@ -335,6 +335,8 @@ SELECT
     t.near_front_armed,
     t.near_front_crossings,
     q.name AS queue_name,
+    q.number_prefix,
+    q.number_digits,
     q.state AS queue_state,
     (q.deleted_at IS NOT NULL)::boolean AS queue_deleted,
     NOT EXISTS (
@@ -368,6 +370,8 @@ type GetSendTargetRow struct {
 	NearFrontArmed     bool              `json:"near_front_armed"`
 	NearFrontCrossings int32             `json:"near_front_crossings"`
 	QueueName          string            `json:"queue_name"`
+	NumberPrefix       string            `json:"number_prefix"`
+	NumberDigits       int16             `json:"number_digits"`
 	QueueState         access.QueueState `json:"queue_state"`
 	QueueDeleted       bool              `json:"queue_deleted"`
 	ChannelOn          bool              `json:"channel_on"`
@@ -385,6 +389,8 @@ func (q *Queries) GetSendTarget(ctx context.Context, arg GetSendTargetParams) (G
 		&i.NearFrontArmed,
 		&i.NearFrontCrossings,
 		&i.QueueName,
+		&i.NumberPrefix,
+		&i.NumberDigits,
 		&i.QueueState,
 		&i.QueueDeleted,
 		&i.ChannelOn,

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"text/template"
+
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 )
 
 //go:embed messages.en.json
@@ -19,6 +21,7 @@ type messageTemplate struct {
 type messageData struct {
 	Queue       string
 	Number      int32
+	Label       string
 	PeopleAhead int32
 	Minutes     int32
 }
@@ -67,13 +70,13 @@ func messageKey(trigger string, p jobParams) string {
 	return trigger
 }
 
-func render(trigger string, p jobParams, queueName string, number int32) (Message, error) {
+func render(trigger string, p jobParams, queueName string, number int32, format ticketfmt.Format) (Message, error) {
 	key := messageKey(trigger, p)
 	t, ok := catalogue[key]
 	if !ok {
 		return Message{}, fmt.Errorf("no message %q in the catalogue", key)
 	}
-	data := messageData{Queue: queueName, Number: number, PeopleAhead: p.PeopleAhead}
+	data := messageData{Queue: queueName, Number: number, Label: format.Label(number), PeopleAhead: p.PeopleAhead}
 	if p.EWTMinutes != nil {
 		data.Minutes = *p.EWTMinutes
 	}

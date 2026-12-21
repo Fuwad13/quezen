@@ -6,6 +6,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 )
 
 func ptr[T any](v T) *T {
@@ -39,12 +40,19 @@ func TestRenderEveryTrigger(t *testing.T) {
 			t.Errorf("%s %+v: key %s, want %s", c.trigger, c.params, k, c.key)
 		}
 		used[c.key] = true
-		m, err := render(c.trigger, c.params, "Rafi's Barber", 42)
+		m, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Digits: 1})
 		if err != nil {
 			t.Fatalf("%s: %v", c.key, err)
 		}
 		if !strings.HasPrefix(m.Body, c.body) || !strings.Contains(m.Title, "Rafi's Barber") {
 			t.Errorf("%s: %+v", c.key, m)
+		}
+		prefixed, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Prefix: "A", Digits: 3})
+		if err != nil {
+			t.Fatalf("%s: %v", c.key, err)
+		}
+		if want := strings.Replace(c.body, "Ticket #42", "Ticket A042", 1); !strings.HasPrefix(prefixed.Body, want) || strings.Contains(prefixed.Body, "#") {
+			t.Errorf("%s with prefix: %q, want prefix %q", c.key, prefixed.Body, want)
 		}
 		if m.RequireInteraction != (c.trigger == TriggerCalled) {
 			t.Errorf("%s: require_interaction %v", c.key, m.RequireInteraction)
@@ -55,7 +63,7 @@ func TestRenderEveryTrigger(t *testing.T) {
 			t.Errorf("catalogue key %s is never used", key)
 		}
 	}
-	if _, err := render(TriggerEnded, jobParams{EndState: "served"}, "Q", 1); err == nil {
+	if _, err := render(TriggerEnded, jobParams{EndState: "served"}, "Q", 1, ticketfmt.Format{Digits: 1}); err == nil {
 		t.Fatal("a message missing from the catalogue rendered")
 	}
 }

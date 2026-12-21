@@ -76,6 +76,7 @@ func (e *env) queue(cap int32) repo.Queue {
 		NearFrontThreshold: 3,
 		DefaultServiceMin:  5,
 		TimeZone:           "UTC",
+		NumberDigits:       1,
 	}
 	if cap > 0 {
 		params.Cap = pgtype.Int4{Int32: cap, Valid: true}

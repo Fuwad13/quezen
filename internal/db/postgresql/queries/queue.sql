@@ -33,11 +33,13 @@ INSERT INTO
         default_service_min,
         time_zone,
         show_full_phone,
+        number_prefix,
+        number_digits,
         version,
         created_by
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9)
+    ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
 RETURNING
     *;
 
@@ -139,6 +141,8 @@ SET
     default_service_min = $6,
     time_zone = $7,
     show_full_phone = $8,
+    number_prefix = $9,
+    number_digits = $10,
     version = version + 1,
     updated_at = now()
 WHERE

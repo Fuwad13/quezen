@@ -17,6 +17,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -298,6 +299,7 @@ func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue
 		DefaultServiceMin:  row.DefaultServiceMin,
 		TimeZone:           row.TimeZone,
 		ShowFullPhone:      row.ShowFullPhone,
+		NumberFormat:       ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 		NumberingEpoch:     row.NumberEpoch,
 		NextNumber:         row.NextNumber,
 		Version:            row.Version,
@@ -318,6 +320,7 @@ func normalizeCreate(req createQueueRequest) (repo.CreateQueueParams, error) {
 		NearFrontThreshold: defaultNearFront,
 		DefaultServiceMin:  defaultServiceMin,
 		TimeZone:           defaultTimeZone,
+		NumberDigits:       ticketfmt.MinDigits,
 	}
 	var fields []httpx.FieldError
 	name, ok := cleanName(req.Name)
@@ -346,6 +349,10 @@ func normalizeCreate(req createQueueRequest) (repo.CreateQueueParams, error) {
 	if req.ShowFullPhone != nil {
 		in.ShowFullPhone = *req.ShowFullPhone
 	}
+	if req.NumberFormat != nil {
+		fields = append(fields, checkNumberFormat(*req.NumberFormat)...)
+		in.NumberPrefix, in.NumberDigits = numberFormatValues(*req.NumberFormat)
+	}
 	if len(fields) > 0 {
 		return repo.CreateQueueParams{}, queuecmd.ValidationFailed(fields...)
 	}
@@ -368,6 +375,7 @@ func checkPatch(req updateQueueRequest) error {
 	notNull("/default_service_min", req.DefaultServiceMin.Set, req.DefaultServiceMin.Null)
 	notNull("/time_zone", req.TimeZone.Set, req.TimeZone.Null)
 	notNull("/show_full_phone", req.ShowFullPhone.Set, req.ShowFullPhone.Null)
+	notNull("/number_format", req.NumberFormat.set, req.NumberFormat.null)
 	if req.Description.Set {
 		set++
 	}
@@ -398,10 +406,54 @@ func checkPatch(req updateQueueRequest) error {
 	if req.TimeZone.Set && !req.TimeZone.Null && !validTimeZone(req.TimeZone.Value) {
 		fields = append(fields, timeZoneError())
 	}
+	if req.NumberFormat.set && !req.NumberFormat.null {
+		fields = append(fields, checkNumberFormat(req.NumberFormat)...)
+	}
 	if len(fields) > 0 {
 		return queuecmd.ValidationFailed(fields...)
 	}
 	return nil
+}
+
+func checkNumberFormat(in numberFormatInput) []httpx.FieldError {
+	var fields []httpx.FieldError
+	switch {
+	case in.Prefix == nil:
+		fields = append(fields, httpx.FieldError{Pointer: "/number_format/prefix", Code: "required", Message: "is required"})
+	case len(*in.Prefix) > ticketfmt.MaxPrefixLen:
+		fields = append(fields, httpx.FieldError{Pointer: "/number_format/prefix", Code: "too_long", Message: fmt.Sprintf("must be at most %d characters", ticketfmt.MaxPrefixLen)})
+	case !alphanumeric(*in.Prefix):
+		fields = append(fields, httpx.FieldError{Pointer: "/number_format/prefix", Code: "invalid_format", Message: "must contain only letters A to Z and digits"})
+	}
+	switch {
+	case in.Digits == nil:
+		fields = append(fields, httpx.FieldError{Pointer: "/number_format/digits", Code: "required", Message: "is required"})
+	case *in.Digits < ticketfmt.MinDigits || *in.Digits > ticketfmt.MaxDigits:
+		fields = append(fields, httpx.FieldError{Pointer: "/number_format/digits", Code: "out_of_range", Message: fmt.Sprintf("must be between %d and %d", ticketfmt.MinDigits, ticketfmt.MaxDigits)})
+	}
+	return fields
+}
+
+func numberFormatValues(in numberFormatInput) (string, int16) {
+	var prefix string
+	digits := int16(ticketfmt.MinDigits)
+	if in.Prefix != nil {
+		prefix = strings.ToUpper(*in.Prefix)
+	}
+	if in.Digits != nil && *in.Digits >= ticketfmt.MinDigits && *in.Digits <= ticketfmt.MaxDigits {
+		digits = int16(*in.Digits)
+	}
+	return prefix, digits
+}
+
+func alphanumeric(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9') {
+			return false
+		}
+	}
+	return true
 }
 
 func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSettingsParams, []string) {
@@ -414,6 +466,8 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		DefaultServiceMin:  row.DefaultServiceMin,
 		TimeZone:           row.TimeZone,
 		ShowFullPhone:      row.ShowFullPhone,
+		NumberPrefix:       row.NumberPrefix,
+		NumberDigits:       row.NumberDigits,
 	}
 	changed := []string{}
 	if req.Name.Set {
@@ -446,6 +500,10 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 	if req.ShowFullPhone.Set {
 		p.ShowFullPhone = req.ShowFullPhone.Value
 		changed = append(changed, "show_full_phone")
+	}
+	if req.NumberFormat.set {
+		p.NumberPrefix, p.NumberDigits = numberFormatValues(req.NumberFormat)
+		changed = append(changed, "number_format")
 	}
 	return p, changed
 }

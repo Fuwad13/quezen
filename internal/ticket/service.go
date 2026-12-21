@@ -14,6 +14,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -69,6 +70,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			ServingNumber:   rail.serving,
 			FrontNumbers:    rail.front,
 			NextNumber:      row.NextNumber,
+			NumberFormat:    ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:        chans,
 			PhoneVisibility: phoneMasked,
 		}
