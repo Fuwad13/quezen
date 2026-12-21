@@ -112,7 +112,6 @@ type Queue struct {
 	NearFrontThreshold int32             `json:"near_front_threshold"`
 	DefaultServiceMin  int32             `json:"default_service_min"`
 	TimeZone           string            `json:"time_zone"`
-	ShowFullPhone      bool              `json:"show_full_phone"`
 	NumberEpoch        int32             `json:"number_epoch"`
 	NextNumber         int32             `json:"next_number"`
 	Version            int64             `json:"version"`

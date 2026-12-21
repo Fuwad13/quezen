@@ -50,7 +50,7 @@ func (h *MemberHandler) Routes(r chi.Router) {
 
 // @Summary		List a queue's tickets
 // @Description	The line as members see it, page by page. `status=active` (the default) lists serving tickets first, then called tickets, each oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.
-// @Description	`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).
+// @Description	`position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` holds the full number for every member: host, manager and staff all have `ticket.view_phone`.
 // @Description	Page with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			tickets
@@ -752,9 +752,6 @@ func viewQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 }
 
 func showFullPhone(ctx context.Context, q *repo.Queries, row repo.Queue, userID uuid.UUID) (bool, error) {
-	if !row.ShowFullPhone {
-		return false, nil
-	}
 	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{
 		Permission: access.TicketViewPhone,
 		QueueID:    row.ID,

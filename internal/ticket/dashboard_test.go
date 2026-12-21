@@ -183,15 +183,21 @@ func TestDashboardPhone(t *testing.T) {
 	e := newMemberEnv(t)
 	tokens := e.waiting(1)
 	e.exec(`UPDATE ticket SET phone = '+8801712345678', link_token_hash = $2 WHERE token_hash = $1`, hashToken(tokens[0]), hashToken("link"))
-	e.exec(`UPDATE queue SET show_full_phone = true WHERE id = $1`, e.q.ID)
+	plain := e.ticketID(e.joined(e.q.Slug, "Plain").Token)
 
-	staff := e.dashboard(e.staff).Tickets[0].Phone
-	if staff == nil || staff.Last3 != "678" || staff.Full != nil {
-		t.Fatalf("staff phone = %+v", staff)
+	for _, user := range []uuid.UUID{e.host, e.manager, e.staff} {
+		d := e.dashboard(user)
+		phone := d.Tickets[0].Phone
+		if phone == nil || phone.Last3 != "678" || phone.Full == nil || *phone.Full != "+8801712345678" {
+			t.Fatalf("%s phone = %+v", user, phone)
+		}
+		if d.Tickets[1].ID != plain || d.Tickets[1].Phone != nil {
+			t.Fatalf("ticket without phone = %+v", d.Tickets[1])
+		}
 	}
-	host := e.dashboard(e.host).Tickets[0].Phone
-	if host == nil || host.Full == nil || *host.Full != "+8801712345678" {
-		t.Fatalf("host phone = %+v", host)
+	e.exec(`DELETE FROM role_permission WHERE role = 'staff' AND permission = 'ticket.view_phone'`)
+	if staff := e.dashboard(e.staff).Tickets[0].Phone; staff == nil || staff.Last3 != "678" || staff.Full != nil {
+		t.Fatalf("staff without the permission phone = %+v", staff)
 	}
 }
 

@@ -190,7 +190,7 @@ func TestPublicViewAndJoin(t *testing.T) {
 	if before.Version != 1 || before.Slug != q.Slug || before.Name != "Counter" || before.Description != nil ||
 		before.State != access.QueueOpen || !before.AcceptsJoins || before.BlockedReason != nil ||
 		before.WaitingCount != 0 || before.EWT.Status != ewtNext || before.EWT.Minutes != nil ||
-		before.Channels.WebPush || before.Channels.SMS || before.PhoneVisibility != phoneMasked {
+		before.Channels.WebPush || before.Channels.SMS || before.PhoneVisibility != phoneFull {
 		t.Fatalf("public view before = %+v", before)
 	}
 

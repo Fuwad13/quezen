@@ -1002,7 +1002,9 @@ definitions:
         minimum: 1
         type: integer
       show_full_phone:
+        example: true
         type: boolean
+        x-deprecated: "true"
       slug:
         example: a1B2c3D4e5F6
         type: string
@@ -1070,8 +1072,8 @@ definitions:
       number_format:
         $ref: '#/definitions/NumberFormatInput'
       show_full_phone:
-        default: false
         type: boolean
+        x-deprecated: "true"
       time_zone:
         example: Asia/Dhaka
         maxLength: 64
@@ -1169,6 +1171,7 @@ definitions:
         $ref: '#/definitions/NumberFormatInput'
       show_full_phone:
         type: boolean
+        x-deprecated: "true"
       time_zone:
         example: Asia/Dhaka
         maxLength: 64
@@ -2420,7 +2423,7 @@ paths:
   /public/queues/{slug}:
     get:
       description: |-
-        What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token.
+        What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token. `phone_visibility` is always `full`: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.
         `serving_number` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. `serving_numbers` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with `number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
         `blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the 500 active-ticket limit), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
       parameters:
@@ -2674,7 +2677,7 @@ paths:
       - application/json
       description: |-
         Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 `host_queue_limit`.
-        Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC, `show_full_phone` false and `number_format` `{"prefix": "", "digits": 1}`; `"number_format": null` also takes the default. `cap` is at most 500. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
+        Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `number_format` `{"prefix": "", "digits": 1}`; `"number_format": null` also takes the default. `show_full_phone` is deprecated and ignored: every member now sees full phone numbers, and `Queue.show_full_phone` is always `true`. It will be removed. `cap` is at most 500. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
       parameters:
@@ -2819,6 +2822,7 @@ paths:
     get:
       description: |-
         The queue's settings, its `join_url`, and `my_access`: the caller's role and permissions, so the app can hide controls the caller cannot use. The server still checks every request. Needs `queue.view` (every member).
+        `show_full_phone` is deprecated and always `true`: every member (host, manager and staff) sees full phone numbers. It will be removed.
         A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Every role can view a queue, so this route never answers 403.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
@@ -2871,6 +2875,7 @@ paths:
       - application/merge-patch+json
       description: |-
         JSON merge patch: send only the fields to change, at least one. `null` clears `description` or `cap`; the other fields cannot be null. Ticket order never changes, and lowering `cap` below the active count keeps every ticket. The last write wins. Answers with the updated queue. Needs `queue.update` (host or manager).
+        `show_full_phone` is deprecated and ignored: every member now sees full phone numbers. A patch with only `show_full_phone` answers 200 with the queue as it is, without a new version or event; with other fields it is left out of the change. It will be removed.
         Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`, which belongs to the whole form; `null` for a field that cannot be cleared gives `not_allowed`; an unknown `time_zone` (it must be an IANA zone name such as `Asia/Dhaka`) gives `invalid_format`.
         `number_format` replaces the whole format, so send both `prefix` and `digits`; `null` gives `{"pointer": "/number_format", "code": "not_allowed"}` and an unknown field inside it gives `unknown_field`. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
@@ -3241,7 +3246,7 @@ paths:
       description: |-
         Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
         `version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
-        `tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+        `tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
       - description: Queue id
@@ -4107,7 +4112,7 @@ paths:
   /queues/{queueId}/stream:
     get:
       description: |-
-        A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and phone masking.
+        A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and the full phone numbers every member sees.
         The stream starts with `retry: 3000`, then a `snapshot` event with the current dashboard. After every change to the queue it sends a `view` event with the whole new dashboard. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
         An `end` event comes before the server closes the stream for good: `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), `access_revoked` when the caller is no longer a member (removed or left), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.
         Errors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.
@@ -4159,7 +4164,7 @@ paths:
     get:
       description: |-
         The line as members see it, page by page. `status=active` (the default) lists serving tickets first, then called tickets, each oldest call first, then waiting tickets in line order; `status=ended` lists finished tickets, most recently ended first. Needs `queue.view` (every member), so this route never answers 403.
-        `position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` is only sent when the queue shows full numbers and the caller has `ticket.view_phone` (host or manager).
+        `position` and `people_ahead` count waiting tickets in front: the first waiting ticket is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; a finished ticket has neither. `service_started_at` is set when service started and kept after the ticket is served or removed; it is null otherwise. `phone` is left out when the joiner gave none; `phone.full` holds the full number for every member: host, manager and staff all have `ticket.view_phone`.
         Page with `limit` and the `next_cursor` from the previous page, keeping the same `status`; `next_cursor` is null on the last page. `version` is the queue version the page was read at. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
       parameters:
@@ -4236,7 +4241,7 @@ paths:
       description: |-
         Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.
         Send a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.
-        `display_name` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The ticket counts against the queue's cap and the 500 active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.
+        `display_name` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The answer's `ticket` is shaped as in the ticket list, where every member sees full phone numbers. The ticket counts against the queue's cap and the 500 active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.
         `status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.
       parameters:
       - description: Queue id
