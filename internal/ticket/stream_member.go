@@ -68,7 +68,7 @@ func (s *Service) dashboardFor(ctx context.Context, base dashboardBase, userID u
 	if !slices.Contains(perms, access.QueueView) {
 		return dashboard{}, false, nil
 	}
-	fullPhone := base.row.ShowFullPhone && slices.Contains(perms, access.TicketViewPhone)
+	fullPhone := slices.Contains(perms, access.TicketViewPhone)
 	return base.forCaller(queueView, fullPhone), true, nil
 }
 
@@ -88,7 +88,7 @@ func (s *Service) userTicketByRef(ctx context.Context, userID uuid.UUID, ref str
 }
 
 // @Summary		Follow a queue's dashboard live
-// @Description	A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and phone masking.
+// @Description	A server-sent event stream of the member dashboard. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; needs `queue.view` (every member), so it never answers 403. Open it with `EventSource` (send the cookie; a Bearer token needs a client that sets headers). Each `data` line is one `DashboardStreamEvent` in JSON and `view` is the same `Dashboard` that `GET /queues/{queueId}/dashboard` answers for the caller, with the caller's `my_access` and the full phone numbers every member sees.
 // @Description	The stream starts with `retry: 3000`, then a `snapshot` event with the current dashboard. After every change to the queue it sends a `view` event with the whole new dashboard. `snapshot` and `view` carry `id:` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A `: ping` comment comes every 15 seconds. `Last-Event-ID` is accepted and ignored: every connection starts with a fresh snapshot.
 // @Description	An `end` event comes before the server closes the stream for good: `token_expired` when the access token the stream opened with expires (refresh it, then open a new stream), `access_revoked` when the caller is no longer a member (removed or left), `queue_deleted`, both meaning call `EventSource.close()`, or `server_shutdown` (let the browser reconnect). If the stream closes without `end`, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.
 // @Description	Errors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. `EventSource` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.

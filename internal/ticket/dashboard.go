@@ -49,7 +49,7 @@ type dashboard struct {
 // @Summary		Get a queue's dashboard
 // @Description	Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
 // @Description	`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when closed, `paused` when paused, `next` with nobody waiting, else an estimate. `service_interval.basis` is `history` when the last hour has at least 3 gaps between calls, else `default` and `seconds` is `default_service_min` x 60.
-// @Description	`tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped and masked as in the ticket list. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+// @Description	`tickets` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -162,9 +162,7 @@ func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Q
 	if row.State != access.QueueClosed {
 		base.view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
 	}
-	if row.ShowFullPhone {
-		base.full = make([]memberTicket, 0, len(rows))
-	}
+	base.full = make([]memberTicket, 0, len(rows))
 	var position int32
 	for _, t := range rows {
 		var p *int32
@@ -174,9 +172,7 @@ func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Q
 			p = &n
 		}
 		base.masked = append(base.masked, newMemberTicket(t, p, false))
-		if row.ShowFullPhone {
-			base.full = append(base.full, newMemberTicket(t, p, true))
-		}
+		base.full = append(base.full, newMemberTicket(t, p, true))
 	}
 	return base, nil
 }

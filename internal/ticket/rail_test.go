@@ -146,9 +146,6 @@ func TestRailNeverShowsOtherJoiners(t *testing.T) {
 	if _, err := s.pool.Exec(context.Background(), `UPDATE ticket SET phone = '+8801712345678', link_token_hash = sha256(token_hash) WHERE queue_id = $1`, row.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.pool.Exec(context.Background(), `UPDATE queue SET show_full_phone = true WHERE id = $1`, row.ID); err != nil {
-		t.Fatal(err)
-	}
 	owner := s.user("Owner")
 	joined := s.joinAs(owner, row.Slug, uuid.NewString(), map[string]any{})
 	var own joinResponse

@@ -221,7 +221,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if q.Name != "Main counter" || q.State != access.QueueOpen || q.Version != 1 {
 		t.Errorf("queue = %+v", q)
 	}
-	if q.Description != nil || q.Cap != nil || q.NearFrontThreshold != 3 || q.DefaultServiceMin != 5 || q.TimeZone != "UTC" || q.ShowFullPhone {
+	if q.Description != nil || q.Cap != nil || q.NearFrontThreshold != 3 || q.DefaultServiceMin != 5 || q.TimeZone != "UTC" || !q.ShowFullPhone {
 		t.Errorf("defaults = %+v", q)
 	}
 	if len(q.Slug) != 12 || q.JoinURL != testAppURL+"/q/"+q.Slug {
@@ -464,7 +464,7 @@ func TestGetQueue(t *testing.T) {
 	}
 	var got View
 	res.json(t, &got)
-	if got.MyAccess.Role != "staff" || fmt.Sprint(got.MyAccess.Permissions) != "[queue.view ticket.operate]" {
+	if got.MyAccess.Role != "staff" || fmt.Sprint(got.MyAccess.Permissions) != "[queue.view ticket.operate ticket.view_phone]" {
 		t.Errorf("staff my_access = %+v", got.MyAccess)
 	}
 

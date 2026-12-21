@@ -67,7 +67,7 @@ type createQueueRequest struct {
 	NearFrontThreshold *int32             `json:"near_front_threshold,omitempty" validate:"omitempty,min=1,max=20" minimum:"1" maximum:"20" default:"3"`
 	DefaultServiceMin  *int32             `json:"default_service_min,omitempty" validate:"omitempty,min=1,max=240" minimum:"1" maximum:"240" default:"5"`
 	TimeZone           *string            `json:"time_zone,omitempty" validate:"omitempty,max=64" maxLength:"64" example:"Asia/Dhaka"`
-	ShowFullPhone      *bool              `json:"show_full_phone,omitempty" default:"false"`
+	ShowFullPhone      *bool              `json:"show_full_phone,omitempty" extensions:"x-deprecated=true"`
 	NumberFormat       *numberFormatInput `json:"number_format,omitempty"`
 } //@name QueueCreate
 
@@ -78,7 +78,7 @@ type updateQueueRequest struct {
 	NearFrontThreshold Field[int32]      `json:"near_front_threshold,omitempty" swaggertype:"integer" minimum:"1" maximum:"20"`
 	DefaultServiceMin  Field[int32]      `json:"default_service_min,omitempty" swaggertype:"integer" minimum:"1" maximum:"240"`
 	TimeZone           Field[string]     `json:"time_zone,omitempty" swaggertype:"string" maxLength:"64" example:"Asia/Dhaka"`
-	ShowFullPhone      Field[bool]       `json:"show_full_phone,omitempty" swaggertype:"boolean"`
+	ShowFullPhone      Field[bool]       `json:"show_full_phone,omitempty" swaggertype:"boolean" extensions:"x-deprecated=true"`
 	NumberFormat       numberFormatInput `json:"number_format,omitempty"`
 } //@name QueueUpdate
 
@@ -102,7 +102,7 @@ type View struct {
 	NearFrontThreshold int32             `json:"near_front_threshold"`
 	DefaultServiceMin  int32             `json:"default_service_min"`
 	TimeZone           string            `json:"time_zone" example:"Asia/Dhaka"`
-	ShowFullPhone      bool              `json:"show_full_phone"`
+	ShowFullPhone      bool              `json:"show_full_phone" extensions:"x-deprecated=true" example:"true"`
 	NumberFormat       ticketfmt.Format  `json:"number_format"`
 	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
 	NextNumber         int32             `json:"next_number" minimum:"1"`

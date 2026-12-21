@@ -16,8 +16,7 @@ const (
 	blockedClosed = "closed"
 	blockedFull   = "full"
 
-	phoneMasked = "masked"
-	phoneFull   = "full"
+	phoneFull = "full"
 
 	maxFrontNumbers = 7
 )

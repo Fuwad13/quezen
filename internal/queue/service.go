@@ -166,6 +166,23 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	if err := checkPatch(req); err != nil {
 		return queuecmd.Response{}, err
 	}
+	if !changesSettings(req) {
+		return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+			row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueUpdate)
+			if err != nil {
+				return 0, nil, err
+			}
+			role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: row.ID, UserID: userID})
+			if err != nil {
+				return 0, nil, fmt.Errorf("get member role: %w", err)
+			}
+			view, err := s.view(ctx, q, row, role)
+			if err != nil {
+				return 0, nil, err
+			}
+			return http.StatusOK, view, nil
+		})
+	}
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
 		params, changed := applyPatch(row, req)
 		updated, err := q.UpdateQueueSettings(ctx, params)
@@ -298,7 +315,7 @@ func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue
 		NearFrontThreshold: row.NearFrontThreshold,
 		DefaultServiceMin:  row.DefaultServiceMin,
 		TimeZone:           row.TimeZone,
-		ShowFullPhone:      row.ShowFullPhone,
+		ShowFullPhone:      true,
 		NumberFormat:       ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 		NumberingEpoch:     row.NumberEpoch,
 		NextNumber:         row.NextNumber,
@@ -345,9 +362,6 @@ func normalizeCreate(req createQueueRequest) (repo.CreateQueueParams, error) {
 			fields = append(fields, timeZoneError())
 		}
 		in.TimeZone = *req.TimeZone
-	}
-	if req.ShowFullPhone != nil {
-		in.ShowFullPhone = *req.ShowFullPhone
 	}
 	if req.NumberFormat != nil {
 		fields = append(fields, checkNumberFormat(*req.NumberFormat)...)
@@ -456,6 +470,10 @@ func alphanumeric(s string) bool {
 	return true
 }
 
+func changesSettings(req updateQueueRequest) bool {
+	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set
+}
+
 func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSettingsParams, []string) {
 	p := repo.UpdateQueueSettingsParams{
 		ID:                 row.ID,
@@ -465,7 +483,6 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		NearFrontThreshold: row.NearFrontThreshold,
 		DefaultServiceMin:  row.DefaultServiceMin,
 		TimeZone:           row.TimeZone,
-		ShowFullPhone:      row.ShowFullPhone,
 		NumberPrefix:       row.NumberPrefix,
 		NumberDigits:       row.NumberDigits,
 	}
@@ -496,10 +513,6 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 	if req.TimeZone.Set {
 		p.TimeZone = req.TimeZone.Value
 		changed = append(changed, "time_zone")
-	}
-	if req.ShowFullPhone.Set {
-		p.ShowFullPhone = req.ShowFullPhone.Value
-		changed = append(changed, "show_full_phone")
 	}
 	if req.NumberFormat.set {
 		p.NumberPrefix, p.NumberDigits = numberFormatValues(req.NumberFormat)

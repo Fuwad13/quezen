@@ -73,13 +73,10 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			NextNumber:      row.NextNumber,
 			NumberFormat:    ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:        chans,
-			PhoneVisibility: phoneMasked,
+			PhoneVisibility: phoneFull,
 		}
 		if row.Description.Valid {
 			view.Description = &row.Description.String
-		}
-		if row.ShowFullPhone {
-			view.PhoneVisibility = phoneFull
 		}
 		if reason := blockedReason(row, counts.Active); reason != "" {
 			view.BlockedReason = &reason

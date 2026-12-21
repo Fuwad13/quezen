@@ -131,9 +131,6 @@ func TestDashboardStreamMatchesGetPerCaller(t *testing.T) {
 	row := s.hostedQueue()
 	staff := s.user("Staff")
 	s.addMember(row.ID, staff, "staff")
-	if _, err := s.pool.Exec(context.Background(), `UPDATE queue SET show_full_phone = true WHERE id = $1`, row.ID); err != nil {
-		t.Fatal(err)
-	}
 	ana := s.joined(row.Slug, "Ana").Token
 	if _, err := s.pool.Exec(context.Background(), `UPDATE ticket SET phone = '+8801712345678', link_token_hash = $2 WHERE token_hash = $1`, hashToken(ana), hashToken("link")); err != nil {
 		t.Fatal(err)
@@ -145,8 +142,11 @@ func TestDashboardStreamMatchesGetPerCaller(t *testing.T) {
 	sameDashboard(t, *hostSnap.View, s.getDashboard(s.host, row.ID))
 	staffSnap := dashboardOf(t, staffStream.expect(live.TypeSnapshot))
 	sameDashboard(t, *staffSnap.View, s.getDashboard(staff, row.ID))
-	if phoneOf(t, *hostSnap.View).Full == nil || phoneOf(t, *staffSnap.View).Full != nil {
-		t.Fatal("host should see the full phone and staff only the last digits")
+	if p := phoneOf(t, *hostSnap.View); p.Full == nil || *p.Full != "+8801712345678" {
+		t.Fatalf("host stream phone = %+v", p)
+	}
+	if p := phoneOf(t, *staffSnap.View); p.Full == nil || *p.Full != "+8801712345678" || p.Last3 != "678" {
+		t.Fatalf("staff stream phone = %+v", p)
 	}
 	time.Sleep(100 * time.Millisecond)
 	s.bases.Store(0)

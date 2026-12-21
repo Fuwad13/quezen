@@ -597,7 +597,7 @@ func TestLeaveAgainstCall(t *testing.T) {
 	}
 }
 
-func TestPhoneMasking(t *testing.T) {
+func TestEveryMemberSeesFullPhones(t *testing.T) {
 	e := newMemberEnv(t)
 	e.waiting(1)
 	var phoneID int64
@@ -629,26 +629,23 @@ VALUES ($1, 1, 99, 'Phone', '+8801712345678', $2, $3, 1000000) RETURNING id`,
 			}
 		}
 	}
-	check("host masked", e.host, false)
-	check("staff masked", e.staff, false)
-	if _, err := e.pool.Exec(context.Background(), `UPDATE queue SET show_full_phone = true WHERE id = $1`, e.q.ID); err != nil {
-		t.Fatal(err)
-	}
-	check("host full", e.host, true)
-	check("manager full", e.manager, true)
-	check("staff full", e.staff, false)
+	check("host", e.host, true)
+	check("manager", e.manager, true)
+	check("staff", e.staff, true)
 
 	staff := e.called(e.call(e.staff, phoneID))
-	if staff.Ticket.Phone == nil || staff.Ticket.Phone.Full != nil {
+	if staff.Ticket.Phone == nil || staff.Ticket.Phone.Full == nil || *staff.Ticket.Phone.Full != "+8801712345678" {
 		t.Errorf("staff call result phone %+v", staff.Ticket.Phone)
 	}
 	if _, err := e.pool.Exec(context.Background(), `UPDATE ticket SET state = 'waiting', called_at = NULL WHERE id = $1`, phoneID); err != nil {
 		t.Fatal(err)
 	}
-	host := e.called(e.call(e.host, phoneID))
-	if host.Ticket.Phone == nil || host.Ticket.Phone.Full == nil {
-		t.Errorf("host call result phone %+v", host.Ticket.Phone)
+
+	if _, err := e.pool.Exec(context.Background(), `DELETE FROM role_permission WHERE role = 'staff' AND permission = 'ticket.view_phone'`); err != nil {
+		t.Fatal(err)
 	}
+	check("staff without the permission", e.staff, false)
+	check("host with the permission", e.host, true)
 }
 
 func TestMemberTicketAccess(t *testing.T) {
