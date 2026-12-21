@@ -141,7 +141,8 @@ FOR UPDATE;
 UPDATE ticket
 SET
     state = $2,
-    ended_at = now()
+    ended_at = now(),
+    ended_by = $3
 WHERE
     id = $1
 RETURNING

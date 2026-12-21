@@ -1454,7 +1454,7 @@
         },
         "/meta": {
             "get": {
-                "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.",
+                "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n`web_push_public_key` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as `applicationServerKey` when subscribing to push. It is null, and `channels` has no `web_push`, while the instance has no VAPID keys. SMS is not offered yet. `limits.retention_days` is null: tickets and their history are kept as long as the queue is, and deleting the queue's data is not automatic; a number would mean records older than that many days are removed.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with `Cache-Control: public, max-age=300`. Error answers stay `no-store`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -3523,6 +3523,447 @@
                                 "type": "integer",
                                 "description": "Seconds to wait before retrying, sent with queue_busy"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/history": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The queue's finished tickets (served, no_show, left, removed, cancelled) that ended in a range of days, newest end first. `from` and `to` are dates in the queue's `time_zone`, both included; each defaults to the other, and both to today. The range is at most 31 days. Filter by `outcome` and by `counter_id` (the counter the ticket was last called to). Page with `limit` and the `next_cursor` from the previous page, keeping the same filters; `next_cursor` is null on the last page.\nEach row has the full phone, the formatted `label`, `first_called_at` (the first call; a move back does not clear it), `wait_seconds` (first call minus join, null when never called), `service_seconds` (end minus service start, null when service was never started, also when a called ticket was served directly), the counter (kept when the counter was later removed) and `ended_by`, the member who served, skipped or removed it (null when the joiner left, the queue cancelled it or the member's account is gone).\nNeeds `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Field errors: `/from` and `/to` give `invalid_format` for a date that is not `YYYY-MM-DD`, `/to` gives `out_of_range` when before `from` or more than 31 days on; `/outcome` gives `not_allowed`; `/counter_id` gives `invalid_format`; `/limit` gives `out_of_range`; `/cursor` gives `invalid_format`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "history"
+                ],
+                "summary": "List finished tickets",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "First day, in the queue's time zone",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "Last day, included",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "served",
+                            "no_show",
+                            "left",
+                            "removed",
+                            "cancelled"
+                        ],
+                        "type": "string",
+                        "description": "Only this outcome",
+                        "name": "outcome",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Only tickets at this counter",
+                        "name": "counter_id",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/HistoryPage"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/history.csv": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The rows of GET /queues/{queueId}/history for the same range and filters, all of them, as a CSV file with a header row: `number` (the formatted label), `name`, `phone`, `joined_at`, `first_called_at`, `service_started_at`, `ended_at` (RFC 3339 in the queue's `time_zone`), `outcome`, `wait_seconds`, `service_seconds`, `counter` (its name) and `ended_by` (the member's name). Empty cells mean null. Cells are quoted as CSV needs, and a cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` so spreadsheets show it as text; phone numbers therefore read `'+880...`.\n`Content-Disposition` names the file after the queue and the range, such as `morning-clinic-2026-12-21.csv` or `morning-clinic-2026-12-01-to-2026-12-21.csv`. `limit` and `cursor` do not apply.\nNeeds `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. Errors are problem+json, as on the list, and come before any CSV.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token, so a plain link or `\u003ca download\u003e` works in the browser.",
+                "produces": [
+                    "text/csv",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "history"
+                ],
+                "summary": "Download finished tickets as CSV",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "First day, in the queue's time zone",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "Last day, included",
+                        "name": "to",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "served",
+                            "no_show",
+                            "left",
+                            "removed",
+                            "cancelled"
+                        ],
+                        "type": "string",
+                        "description": "Only this outcome",
+                        "name": "outcome",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Only tickets at this counter",
+                        "name": "counter_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "text/csv; charset=utf-8",
+                        "schema": {
+                            "type": "file"
+                        },
+                        "headers": {
+                            "Content-Disposition": {
+                                "type": "string",
+                                "description": "attachment; filename=\\\"morning-clinic-2026-12-21.csv\\"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/history/summary": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One entry per day of the range (`from` and `to` as on the list, at most 31 days), empty days included, oldest first. `joined` counts tickets that joined that day; the other figures count tickets that ended that day: `served`, `no_show`, `left`, `removed`, `cancelled`, `avg_wait_seconds` and `max_wait_seconds` over those that were called, and `avg_service_seconds` over those whose service was started. An average or maximum with nothing to measure is null.\n`counters` gives the same figures, without `joined`, for each counter that had a ticket end that day, by the counter the ticket was last called to, in position order; removed counters are kept. Tickets never called count only in the day's figures.\nNeeds `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. Field errors as on the list for `/from` and `/to`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "history"
+                ],
+                "summary": "Summarise history by day",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "First day, in the queue's time zone",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "Last day, included",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/HistorySummary"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/history/{ticketId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One ticket of the queue, shaped as a history row (an active ticket has no `ended_at` and its `outcome` is its current state), with its `timeline`: every queue event about it, oldest first, with the event `type`, its time and who did it. `actor.type` is `user` (a member, with `user_id` and `display_name`, both null when the account is gone), `joiner` (the person in line) or `system`. A `ticket_called` step also has the `counter` it was called to. Never tokens or refs.\nNeeds `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. An unknown ticket, or one of another queue, answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "history"
+                ],
+                "summary": "Get a ticket's history",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Ticket id",
+                        "name": "ticketId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/HistoryTicketDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -6655,6 +7096,387 @@
                 }
             }
         },
+        "HistoryActor": {
+            "type": "object",
+            "required": [
+                "display_name",
+                "type",
+                "user_id"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "user",
+                        "joiner",
+                        "system"
+                    ]
+                },
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HistoryCounter": {
+            "type": "object",
+            "required": [
+                "id",
+                "name",
+                "position"
+            ],
+            "properties": {
+                "id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "name": {
+                    "type": "string",
+                    "example": "Counter 2"
+                },
+                "position": {
+                    "type": "integer",
+                    "maximum": 5,
+                    "minimum": 1
+                }
+            }
+        },
+        "HistoryCounterDay": {
+            "type": "object",
+            "required": [
+                "counter",
+                "figures"
+            ],
+            "properties": {
+                "counter": {
+                    "$ref": "#/definitions/HistoryCounter"
+                },
+                "figures": {
+                    "$ref": "#/definitions/HistoryFigures"
+                }
+            }
+        },
+        "HistoryDay": {
+            "type": "object",
+            "required": [
+                "counters",
+                "date",
+                "figures",
+                "joined"
+            ],
+            "properties": {
+                "counters": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HistoryCounterDay"
+                    }
+                },
+                "date": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                },
+                "figures": {
+                    "$ref": "#/definitions/HistoryFigures"
+                },
+                "joined": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "HistoryFigures": {
+            "type": "object",
+            "required": [
+                "avg_service_seconds",
+                "avg_wait_seconds",
+                "cancelled",
+                "left",
+                "max_wait_seconds",
+                "no_show",
+                "removed",
+                "served"
+            ],
+            "properties": {
+                "avg_service_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "avg_wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "cancelled": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "left": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "max_wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "no_show": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "removed": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "served": {
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "HistoryMember": {
+            "type": "object",
+            "required": [
+                "display_name",
+                "user_id"
+            ],
+            "properties": {
+                "display_name": {
+                    "type": "string",
+                    "example": "Rahim Uddin"
+                },
+                "user_id": {
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HistoryPage": {
+            "type": "object",
+            "required": [
+                "from",
+                "items",
+                "next_cursor",
+                "time_zone",
+                "to"
+            ],
+            "properties": {
+                "from": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HistoryTicket"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "time_zone": {
+                    "type": "string",
+                    "example": "Asia/Dhaka"
+                },
+                "to": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                }
+            }
+        },
+        "HistoryStep": {
+            "type": "object",
+            "required": [
+                "actor",
+                "at",
+                "counter",
+                "type",
+                "version"
+            ],
+            "properties": {
+                "actor": {
+                    "$ref": "#/definitions/HistoryActor"
+                },
+                "at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "counter": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/HistoryCounter"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "type": {
+                    "type": "string",
+                    "example": "ticket_called"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "HistorySummary": {
+            "type": "object",
+            "required": [
+                "days",
+                "from",
+                "time_zone",
+                "to"
+            ],
+            "properties": {
+                "days": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HistoryDay"
+                    }
+                },
+                "from": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                },
+                "time_zone": {
+                    "type": "string",
+                    "example": "Asia/Dhaka"
+                },
+                "to": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                }
+            }
+        },
+        "HistoryTicket": {
+            "type": "object",
+            "required": [
+                "counter",
+                "display_name",
+                "ended_at",
+                "ended_by",
+                "first_called_at",
+                "id",
+                "joined_at",
+                "label",
+                "number",
+                "outcome",
+                "phone",
+                "service_seconds",
+                "service_started_at",
+                "wait_seconds"
+            ],
+            "properties": {
+                "counter": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/HistoryCounter"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "display_name": {
+                    "type": "string",
+                    "example": "Rahim"
+                },
+                "ended_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "ended_by": {
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/HistoryMember"
+                        }
+                    ],
+                    "x-nullable": true
+                },
+                "first_called_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "joined_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "label": {
+                    "type": "string",
+                    "example": "A042"
+                },
+                "number": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "outcome": {
+                    "type": "string",
+                    "enum": [
+                        "served",
+                        "no_show",
+                        "left",
+                        "removed",
+                        "cancelled",
+                        "waiting",
+                        "called",
+                        "serving"
+                    ]
+                },
+                "phone": {
+                    "type": "string",
+                    "x-nullable": true,
+                    "example": "+8801712345678"
+                },
+                "service_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "service_started_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                }
+            }
+        },
+        "HistoryTicketDetail": {
+            "type": "object",
+            "required": [
+                "ticket",
+                "timeline"
+            ],
+            "properties": {
+                "ticket": {
+                    "$ref": "#/definitions/HistoryTicket"
+                },
+                "timeline": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HistoryStep"
+                    }
+                }
+            }
+        },
         "Invitation": {
             "type": "object",
             "required": [
@@ -7250,7 +8072,7 @@
                 "retention_days": {
                     "type": "integer",
                     "minimum": 1,
-                    "example": 7
+                    "x-nullable": true
                 }
             }
         },
@@ -7413,7 +8235,8 @@
                 "ticket.operate",
                 "ticket.view_phone",
                 "counter.manage",
-                "ticket.operate_any_counter"
+                "ticket.operate_any_counter",
+                "queue.view_history"
             ],
             "x-enum-varnames": [
                 "QueueView",
@@ -7424,7 +8247,8 @@
                 "TicketOperate",
                 "TicketViewPhone",
                 "CounterManage",
-                "TicketAnyCounter"
+                "TicketAnyCounter",
+                "QueueViewHistory"
             ]
         },
         "PhoneView": {

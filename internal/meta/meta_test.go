@@ -33,7 +33,7 @@ func TestMeta(t *testing.T) {
 		"api_version":         `"1.2.3"`,
 		"web_push_public_key": `null`,
 		"channels":            `[]`,
-		"limits":              `{"queues_per_host":10,"members_per_queue":20,"pending_invitations_per_queue":20,"active_tickets_per_queue":500,"retention_days":7}`,
+		"limits":              `{"queues_per_host":10,"members_per_queue":20,"pending_invitations_per_queue":20,"active_tickets_per_queue":500,"retention_days":null}`,
 	}
 	if len(body) != len(want) {
 		t.Errorf("fields = %d, want %d: %s", len(body), len(want), rec.Body)

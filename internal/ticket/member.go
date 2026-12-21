@@ -604,7 +604,7 @@ func callTicket(ctx context.Context, q *repo.Queries, t repo.Ticket, outOfOrder 
 }
 
 func (s *Service) ServeTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateServed, "ticket_served", stateCalled, stateServing))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateServed, "ticket_served", stateCalled, stateServing))
 }
 
 func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
@@ -630,19 +630,19 @@ func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queue
 }
 
 func (s *Service) SkipTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateNoShow, "ticket_skipped", stateCalled))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateNoShow, "ticket_skipped", stateCalled))
 }
 
 func (s *Service) RemoveTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, stateRemoved, "ticket_removed", stateWaiting, stateCalled, stateServing))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateRemoved, "ticket_removed", stateWaiting, stateCalled, stateServing))
 }
 
-func endTicket(ctx context.Context, state, event string, from ...string) changeTicketFunc {
+func endTicket(ctx context.Context, userID uuid.UUID, state, event string, from ...string) changeTicketFunc {
 	return func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 		if !slices.Contains(from, t.State) {
 			return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 		}
-		ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: state})
+		ended, err := q.EndTicket(ctx, repo.EndTicketParams{ID: t.ID, State: state, EndedBy: &userID})
 		if err != nil {
 			return ticketChange{}, fmt.Errorf("end ticket: %w", err)
 		}

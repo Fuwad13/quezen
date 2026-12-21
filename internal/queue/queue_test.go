@@ -230,7 +230,7 @@ func TestCreateQueueWithDefaults(t *testing.T) {
 	if q.NumberingEpoch != 1 || q.NextNumber != 1 {
 		t.Errorf("numbering = %d/%d", q.NumberingEpoch, q.NextNumber)
 	}
-	if q.MyAccess.Role != access.RoleHost || len(q.MyAccess.Permissions) != 9 {
+	if q.MyAccess.Role != access.RoleHost || len(q.MyAccess.Permissions) != 10 {
 		t.Errorf("my_access = %+v", q.MyAccess)
 	}
 	var raw map[string]any

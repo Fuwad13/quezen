@@ -115,6 +115,7 @@ UPDATE ticket
 SET
     state = 'called',
     called_at = now(),
+    first_called_at = coalesce(first_called_at, now()),
     counter_id = $2
 WHERE
     id = $1

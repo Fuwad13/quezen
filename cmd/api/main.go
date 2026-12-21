@@ -14,6 +14,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	"github.com/Fuwad13/quezen/internal/history"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/invitation"
 	"github.com/Fuwad13/quezen/internal/live"
@@ -138,6 +139,7 @@ func main() {
 
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.counters = counter.NewHandler(counter.NewService(pool), authHandler.RequireUser, logger)
+	app.history = history.NewHandler(history.NewService(pool), authHandler.RequireUser, logger)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {
