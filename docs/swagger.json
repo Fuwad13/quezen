@@ -3785,6 +3785,97 @@
                 }
             }
         },
+        "/queues/{queueId}/history/day": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One day of the queue in 15-minute steps of local clock time, oldest first. `date` is a day in the queue's `time_zone`, today when absent. `steps` runs from the step of the day's first join through the current step (today) or the step of the day's last join, first call, service start or end (past days), with quiet steps included, and is empty when nobody joined that day. Activity before the day's first join, on tickets carried over from the day before, is not in any step. A day with a clock change is shorter or longer, so use `start` (UTC) and not the position in the list.\nIn each step, `joined` counts tickets that joined, `served` tickets that ended served, and `left_uncalled` tickets whose joiner left without ever being called. `avg_wait_seconds` is the average time from join to first call over the tickets first called in the step, null when there were none.\n`usual_days` is how many of the 4 previous same weekdays had at least one join (0 to 4). `usual_avg_wait_seconds` is the average wait over all first calls on those days in the step with the same local clock time, null when there were none.\nNeeds `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Field errors: `/date` gives `invalid_format` for a date that is not `YYYY-MM-DD` and `out_of_range` for a date after today.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "history"
+                ],
+                "summary": "Show a day in 15-minute steps",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "date",
+                        "description": "The day, in the queue's time zone, default today",
+                        "name": "date",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/HistoryDayDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/history/summary": {
             "get": {
                 "security": [
@@ -7187,6 +7278,81 @@
                 "joined": {
                     "type": "integer",
                     "minimum": 0
+                }
+            }
+        },
+        "HistoryDayDetail": {
+            "type": "object",
+            "required": [
+                "date",
+                "step_minutes",
+                "steps",
+                "time_zone",
+                "usual_days"
+            ],
+            "properties": {
+                "date": {
+                    "type": "string",
+                    "format": "date",
+                    "example": "2026-12-21"
+                },
+                "step_minutes": {
+                    "type": "integer",
+                    "example": 15
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HistoryDayStep"
+                    }
+                },
+                "time_zone": {
+                    "type": "string",
+                    "example": "Asia/Dhaka"
+                },
+                "usual_days": {
+                    "type": "integer",
+                    "maximum": 4,
+                    "minimum": 0
+                }
+            }
+        },
+        "HistoryDayStep": {
+            "type": "object",
+            "required": [
+                "avg_wait_seconds",
+                "joined",
+                "left_uncalled",
+                "served",
+                "start",
+                "usual_avg_wait_seconds"
+            ],
+            "properties": {
+                "avg_wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "joined": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "left_uncalled": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "served": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "start": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "usual_avg_wait_seconds": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "x-nullable": true
                 }
             }
         },

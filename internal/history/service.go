@@ -27,6 +27,7 @@ const (
 	maxDays         = 31
 	defaultPageSize = 50
 	maxPageSize     = 200
+	badDate         = "must be a date such as 2026-12-21"
 )
 
 var outcomes = []string{"served", "no_show", "left", "removed", "cancelled"}
@@ -77,8 +78,7 @@ func parseRange(from, to, zone string, now time.Time) (dayRange, error) {
 	if err != nil {
 		return dayRange{}, fmt.Errorf("load time zone: %w", err)
 	}
-	local := now.In(loc)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	today := dateOf(now, loc)
 	var fields []httpx.FieldError
 	parse := func(pointer, s string) (time.Time, bool) {
 		if s == "" {
@@ -86,7 +86,7 @@ func parseRange(from, to, zone string, now time.Time) (dayRange, error) {
 		}
 		d, err := time.Parse(dateLayout, s)
 		if err != nil {
-			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "invalid_format", Message: "must be a date such as 2026-12-21"})
+			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "invalid_format", Message: badDate})
 			return time.Time{}, false
 		}
 		return d, true
@@ -110,9 +110,18 @@ func parseRange(from, to, zone string, now time.Time) (dayRange, error) {
 	if t.Sub(f) >= maxDays*24*time.Hour {
 		return dayRange{}, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/to", Code: "out_of_range", Message: fmt.Sprintf("the range can be at most %d days", maxDays)})
 	}
-	start := time.Date(f.Year(), f.Month(), f.Day(), 0, 0, 0, 0, loc)
-	end := time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
-	return dayRange{from: f, to: t, fromAt: start.UTC(), toAt: end.UTC(), zone: zone}, nil
+	return newRange(f, t, loc), nil
+}
+
+func newRange(from, to time.Time, loc *time.Location) dayRange {
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, loc)
+	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 0, 0, 0, loc)
+	return dayRange{from: from, to: to, fromAt: start.UTC(), toAt: end.UTC(), zone: loc.String()}
+}
+
+func dateOf(t time.Time, loc *time.Location) time.Time {
+	local := t.In(loc)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 func (s *Service) parseFilter(row repo.Queue, in Query) (filter, error) {

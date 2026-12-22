@@ -28,6 +28,7 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Get("/queues/{queueId}/history", h.list)
 		r.Get("/queues/{queueId}/history.csv", h.export)
 		r.Get("/queues/{queueId}/history/summary", h.summary)
+		r.Get("/queues/{queueId}/history/day", h.day)
 		r.Get("/queues/{queueId}/history/{ticketId}", h.ticket)
 	})
 }
@@ -137,6 +138,41 @@ func (h *Handler) summary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := h.svc.Summary(r.Context(), userID(r), queueID, in)
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, out)
+}
+
+// @Summary		Show a day in 15-minute steps
+// @Description	One day of the queue in 15-minute steps of local clock time, oldest first. `date` is a day in the queue's `time_zone`, today when absent. `steps` runs from the step of the day's first join through the current step (today) or the step of the day's last join, first call, service start or end (past days), with quiet steps included, and is empty when nobody joined that day. Activity before the day's first join, on tickets carried over from the day before, is not in any step. A day with a clock change is shorter or longer, so use `start` (UTC) and not the position in the list.
+// @Description	In each step, `joined` counts tickets that joined, `served` tickets that ended served, and `left_uncalled` tickets whose joiner left without ever being called. `avg_wait_seconds` is the average time from join to first call over the tickets first called in the step, null when there were none.
+// @Description	`usual_days` is how many of the 4 previous same weekdays had at least one join (0 to 4). `usual_avg_wait_seconds` is the average wait over all first calls on those days in the step with the same local clock time, null when there were none.
+// @Description	Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Field errors: `/date` gives `invalid_format` for a date that is not `YYYY-MM-DD` and `out_of_range` for a date after today.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+// @Tags			history
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId	path		int		true	"Queue id"											minimum(1)
+// @Param			date	query		string	false	"The day, in the queue's time zone, default today"	format(date)
+// @Success		200		{object}	dayDetail
+// @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403		{object}	httpx.Problem	"forbidden (with required_permission)"
+// @Failure		404		{object}	httpx.Problem	"not_found"
+// @Failure		422		{object}	httpx.Problem	"validation_failed"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
+// @Router			/queues/{queueId}/history/day [get]
+func (h *Handler) day(w http.ResponseWriter, r *http.Request) {
+	queueID, ok := pathID(r, "queueId")
+	if !ok {
+		queuecmd.WriteError(w, r, h.logger, queuecmd.ErrNotFound)
+		return
+	}
+	out, err := h.svc.Day(r.Context(), userID(r), queueID, r.URL.Query().Get("date"))
 	if err != nil {
 		queuecmd.WriteError(w, r, h.logger, err)
 		return

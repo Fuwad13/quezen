@@ -90,3 +90,20 @@ type summary struct {
 	TimeZone string       `json:"time_zone" example:"Asia/Dhaka"`
 	Days     []summaryDay `json:"days"`
 } //@name HistorySummary
+
+type dayStep struct {
+	Start               time.Time `json:"start" format:"date-time"`
+	Joined              int32     `json:"joined" minimum:"0"`
+	Served              int32     `json:"served" minimum:"0"`
+	LeftUncalled        int32     `json:"left_uncalled" minimum:"0"`
+	AvgWaitSeconds      *int32    `json:"avg_wait_seconds" minimum:"0" extensions:"x-nullable"`
+	UsualAvgWaitSeconds *int32    `json:"usual_avg_wait_seconds" minimum:"0" extensions:"x-nullable"`
+} //@name HistoryDayStep
+
+type dayDetail struct {
+	Date        string    `json:"date" format:"date" example:"2026-12-21"`
+	TimeZone    string    `json:"time_zone" example:"Asia/Dhaka"`
+	StepMinutes int32     `json:"step_minutes" example:"15"`
+	UsualDays   int32     `json:"usual_days" minimum:"0" maximum:"4"`
+	Steps       []dayStep `json:"steps"`
+} //@name HistoryDayDetail
