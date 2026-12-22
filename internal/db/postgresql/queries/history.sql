@@ -153,6 +153,74 @@ WHERE
 GROUP BY
     1;
 
+-- name: HistoryStepJoins :many
+SELECT
+    date_bin('15 minutes', joined_at, to_timestamp(0))::timestamptz AS step,
+    count(*)::integer AS tickets
+FROM
+    ticket
+WHERE
+    queue_id = sqlc.arg (queue_id)
+    AND joined_at >= sqlc.arg (from_at)
+    AND joined_at < sqlc.arg (to_at)
+GROUP BY
+    1;
+
+-- name: HistoryStepEnds :many
+SELECT
+    date_bin('15 minutes', ended_at, to_timestamp(0))::timestamptz AS step,
+    (
+        count(*) FILTER (
+            WHERE
+                state = 'served'
+        )
+    )::integer AS served,
+    (
+        count(*) FILTER (
+            WHERE
+                state = 'left'
+                AND first_called_at IS NULL
+        )
+    )::integer AS left_uncalled
+FROM
+    ticket
+WHERE
+    queue_id = sqlc.arg (queue_id)
+    AND ended_at >= sqlc.arg (from_at)
+    AND ended_at < sqlc.arg (to_at)
+GROUP BY
+    1;
+
+-- name: HistoryStepCalls :many
+SELECT
+    date_bin('15 minutes', first_called_at, to_timestamp(0))::timestamptz AS step,
+    count(*)::integer AS calls,
+    sum(
+        extract(
+            epoch
+            FROM
+                first_called_at - joined_at
+        )
+    )::float8 AS wait_total,
+    coalesce(
+        max(service_started_at) FILTER (
+            WHERE
+                service_started_at < sqlc.arg (to_at)
+        ),
+        max(first_called_at)
+    )::timestamptz AS last_at
+FROM
+    ticket
+WHERE
+    queue_id = sqlc.arg (queue_id)
+    AND first_called_at >= sqlc.arg (from_at)
+    AND first_called_at < sqlc.arg (to_at)
+    AND (
+        first_called_at AT TIME ZONE sqlc.arg (time_zone)::text
+    )::date = ANY (sqlc.arg (days)::date[])
+GROUP BY
+    1;
+
 -- name: ListHistoryCounters :many
 SELECT
     id,

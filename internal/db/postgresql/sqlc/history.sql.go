@@ -239,6 +239,186 @@ func (q *Queries) HistoryOutcomes(ctx context.Context, arg HistoryOutcomesParams
 	return items, nil
 }
 
+const historyStepCalls = `-- name: HistoryStepCalls :many
+SELECT
+    date_bin('15 minutes', first_called_at, to_timestamp(0))::timestamptz AS step,
+    count(*)::integer AS calls,
+    sum(
+        extract(
+            epoch
+            FROM
+                first_called_at - joined_at
+        )
+    )::float8 AS wait_total,
+    coalesce(
+        max(service_started_at) FILTER (
+            WHERE
+                service_started_at < $1
+        ),
+        max(first_called_at)
+    )::timestamptz AS last_at
+FROM
+    ticket
+WHERE
+    queue_id = $2
+    AND first_called_at >= $3
+    AND first_called_at < $1
+    AND (
+        first_called_at AT TIME ZONE $4::text
+    )::date = ANY ($5::date[])
+GROUP BY
+    1
+`
+
+type HistoryStepCallsParams struct {
+	ToAt     *time.Time    `json:"to_at"`
+	QueueID  int64         `json:"queue_id"`
+	FromAt   *time.Time    `json:"from_at"`
+	TimeZone string        `json:"time_zone"`
+	Days     []pgtype.Date `json:"days"`
+}
+
+type HistoryStepCallsRow struct {
+	Step      time.Time `json:"step"`
+	Calls     int32     `json:"calls"`
+	WaitTotal float64   `json:"wait_total"`
+	LastAt    time.Time `json:"last_at"`
+}
+
+func (q *Queries) HistoryStepCalls(ctx context.Context, arg HistoryStepCallsParams) ([]HistoryStepCallsRow, error) {
+	rows, err := q.db.Query(ctx, historyStepCalls,
+		arg.ToAt,
+		arg.QueueID,
+		arg.FromAt,
+		arg.TimeZone,
+		arg.Days,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HistoryStepCallsRow
+	for rows.Next() {
+		var i HistoryStepCallsRow
+		if err := rows.Scan(
+			&i.Step,
+			&i.Calls,
+			&i.WaitTotal,
+			&i.LastAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const historyStepEnds = `-- name: HistoryStepEnds :many
+SELECT
+    date_bin('15 minutes', ended_at, to_timestamp(0))::timestamptz AS step,
+    (
+        count(*) FILTER (
+            WHERE
+                state = 'served'
+        )
+    )::integer AS served,
+    (
+        count(*) FILTER (
+            WHERE
+                state = 'left'
+                AND first_called_at IS NULL
+        )
+    )::integer AS left_uncalled
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND ended_at >= $2
+    AND ended_at < $3
+GROUP BY
+    1
+`
+
+type HistoryStepEndsParams struct {
+	QueueID int64      `json:"queue_id"`
+	FromAt  *time.Time `json:"from_at"`
+	ToAt    *time.Time `json:"to_at"`
+}
+
+type HistoryStepEndsRow struct {
+	Step         time.Time `json:"step"`
+	Served       int32     `json:"served"`
+	LeftUncalled int32     `json:"left_uncalled"`
+}
+
+func (q *Queries) HistoryStepEnds(ctx context.Context, arg HistoryStepEndsParams) ([]HistoryStepEndsRow, error) {
+	rows, err := q.db.Query(ctx, historyStepEnds, arg.QueueID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HistoryStepEndsRow
+	for rows.Next() {
+		var i HistoryStepEndsRow
+		if err := rows.Scan(&i.Step, &i.Served, &i.LeftUncalled); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const historyStepJoins = `-- name: HistoryStepJoins :many
+SELECT
+    date_bin('15 minutes', joined_at, to_timestamp(0))::timestamptz AS step,
+    count(*)::integer AS tickets
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND joined_at >= $2
+    AND joined_at < $3
+GROUP BY
+    1
+`
+
+type HistoryStepJoinsParams struct {
+	QueueID int64     `json:"queue_id"`
+	FromAt  time.Time `json:"from_at"`
+	ToAt    time.Time `json:"to_at"`
+}
+
+type HistoryStepJoinsRow struct {
+	Step    time.Time `json:"step"`
+	Tickets int32     `json:"tickets"`
+}
+
+func (q *Queries) HistoryStepJoins(ctx context.Context, arg HistoryStepJoinsParams) ([]HistoryStepJoinsRow, error) {
+	rows, err := q.db.Query(ctx, historyStepJoins, arg.QueueID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []HistoryStepJoinsRow
+	for rows.Next() {
+		var i HistoryStepJoinsRow
+		if err := rows.Scan(&i.Step, &i.Tickets); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listHistory = `-- name: ListHistory :many
 SELECT
     t.id,

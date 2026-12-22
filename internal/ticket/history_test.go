@@ -503,7 +503,7 @@ func TestHistoryCSV(t *testing.T) {
 func TestHistoryAccess(t *testing.T) {
 	e := newMemberEnv(t)
 	ids := e.ids(1)
-	paths := []string{"/history", "/history.csv", "/history/summary", fmt.Sprintf("/history/%d", ids[0])}
+	paths := []string{"/history", "/history.csv", "/history/summary", "/history/day", fmt.Sprintf("/history/%d", ids[0])}
 	for _, p := range paths {
 		path := fmt.Sprintf("/queues/%d%s", e.q.ID, p)
 		pr := e.wantProblem(e.req(e.staff, http.MethodGet, path, "", nil), http.StatusForbidden, "forbidden")

@@ -72,6 +72,9 @@ type Querier interface {
 	HasQueuePermission(ctx context.Context, arg HasQueuePermissionParams) (bool, error)
 	HistoryJoins(ctx context.Context, arg HistoryJoinsParams) ([]HistoryJoinsRow, error)
 	HistoryOutcomes(ctx context.Context, arg HistoryOutcomesParams) ([]HistoryOutcomesRow, error)
+	HistoryStepCalls(ctx context.Context, arg HistoryStepCallsParams) ([]HistoryStepCallsRow, error)
+	HistoryStepEnds(ctx context.Context, arg HistoryStepEndsParams) ([]HistoryStepEndsRow, error)
+	HistoryStepJoins(ctx context.Context, arg HistoryStepJoinsParams) ([]HistoryStepJoinsRow, error)
 	InsertInvitation(ctx context.Context, arg InsertInvitationParams) (InsertInvitationRow, error)
 	InsertNotificationAttempt(ctx context.Context, arg InsertNotificationAttemptParams) error
 	InsertNotificationJobs(ctx context.Context, arg InsertNotificationJobsParams) (int64, error)

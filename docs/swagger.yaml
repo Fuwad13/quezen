@@ -363,6 +363,63 @@ definitions:
     - figures
     - joined
     type: object
+  HistoryDayDetail:
+    properties:
+      date:
+        example: "2026-12-21"
+        format: date
+        type: string
+      step_minutes:
+        example: 15
+        type: integer
+      steps:
+        items:
+          $ref: '#/definitions/HistoryDayStep'
+        type: array
+      time_zone:
+        example: Asia/Dhaka
+        type: string
+      usual_days:
+        maximum: 4
+        minimum: 0
+        type: integer
+    required:
+    - date
+    - step_minutes
+    - steps
+    - time_zone
+    - usual_days
+    type: object
+  HistoryDayStep:
+    properties:
+      avg_wait_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+      joined:
+        minimum: 0
+        type: integer
+      left_uncalled:
+        minimum: 0
+        type: integer
+      served:
+        minimum: 0
+        type: integer
+      start:
+        format: date-time
+        type: string
+      usual_avg_wait_seconds:
+        minimum: 0
+        type: integer
+        x-nullable: true
+    required:
+    - avg_wait_seconds
+    - joined
+    - left_uncalled
+    - served
+    - start
+    - usual_avg_wait_seconds
+    type: object
   HistoryFigures:
     properties:
       avg_service_seconds:
@@ -4583,6 +4640,71 @@ paths:
       security:
       - BearerAuth: []
       summary: Get a ticket's history
+      tags:
+      - history
+  /queues/{queueId}/history/day:
+    get:
+      description: |-
+        One day of the queue in 15-minute steps of local clock time, oldest first. `date` is a day in the queue's `time_zone`, today when absent. `steps` runs from the step of the day's first join through the current step (today) or the step of the day's last join, first call, service start or end (past days), with quiet steps included, and is empty when nobody joined that day. Activity before the day's first join, on tickets carried over from the day before, is not in any step. A day with a clock change is shorter or longer, so use `start` (UTC) and not the position in the list.
+        In each step, `joined` counts tickets that joined, `served` tickets that ended served, and `left_uncalled` tickets whose joiner left without ever being called. `avg_wait_seconds` is the average time from join to first call over the tickets first called in the step, null when there were none.
+        `usual_days` is how many of the 4 previous same weekdays had at least one join (0 to 4). `usual_avg_wait_seconds` is the average wait over all first calls on those days in the step with the same local clock time, null when there were none.
+        Needs `queue.view_history` (host or manager), else 403 `forbidden` with `required_permission`. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`. Field errors: `/date` gives `invalid_format` for a date that is not `YYYY-MM-DD` and `out_of_range` for a date after today.
+        Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+      parameters:
+      - description: Queue id
+        in: path
+        minimum: 1
+        name: queueId
+        required: true
+        type: integer
+      - description: The day, in the queue's time zone, default today
+        format: date
+        in: query
+        name: date
+        type: string
+      produces:
+      - application/json
+      - application/problem+json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/HistoryDayDetail'
+        "401":
+          description: unauthenticated, token_expired, account_disabled
+          schema:
+            $ref: '#/definitions/Problem'
+        "403":
+          description: forbidden (with required_permission)
+          schema:
+            $ref: '#/definitions/Problem'
+        "404":
+          description: not_found
+          schema:
+            $ref: '#/definitions/Problem'
+        "422":
+          description: validation_failed
+          schema:
+            $ref: '#/definitions/Problem'
+        "429":
+          description: rate_limited
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              type: integer
+          schema:
+            $ref: '#/definitions/Problem'
+        "500":
+          description: internal_error
+          schema:
+            $ref: '#/definitions/Problem'
+        "503":
+          description: timeout
+          schema:
+            $ref: '#/definitions/Problem'
+      security:
+      - BearerAuth: []
+      summary: Show a day in 15-minute steps
       tags:
       - history
   /queues/{queueId}/history/summary:
