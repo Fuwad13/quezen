@@ -398,10 +398,14 @@ func TestSignedInStreamsEndWhenAccountIsDisabled(t *testing.T) {
 	s := newStreamEnv(t, nil)
 	s.sh.streamer.Ping = 50 * time.Millisecond
 	row := s.hostedQueue()
-	st := s.openDashboard(s.host, row.ID)
-	st.expect(live.TypeSnapshot)
+	ref := s.joinedAs(s.host, row.Slug).Ticket.Ref
+	board := s.openDashboard(s.host, row.ID)
+	mine := s.openWith("/me/tickets/"+ref+"/stream", signedIn(s.host, time.Time{}))
+	board.expect(live.TypeSnapshot)
+	mine.expect(live.TypeSnapshot)
 	if _, err := s.pool.Exec(context.Background(), `UPDATE app_user SET status = 'disabled' WHERE id = $1`, s.host.ID); err != nil {
 		t.Fatal(err)
 	}
-	st.expectEnd(live.ReasonSessionEnded)
+	board.expectEnd(live.ReasonSessionEnded)
+	mine.expectEnd(live.ReasonSessionEnded)
 }
