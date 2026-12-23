@@ -20,6 +20,7 @@ type AdminAction struct {
 	QueueID      pgtype.Int8 `json:"queue_id"`
 	Reason       pgtype.Text `json:"reason"`
 	At           time.Time   `json:"at"`
+	Details      []byte      `json:"details"`
 }
 
 type AppUser struct {
@@ -86,6 +87,14 @@ type IdempotencyRecord struct {
 	ResponseStatus int32     `json:"response_status"`
 	ResponseBody   []byte    `json:"response_body"`
 	CreatedAt      time.Time `json:"created_at"`
+}
+
+type InstanceLimit struct {
+	ID                    bool       `json:"id"`
+	QueuesPerHost         int32      `json:"queues_per_host"`
+	ActiveTicketsPerQueue int32      `json:"active_tickets_per_queue"`
+	UpdatedBy             *uuid.UUID `json:"updated_by"`
+	UpdatedAt             time.Time  `json:"updated_at"`
 }
 
 type NotificationAttempt struct {

@@ -92,7 +92,8 @@ INSERT INTO
         actor_user_id,
         target_user_id,
         queue_id,
-        reason
+        reason,
+        details
     )
 VALUES
     (
@@ -100,7 +101,8 @@ VALUES
         sqlc.narg (actor_user_id),
         sqlc.narg (target_user_id),
         sqlc.narg (queue_id),
-        sqlc.narg (reason)
+        sqlc.narg (reason),
+        sqlc.narg (details)
     );
 
 -- name: GetLastUserAdminAction :one

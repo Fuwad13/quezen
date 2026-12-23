@@ -36,6 +36,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/users/{userId}/disable", h.disableUser)
 		r.Post("/users/{userId}/enable", h.enableUser)
 		r.Post("/queues/{queueId}/close", h.closeQueue)
+		r.Get("/limits", h.getLimits)
+		r.Patch("/limits", h.updateLimits)
 	})
 }
 
@@ -212,6 +214,60 @@ func (h *Handler) closeQueue(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.svc.CloseQueue(r.Context(), userID(r), idem, queueID)
 	queuecmd.Respond(w, r, h.logger, resp, err)
+}
+
+// @Summary		Get the instance limits
+// @Description	The limits an admin can change: `queues_per_host` (queues one account can host) and `active_tickets_per_queue` (people waiting, called or being served in one queue). `updated_by` is the admin who last changed them, null when nobody has or that account is gone. This answer is always current; GET /meta shows the same numbers to everyone but may be cached for 5 minutes.
+// @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
+// @Tags			admin
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Success		200	{object}	limits
+// @Failure		401	{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403	{object}	httpx.Problem	"forbidden (with required_permission)"
+// @Failure		429	{object}	httpx.Problem	"rate_limited"
+// @Header			429	{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500	{object}	httpx.Problem	"internal_error"
+// @Failure		503	{object}	httpx.Problem	"timeout"
+// @Router			/admin/limits [get]
+func (h *Handler) getLimits(w http.ResponseWriter, r *http.Request) {
+	out, err := h.svc.Limits(r.Context())
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, out)
+}
+
+// @Summary		Change the instance limits
+// @Description	JSON merge patch: send one or both fields, else 422 `{"pointer": "", "code": "no_fields"}`. Each is a whole number of at least 1 and cannot be null. The change applies at once to new queues, joins and walk-ins. Lowering a limit removes nothing: hosts keep their queues, tickets stay in line, and a queue keeps a `cap` above the new limit, though the limit still applies. Answers with the limits after the change; sending the current values changes nothing. Safe to repeat, so no `Idempotency-Key` is needed.
+// @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
+// @Tags			admin
+// @Accept			json,application/merge-patch+json
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			body	body		updateLimitsRequest	true	"Limits to change"
+// @Success		200		{object}	limits
+// @Failure		400		{object}	httpx.Problem	"malformed_request"
+// @Failure		401		{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403		{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		422		{object}	httpx.Problem	"validation_failed"
+// @Failure		429		{object}	httpx.Problem	"rate_limited"
+// @Header			429		{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500		{object}	httpx.Problem	"internal_error"
+// @Failure		503		{object}	httpx.Problem	"timeout"
+// @Router			/admin/limits [patch]
+func (h *Handler) updateLimits(w http.ResponseWriter, r *http.Request) {
+	var req updateLimitsRequest
+	if !httpx.ReadBody(w, r, &req) {
+		return
+	}
+	out, err := h.svc.UpdateLimits(r.Context(), userID(r), req)
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	_ = httpx.Write(w, http.StatusOK, out)
 }
 
 func (h *Handler) respondUser(w http.ResponseWriter, r *http.Request, out userDetail, err error) {

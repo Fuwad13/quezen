@@ -16,6 +16,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/history"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/invitation"
@@ -150,7 +151,7 @@ func main() {
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, repo.New(pool), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.counters = counter.NewHandler(counter.NewService(pool), authHandler.RequireUser, logger)
 	app.history = history.NewHandler(history.NewService(pool), authHandler.RequireUser, logger)
 	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)

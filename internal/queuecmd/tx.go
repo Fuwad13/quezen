@@ -15,8 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const MaxActiveTickets = 500
-
 type Idempotency struct {
 	Key         uuid.UUID
 	RequestHash []byte

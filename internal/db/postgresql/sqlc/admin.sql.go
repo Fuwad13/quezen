@@ -102,7 +102,8 @@ INSERT INTO
         actor_user_id,
         target_user_id,
         queue_id,
-        reason
+        reason,
+        details
     )
 VALUES
     (
@@ -110,7 +111,8 @@ VALUES
         $2,
         $3,
         $4,
-        $5
+        $5,
+        $6
     )
 `
 
@@ -120,6 +122,7 @@ type InsertAdminActionParams struct {
 	TargetUserID *uuid.UUID  `json:"target_user_id"`
 	QueueID      pgtype.Int8 `json:"queue_id"`
 	Reason       pgtype.Text `json:"reason"`
+	Details      []byte      `json:"details"`
 }
 
 func (q *Queries) InsertAdminAction(ctx context.Context, arg InsertAdminActionParams) error {
@@ -129,6 +132,7 @@ func (q *Queries) InsertAdminAction(ctx context.Context, arg InsertAdminActionPa
 		arg.TargetUserID,
 		arg.QueueID,
 		arg.Reason,
+		arg.Details,
 	)
 	return err
 }

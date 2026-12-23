@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/google/uuid"
 )
 
@@ -54,3 +55,15 @@ type queueSummary struct {
 type disableRequest struct {
 	Reason *string `json:"reason,omitempty" maxLength:"500" example:"Spam queues" extensions:"x-nullable"`
 } //@name AdminUserDisable
+
+type limits struct {
+	QueuesPerHost         int32      `json:"queues_per_host" minimum:"1" example:"10"`
+	ActiveTicketsPerQueue int32      `json:"active_tickets_per_queue" minimum:"1" example:"500"`
+	UpdatedAt             time.Time  `json:"updated_at" format:"date-time"`
+	UpdatedBy             *uuid.UUID `json:"updated_by" format:"uuid" extensions:"x-nullable"`
+} //@name AdminLimits
+
+type updateLimitsRequest struct {
+	QueuesPerHost         queue.Field[int64] `json:"queues_per_host,omitempty" swaggertype:"integer" minimum:"1" maximum:"2147483647" example:"10"`
+	ActiveTicketsPerQueue queue.Field[int64] `json:"active_tickets_per_queue,omitempty" swaggertype:"integer" minimum:"1" maximum:"2147483647" example:"500"`
+} //@name AdminLimitsUpdate

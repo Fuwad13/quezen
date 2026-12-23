@@ -149,6 +149,8 @@ func TestEveryRouteNeedsInstanceManage(t *testing.T) {
 		{http.MethodPost, "/users/" + e.admin.String() + "/disable"},
 		{http.MethodPost, "/users/" + e.admin.String() + "/enable"},
 		{http.MethodPost, fmt.Sprintf("/queues/%d/close", queueID)},
+		{http.MethodGet, "/limits"},
+		{http.MethodPatch, "/limits"},
 	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
@@ -350,5 +352,58 @@ func TestGrantAndRevokeAdmin(t *testing.T) {
 	}
 	if got := e.actions(); !slices.Equal(got, []string{"admin_granted", "admin_revoked"}) {
 		t.Fatalf("actions = %v", got)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	e := newEnv(t)
+	got := decode[limits](t, e.do(http.MethodGet, "/limits", e.admin, "", ""), http.StatusOK)
+	if got.QueuesPerHost != 10 || got.ActiveTicketsPerQueue != 500 || got.UpdatedBy != nil {
+		t.Fatalf("defaults = %+v", got)
+	}
+	one := decode[limits](t, e.do(http.MethodPatch, "/limits", e.admin, "", `{"queues_per_host": 3}`), http.StatusOK)
+	if one.QueuesPerHost != 3 || one.ActiveTicketsPerQueue != 500 || one.UpdatedBy == nil || *one.UpdatedBy != e.admin || !one.UpdatedAt.After(got.UpdatedAt) {
+		t.Fatalf("one field = %+v", one)
+	}
+	same := decode[limits](t, e.do(http.MethodPatch, "/limits", e.admin, "", `{"queues_per_host": 3, "active_tickets_per_queue": 500}`), http.StatusOK)
+	if !same.UpdatedAt.Equal(one.UpdatedAt) {
+		t.Fatalf("no change moved updated_at: %v, %v", same.UpdatedAt, one.UpdatedAt)
+	}
+	decode[limits](t, e.do(http.MethodPatch, "/limits", e.admin, "", `{"queues_per_host": 4, "active_tickets_per_queue": 2147483647}`), http.StatusOK)
+	read := decode[limits](t, e.do(http.MethodGet, "/limits", e.admin, "", ""), http.StatusOK)
+	if read.QueuesPerHost != 4 || read.ActiveTicketsPerQueue != 2147483647 {
+		t.Fatalf("both fields = %+v", read)
+	}
+	if got := e.actions(); !slices.Equal(got, []string{"admin_granted", "limits_changed", "limits_changed"}) {
+		t.Fatalf("actions = %v", got)
+	}
+	var matches bool
+	e.scan(`SELECT details = '{"queues_per_host": {"from": 3, "to": 4}, "active_tickets_per_queue": {"from": 500, "to": 2147483647}}' AND actor_user_id = $1 FROM admin_action ORDER BY id DESC LIMIT 1`, &matches, e.admin)
+	if !matches {
+		t.Fatal("the change was not recorded with its old and new values")
+	}
+}
+
+func TestLimitsValidation(t *testing.T) {
+	e := newEnv(t)
+	wantProblem(t, e.do(http.MethodPatch, "/limits", e.admin, "", ""), http.StatusBadRequest, "malformed_request")
+	wantProblem(t, e.do(http.MethodPatch, "/limits", e.admin, "", `{"queues_per_host": "x"}`), http.StatusBadRequest, "malformed_request")
+	tests := []struct{ body, pointer, code string }{
+		{`{}`, "", "no_fields"},
+		{`{"queues_per_host": 0}`, "/queues_per_host", "out_of_range"},
+		{`{"queues_per_host": null}`, "/queues_per_host", "not_allowed"},
+		{`{"active_tickets_per_queue": 2147483648}`, "/active_tickets_per_queue", "out_of_range"},
+		{`{"active_tickets_per_queue": 5, "queues_per_host": -1}`, "/queues_per_host", "out_of_range"},
+		{`{"members_per_queue": 5}`, "/members_per_queue", "unknown_field"},
+	}
+	for _, tt := range tests {
+		p := wantProblem(t, e.do(http.MethodPatch, "/limits", e.admin, "", tt.body), http.StatusUnprocessableEntity, "validation_failed")
+		if len(p.Errors) != 1 || p.Errors[0].Pointer != tt.pointer || p.Errors[0].Code != tt.code {
+			t.Errorf("%s = %+v", tt.body, p.Errors)
+		}
+	}
+	got := decode[limits](t, e.do(http.MethodGet, "/limits", e.admin, "", ""), http.StatusOK)
+	if got.QueuesPerHost != 10 || got.ActiveTicketsPerQueue != 500 {
+		t.Fatalf("a refused change was saved: %+v", got)
 	}
 }

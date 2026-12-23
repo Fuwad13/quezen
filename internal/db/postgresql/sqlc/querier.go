@@ -51,6 +51,7 @@ type Querier interface {
 	GetHistoryTicket(ctx context.Context, arg GetHistoryTicketParams) (GetHistoryTicketRow, error)
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
+	GetInstanceLimits(ctx context.Context) (GetInstanceLimitsRow, error)
 	GetJoinedEventID(ctx context.Context, ticketID pgtype.Int8) (int64, error)
 	GetLastUserAdminAction(ctx context.Context, arg GetLastUserAdminActionParams) (GetLastUserAdminActionRow, error)
 	GetMemberCounter(ctx context.Context, arg GetMemberCounterParams) (int64, error)
@@ -114,6 +115,7 @@ type Querier interface {
 	ListWaitingTicketIDs(ctx context.Context, queueID int64) ([]int64, error)
 	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
+	LockInstanceLimits(ctx context.Context) (LockInstanceLimitsRow, error)
 	LockMyInvitation(ctx context.Context, arg LockMyInvitationParams) (LockMyInvitationRow, error)
 	LockMyInvitationForDecline(ctx context.Context, arg LockMyInvitationForDeclineParams) (LockMyInvitationForDeclineRow, error)
 	LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Queue, error)
@@ -147,6 +149,7 @@ type Querier interface {
 	RevokePlatformRole(ctx context.Context, arg RevokePlatformRoleParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
 	SetCounterState(ctx context.Context, arg SetCounterStateParams) (Counter, error)
+	SetInstanceLimits(ctx context.Context, arg SetInstanceLimitsParams) (SetInstanceLimitsRow, error)
 	SetLockTimeout(ctx context.Context) error
 	SetNearFrontQuietly(ctx context.Context, id int64) error
 	SetQueueMemberRole(ctx context.Context, arg SetQueueMemberRoleParams) error
