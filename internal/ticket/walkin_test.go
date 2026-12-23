@@ -15,7 +15,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -216,7 +215,7 @@ func TestWalkInHonoursCapAndActiveLimit(t *testing.T) {
 	e2 := newMemberEnv(t)
 	if _, err := e2.pool.Exec(context.Background(), `
 INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, order_key)
-SELECT $1, 1, n, 'Bulk', sha256(n::text::bytea), n * 1024 FROM generate_series(1, $2) n`, e2.q.ID, queuecmd.MaxActiveTickets); err != nil {
+SELECT $1, 1, n, 'Bulk', sha256(n::text::bytea), n * 1024 FROM generate_series(1, $2) n`, e2.q.ID, 500); err != nil {
 		t.Fatal(err)
 	}
 	e2.wantProblem(e2.walkIn(e2.staff, e2.q.ID, uuid.NewString(), map[string]any{"display_name": "Late"}), http.StatusConflict, "queue_full")

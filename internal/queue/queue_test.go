@@ -366,7 +366,7 @@ func TestHostQueueLimit(t *testing.T) {
 	e := newEnv(t)
 	host := e.user("Host")
 	var last View
-	for range MaxHostedQueues {
+	for range 10 {
 		last = e.createQueue(host, map[string]any{"name": "Q"})
 	}
 	res := e.do(call{method: http.MethodPost, path: "/queues", user: host, key: key(), body: map[string]any{"name": "Q"}})
@@ -805,4 +805,51 @@ func TestBusyQueueAnswersQueueBusy(t *testing.T) {
 	if waited := time.Since(start); waited < 1500*time.Millisecond {
 		t.Errorf("answered after %v, want about 2s", waited)
 	}
+}
+
+func (e *env) setLimits(hosted, tickets int32) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `UPDATE instance_limit SET queues_per_host = $1, active_tickets_per_queue = $2`, hosted, tickets); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestChangedLimitsApplyToQueues(t *testing.T) {
+	e := newEnv(t)
+	host := e.user("Host")
+	create := func(body map[string]any) result {
+		return e.do(call{method: http.MethodPost, path: "/queues", user: host, key: key(), body: body})
+	}
+	wantCap := func(res result) {
+		t.Helper()
+		if res.status != http.StatusUnprocessableEntity {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		if p := res.problem(t); len(p.Errors) != 1 || p.Errors[0].Pointer != "/cap" || p.Errors[0].Code != "out_of_range" {
+			t.Fatalf("errors = %+v", p.Errors)
+		}
+	}
+
+	e.setLimits(2, 600)
+	q := e.createQueue(host, map[string]any{"name": "Q", "cap": 600})
+	wantCap(create(map[string]any{"name": "Q", "cap": 601}))
+	path := fmt.Sprintf("/queues/%d", q.ID)
+	patch := func(body string) result {
+		return e.do(call{method: http.MethodPatch, path: path, user: host, key: key(), body: body})
+	}
+	wantCap(patch(`{"cap":601}`))
+
+	e.setLimits(1, 50)
+	if res := patch(`{"name":"Renamed","cap":600}`); res.status != http.StatusOK {
+		t.Fatalf("keeping a cap above the new limit: %d %s", res.status, res.body)
+	}
+	wantCap(patch(`{"cap":599}`))
+	if res := patch(`{"cap":50}`); res.status != http.StatusOK {
+		t.Fatalf("cap at the limit: %d %s", res.status, res.body)
+	}
+	if res := create(map[string]any{"name": "Q"}); res.status != http.StatusConflict || res.problem(t).Code != "host_queue_limit" {
+		t.Fatalf("second queue: %d %s", res.status, res.body)
+	}
+	e.setLimits(2, 50)
+	e.createQueue(host, map[string]any{"name": "Q"})
 }

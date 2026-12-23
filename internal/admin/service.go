@@ -3,8 +3,10 @@ package admin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -28,11 +30,12 @@ const (
 	statusActive   = "active"
 	statusDisabled = "disabled"
 
-	actionUserDisabled = "user_disabled"
-	actionUserEnabled  = "user_enabled"
-	actionAdminGranted = "admin_granted"
-	actionAdminRevoked = "admin_revoked"
-	actionQueueClosed  = "queue_closed"
+	actionUserDisabled  = "user_disabled"
+	actionUserEnabled   = "user_enabled"
+	actionAdminGranted  = "admin_granted"
+	actionAdminRevoked  = "admin_revoked"
+	actionQueueClosed   = "queue_closed"
+	actionLimitsChanged = "limits_changed"
 
 	reasonAccountDisabled = "account_disabled"
 
@@ -231,6 +234,86 @@ func (s *Service) CloseQueue(ctx context.Context, actor uuid.UUID, idem queuecmd
 		}
 		return http.StatusOK, queueSummary{ID: closed.ID, Slug: closed.Slug, Name: closed.Name, State: closed.State, Version: closed.Version}, nil
 	})
+}
+
+func (s *Service) Limits(ctx context.Context) (limits, error) {
+	row, err := repo.New(s.pool).GetInstanceLimits(ctx)
+	if err != nil {
+		return limits{}, fmt.Errorf("get limits: %w", err)
+	}
+	return limitsOf(row), nil
+}
+
+func (s *Service) UpdateLimits(ctx context.Context, actor uuid.UUID, req updateLimitsRequest) (limits, error) {
+	if err := checkLimits(req); err != nil {
+		return limits{}, err
+	}
+	var out limits
+	err := postgresql.WithTx(ctx, s.pool, func(q *repo.Queries) error {
+		row, err := q.LockInstanceLimits(ctx)
+		if err != nil {
+			return fmt.Errorf("lock limits: %w", err)
+		}
+		out = limitsOf(repo.GetInstanceLimitsRow(row))
+		changes := map[string]map[string]int32{}
+		apply := func(name string, f queue.Field[int64], current int32) int32 {
+			next := int32(f.Value)
+			if !f.Set || next == current {
+				return current
+			}
+			changes[name] = map[string]int32{"from": current, "to": next}
+			return next
+		}
+		params := repo.SetInstanceLimitsParams{
+			QueuesPerHost:         apply("queues_per_host", req.QueuesPerHost, row.QueuesPerHost),
+			ActiveTicketsPerQueue: apply("active_tickets_per_queue", req.ActiveTicketsPerQueue, row.ActiveTicketsPerQueue),
+			UpdatedBy:             &actor,
+		}
+		if len(changes) == 0 {
+			return nil
+		}
+		updated, err := q.SetInstanceLimits(ctx, params)
+		if err != nil {
+			return fmt.Errorf("set limits: %w", err)
+		}
+		out = limitsOf(repo.GetInstanceLimitsRow(updated))
+		details, err := json.Marshal(changes)
+		if err != nil {
+			return fmt.Errorf("encode limit changes: %w", err)
+		}
+		return record(ctx, q, repo.InsertAdminActionParams{Action: actionLimitsChanged, ActorUserID: &actor, Details: details})
+	})
+	return out, err
+}
+
+func limitsOf(row repo.GetInstanceLimitsRow) limits {
+	return limits{
+		QueuesPerHost:         row.QueuesPerHost,
+		ActiveTicketsPerQueue: row.ActiveTicketsPerQueue,
+		UpdatedAt:             row.UpdatedAt.UTC(),
+		UpdatedBy:             row.UpdatedBy,
+	}
+}
+
+func checkLimits(req updateLimitsRequest) error {
+	if !req.QueuesPerHost.Set && !req.ActiveTicketsPerQueue.Set {
+		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "", Code: "no_fields", Message: "send at least one field to change"})
+	}
+	var fields []httpx.FieldError
+	check := func(pointer string, f queue.Field[int64]) {
+		switch {
+		case f.Null:
+			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "not_allowed", Message: "cannot be null"})
+		case f.Set && (f.Value < 1 || f.Value > math.MaxInt32):
+			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "out_of_range", Message: fmt.Sprintf("must be between 1 and %d", math.MaxInt32)})
+		}
+	}
+	check("/queues_per_host", req.QueuesPerHost)
+	check("/active_tickets_per_queue", req.ActiveTicketsPerQueue)
+	if len(fields) > 0 {
+		return queuecmd.ValidationFailed(fields...)
+	}
+	return nil
 }
 
 func (s *Service) GrantAdmin(ctx context.Context, email string) (bool, error) {

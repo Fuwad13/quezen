@@ -25,8 +25,6 @@ import (
 )
 
 const (
-	MaxHostedQueues = 10
-
 	defaultNearFront     = 3
 	defaultServiceMin    = 5
 	defaultTimeZone      = "UTC"
@@ -71,11 +69,18 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 	if _, err := q.LockUserForUpdate(ctx, userID); err != nil {
 		return 0, nil, fmt.Errorf("lock user: %w", err)
 	}
+	limits, err := q.GetInstanceLimits(ctx)
+	if err != nil {
+		return 0, nil, fmt.Errorf("get limits: %w", err)
+	}
+	if in.params.Cap.Valid && in.params.Cap.Int32 > limits.ActiveTicketsPerQueue {
+		return 0, nil, capTooBig(limits.ActiveTicketsPerQueue)
+	}
 	hosted, err := q.CountHostedQueues(ctx, userID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("count hosted queues: %w", err)
 	}
-	if hosted >= MaxHostedQueues {
+	if hosted >= int64(limits.QueuesPerHost) {
 		return 0, nil, errHostLimit
 	}
 	slug, err := newSlug()
@@ -190,6 +195,9 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		})
 	}
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+		if err := checkCap(ctx, q, row, req.Cap); err != nil {
+			return repo.Queue{}, "", nil, err
+		}
 		payload := map[string]any{}
 		if req.CounterCount.Set {
 			from, err := s.setCounterCount(ctx, q, userID, row.ID, req.CounterCount.Value)
@@ -442,6 +450,24 @@ func normalizeCreate(req createQueueRequest) (createInput, error) {
 	return createInput{params: in, counters: counters}, nil
 }
 
+func checkCap(ctx context.Context, q *repo.Queries, row repo.Queue, wanted Field[int32]) error {
+	if !wanted.Set || wanted.Null || (row.Cap.Valid && row.Cap.Int32 == wanted.Value) {
+		return nil
+	}
+	limits, err := q.GetInstanceLimits(ctx)
+	if err != nil {
+		return fmt.Errorf("get limits: %w", err)
+	}
+	if wanted.Value > limits.ActiveTicketsPerQueue {
+		return capTooBig(limits.ActiveTicketsPerQueue)
+	}
+	return nil
+}
+
+func capTooBig(limit int32) error {
+	return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/cap", Code: "out_of_range", Message: fmt.Sprintf("must be between 1 and %d", limit)})
+}
+
 func checkPatch(req updateQueueRequest) error {
 	var fields []httpx.FieldError
 	set := 0
@@ -485,7 +511,9 @@ func checkPatch(req updateQueueRequest) error {
 			fields = append(fields, httpx.FieldError{Pointer: pointer, Code: "out_of_range", Message: fmt.Sprintf("must be between %d and %d", lo, hi)})
 		}
 	}
-	rangeCheck("/cap", req.Cap, 1, queuecmd.MaxActiveTickets)
+	if req.Cap.Set && !req.Cap.Null && req.Cap.Value < 1 {
+		fields = append(fields, httpx.FieldError{Pointer: "/cap", Code: "out_of_range", Message: "must be at least 1"})
+	}
 	rangeCheck("/near_front_threshold", req.NearFrontThreshold, 1, 20)
 	rangeCheck("/default_service_min", req.DefaultServiceMin, 1, 240)
 	rangeCheck("/counter_count", req.CounterCount, 1, MaxCounters)

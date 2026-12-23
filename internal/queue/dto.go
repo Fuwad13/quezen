@@ -63,7 +63,7 @@ func (n *numberFormatInput) UnmarshalJSON(b []byte) error {
 type createQueueRequest struct {
 	Name               string             `json:"name" validate:"required,max=80" minLength:"1" maxLength:"80" example:"Main counter"`
 	Description        *string            `json:"description,omitempty" validate:"omitempty,max=500" maxLength:"500"`
-	Cap                *int32             `json:"cap,omitempty" validate:"omitempty,min=1,max=500" minimum:"1" maximum:"500"`
+	Cap                *int32             `json:"cap,omitempty" validate:"omitempty,min=1" minimum:"1"`
 	NearFrontThreshold *int32             `json:"near_front_threshold,omitempty" validate:"omitempty,min=1,max=20" minimum:"1" maximum:"20" default:"3"`
 	DefaultServiceMin  *int32             `json:"default_service_min,omitempty" validate:"omitempty,min=1,max=240" minimum:"1" maximum:"240" default:"5"`
 	TimeZone           *string            `json:"time_zone,omitempty" validate:"omitempty,max=64" maxLength:"64" example:"Asia/Dhaka"`
@@ -76,7 +76,7 @@ type createQueueRequest struct {
 type updateQueueRequest struct {
 	Name               Field[string]     `json:"name,omitempty" swaggertype:"string" minLength:"1" maxLength:"80"`
 	Description        Field[string]     `json:"description,omitempty" swaggertype:"string" maxLength:"500" extensions:"x-nullable"`
-	Cap                Field[int32]      `json:"cap,omitempty" swaggertype:"integer" minimum:"1" maximum:"500" extensions:"x-nullable"`
+	Cap                Field[int32]      `json:"cap,omitempty" swaggertype:"integer" minimum:"1" extensions:"x-nullable"`
 	NearFrontThreshold Field[int32]      `json:"near_front_threshold,omitempty" swaggertype:"integer" minimum:"1" maximum:"20"`
 	DefaultServiceMin  Field[int32]      `json:"default_service_min,omitempty" swaggertype:"integer" minimum:"1" maximum:"240"`
 	TimeZone           Field[string]     `json:"time_zone,omitempty" swaggertype:"string" maxLength:"64" example:"Asia/Dhaka"`

@@ -49,6 +49,10 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return fmt.Errorf("count tickets: %w", err)
 		}
+		limits, err := q.GetInstanceLimits(ctx)
+		if err != nil {
+			return fmt.Errorf("get limits: %w", err)
+		}
 		interval, _, err := s.interval(ctx, q, row)
 		if err != nil {
 			return err
@@ -79,7 +83,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if row.Description.Valid {
 			view.Description = &row.Description.String
 		}
-		if reason := blockedReason(row, counts.Active); reason != "" {
+		if reason := blockedReason(row, counts.Active, limits.ActiveTicketsPerQueue); reason != "" {
 			view.BlockedReason = &reason
 		}
 		view.AcceptsJoins = view.BlockedReason == nil
@@ -204,7 +208,11 @@ func (s *Service) addTicket(ctx context.Context, q *repo.Queries, row repo.Queue
 	if err != nil {
 		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("count tickets: %w", err)
 	}
-	if isFull(row, counts.Active) {
+	limits, err := q.GetInstanceLimits(ctx)
+	if err != nil {
+		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("get limits: %w", err)
+	}
+	if isFull(row, counts.Active, limits.ActiveTicketsPerQueue) {
 		return repo.Queue{}, repo.Ticket{}, errQueueFull
 	}
 	updated, err := q.TakeTicketNumber(ctx, row.ID)
@@ -353,20 +361,20 @@ func checkDisplayName(name string) error {
 	return nil
 }
 
-func blockedReason(row repo.Queue, active int32) string {
+func blockedReason(row repo.Queue, active, limit int32) string {
 	switch {
 	case row.State == access.QueuePaused:
 		return blockedPaused
 	case row.State == access.QueueClosed:
 		return blockedClosed
-	case isFull(row, active):
+	case isFull(row, active, limit):
 		return blockedFull
 	}
 	return ""
 }
 
-func isFull(row repo.Queue, active int32) bool {
-	return active >= queuecmd.MaxActiveTickets || (row.Cap.Valid && active >= row.Cap.Int32)
+func isFull(row repo.Queue, active, limit int32) bool {
+	return active >= limit || (row.Cap.Valid && active >= row.Cap.Int32)
 }
 
 func utc(t *time.Time) *time.Time {

@@ -183,7 +183,11 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 			if err != nil {
 				return 0, nil, fmt.Errorf("count tickets: %w", err)
 			}
-			if isFull(row, counts.Active) {
+			limits, err := q.GetInstanceLimits(ctx)
+			if err != nil {
+				return 0, nil, fmt.Errorf("get limits: %w", err)
+			}
+			if isFull(row, counts.Active, limits.ActiveTicketsPerQueue) {
 				return 0, nil, undoNotAllowed("the queue is full")
 			}
 		}

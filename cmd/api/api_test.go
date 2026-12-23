@@ -10,6 +10,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -123,7 +124,7 @@ func TestEveryResponseIsNoStore(t *testing.T) {
 
 func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
 	cfg := &config.Config{App: config.AppConfig{CORSAllowedOrigins: []string{"http://example.com"}}}
-	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3", ""), nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
+	app := newApplication(cfg, zap.NewNop().Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, meta.NewHandler("1.2.3", "", fakeLimits{}, zap.NewNop().Sugar()), nil, nil, nil, nil, nil, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute))
 	app.mount()
 
 	rec := httptest.NewRecorder()
@@ -137,6 +138,12 @@ func TestMetaMayBeCachedButItsErrorsMayNot(t *testing.T) {
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Cache-Control") != "no-store" || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("rate-limited GET /meta = %d, Cache-Control %q, Retry-After %q", rec.Code, rec.Header().Get("Cache-Control"), rec.Header().Get("Retry-After"))
 	}
+}
+
+type fakeLimits struct{}
+
+func (fakeLimits) GetInstanceLimits(context.Context) (repo.GetInstanceLimitsRow, error) {
+	return repo.GetInstanceLimitsRow{QueuesPerHost: 10, ActiveTicketsPerQueue: 500}, nil
 }
 
 type fakeStreams struct {

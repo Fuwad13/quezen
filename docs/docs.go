@@ -19,6 +19,155 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/admin/limits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The limits an admin can change: ` + "`" + `queues_per_host` + "`" + ` (queues one account can host) and ` + "`" + `active_tickets_per_queue` + "`" + ` (people waiting, called or being served in one queue). ` + "`" + `updated_by` + "`" + ` is the admin who last changed them, null when nobody has or that account is gone. This answer is always current; GET /meta shows the same numbers to everyone but may be cached for 5 minutes.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get the instance limits",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminLimits"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "JSON merge patch: send one or both fields, else 422 ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `. Each is a whole number of at least 1 and cannot be null. The change applies at once to new queues, joins and walk-ins. Lowering a limit removes nothing: hosts keep their queues, tickets stay in line, and a queue keeps a ` + "`" + `cap` + "`" + ` above the new limit, though the limit still applies. Answers with the limits after the change; sending the current values changes nothing. Safe to repeat, so no ` + "`" + `Idempotency-Key` + "`" + ` is needed.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `.",
+                "consumes": [
+                    "application/json",
+                    "application/merge-patch+json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Change the instance limits",
+                "parameters": [
+                    {
+                        "description": "Limits to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AdminLimitsUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminLimits"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/queues/{queueId}/close": {
             "post": {
                 "security": [
@@ -1937,7 +2086,7 @@ const docTemplate = `{
         },
         "/meta": {
             "get": {
-                "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n` + "`" + `web_push_public_key` + "`" + ` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as ` + "`" + `applicationServerKey` + "`" + ` when subscribing to push. It is null, and ` + "`" + `channels` + "`" + ` has no ` + "`" + `web_push` + "`" + `, while the instance has no VAPID keys. SMS is not offered yet. ` + "`" + `limits.retention_days` + "`" + ` is null: tickets and their history are kept as long as the queue is, and deleting the queue's data is not automatic; a number would mean records older than that many days are removed.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
+                "description": "What the web app needs before any other call: the API version, the Web Push public key, the notification channels the instance offers and its limits. Needs no sign-in.\n` + "`" + `web_push_public_key` + "`" + ` is the instance's VAPID public key as unpadded base64url: decode it to bytes and pass it as ` + "`" + `applicationServerKey` + "`" + ` when subscribing to push. It is null, and ` + "`" + `channels` + "`" + ` has no ` + "`" + `web_push` + "`" + `, while the instance has no VAPID keys. SMS is not offered yet. ` + "`" + `limits.queues_per_host` + "`" + ` and ` + "`" + `limits.active_tickets_per_queue` + "`" + ` can be changed by an admin, so a cached answer may be up to 5 minutes behind. ` + "`" + `limits.retention_days` + "`" + ` is null: tickets and their history are kept as long as the queue is, and deleting the queue's data is not automatic; a number would mean records older than that many days are removed.\nMay be cached: the answer is the same for every caller and sets no cookies, so it is sent with ` + "`" + `Cache-Control: public, max-age=300` + "`" + `. Error answers stay ` + "`" + `no-store` + "`" + `.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -1988,7 +2137,7 @@ const docTemplate = `{
         },
         "/public/queues/{slug}": {
             "get": {
-                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token. ` + "`" + `phone_visibility` + "`" + ` is always ` + "`" + `full` + "`" + `: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.\n` + "`" + `serving_number` + "`" + ` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. ` + "`" + `serving_numbers` + "`" + ` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). ` + "`" + `front_numbers` + "`" + ` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. ` + "`" + `next_number` + "`" + ` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with ` + "`" + `number_format` + "`" + `: ` + "`" + `prefix` + "`" + ` then the number padded with zeros to ` + "`" + `digits` + "`" + `, or ` + "`" + `#` + "`" + ` and the padded number when ` + "`" + `prefix` + "`" + ` is empty (` + "`" + `A042` + "`" + `, ` + "`" + `#42` + "`" + `).\n` + "`" + `counters` + "`" + ` lists the queue's counters by position, with ` + "`" + `name` + "`" + `, ` + "`" + `state` + "`" + ` (` + "`" + `open` + "`" + ` or ` + "`" + `closed` + "`" + `), ` + "`" + `serving` + "`" + ` (the ticket in service there, at most one, with ` + "`" + `name` + "`" + `, the joiner's first name, only when the queue's ` + "`" + `public_names` + "`" + ` is ` + "`" + `first_name` + "`" + `) and ` + "`" + `called` + "`" + ` (the numbers called to it, oldest call first). Never a phone, ref or token. ` + "`" + `serving_number` + "`" + `, ` + "`" + `serving_numbers` + "`" + ` and ` + "`" + `front_numbers` + "`" + ` stay for clients that show one rail.\n` + "`" + `blocked_reason` + "`" + ` is ` + "`" + `paused` + "`" + `, ` + "`" + `closed` + "`" + ` or ` + "`" + `full` + "`" + ` (the queue's cap or the 500 active-ticket limit), and null while ` + "`" + `accepts_joins` + "`" + ` is true. ` + "`" + `ewt.status` + "`" + ` is ` + "`" + `estimate` + "`" + ` with ` + "`" + `minutes` + "`" + `, ` + "`" + `next` + "`" + ` when nobody is waiting, ` + "`" + `paused` + "`" + ` while paused, and ` + "`" + `none` + "`" + ` when closed. ` + "`" + `channels.web_push` + "`" + ` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; ` + "`" + `channels.sms` + "`" + ` is false, as SMS is not offered yet.",
+                "description": "What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token. ` + "`" + `phone_visibility` + "`" + ` is always ` + "`" + `full` + "`" + `: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.\n` + "`" + `serving_number` + "`" + ` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. ` + "`" + `serving_numbers` + "`" + ` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). ` + "`" + `front_numbers` + "`" + ` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. ` + "`" + `next_number` + "`" + ` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with ` + "`" + `number_format` + "`" + `: ` + "`" + `prefix` + "`" + ` then the number padded with zeros to ` + "`" + `digits` + "`" + `, or ` + "`" + `#` + "`" + ` and the padded number when ` + "`" + `prefix` + "`" + ` is empty (` + "`" + `A042` + "`" + `, ` + "`" + `#42` + "`" + `).\n` + "`" + `counters` + "`" + ` lists the queue's counters by position, with ` + "`" + `name` + "`" + `, ` + "`" + `state` + "`" + ` (` + "`" + `open` + "`" + ` or ` + "`" + `closed` + "`" + `), ` + "`" + `serving` + "`" + ` (the ticket in service there, at most one, with ` + "`" + `name` + "`" + `, the joiner's first name, only when the queue's ` + "`" + `public_names` + "`" + ` is ` + "`" + `first_name` + "`" + `) and ` + "`" + `called` + "`" + ` (the numbers called to it, oldest call first). Never a phone, ref or token. ` + "`" + `serving_number` + "`" + `, ` + "`" + `serving_numbers` + "`" + ` and ` + "`" + `front_numbers` + "`" + ` stay for clients that show one rail.\n` + "`" + `blocked_reason` + "`" + ` is ` + "`" + `paused` + "`" + `, ` + "`" + `closed` + "`" + ` or ` + "`" + `full` + "`" + ` (the queue's cap or the instance's active-ticket limit, ` + "`" + `limits.active_tickets_per_queue` + "`" + ` in GET /meta), and null while ` + "`" + `accepts_joins` + "`" + ` is true. ` + "`" + `ewt.status` + "`" + ` is ` + "`" + `estimate` + "`" + ` with ` + "`" + `minutes` + "`" + `, ` + "`" + `next` + "`" + ` when nobody is waiting, ` + "`" + `paused` + "`" + ` while paused, and ` + "`" + `none` + "`" + ` when closed. ` + "`" + `channels.web_push` + "`" + ` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; ` + "`" + `channels.sms` + "`" + ` is false, as SMS is not offered yet.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -2342,7 +2491,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character ` + "`" + `slug` + "`" + ` used in the join link. A user can host at most 10 queues that are not deleted; one more answers 409 ` + "`" + `host_queue_limit` + "`" + `.\nOmitted fields take their defaults: no description, no cap, ` + "`" + `near_front_threshold` + "`" + ` 3, ` + "`" + `default_service_min` + "`" + ` 5, ` + "`" + `time_zone` + "`" + ` UTC and ` + "`" + `number_format` + "`" + ` ` + "`" + `{\"prefix\": \"\", \"digits\": 1}` + "`" + `; ` + "`" + `\"number_format\": null` + "`" + ` also takes the default. ` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers, and ` + "`" + `Queue.show_full_phone` + "`" + ` is always ` + "`" + `true` + "`" + `. It will be removed. ` + "`" + `cap` + "`" + ` is at most 500. ` + "`" + `time_zone` + "`" + ` must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `; the web app should send the browser's zone. An unknown zone answers 422 with the field error ` + "`" + `{\"pointer\": \"/time_zone\", \"code\": \"invalid_format\"}` + "`" + `.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5, default 1) is how many service counters the queue has; they are created as \"Counter 1\" to \"Counter N\" in the same transaction. ` + "`" + `public_names` + "`" + ` (` + "`" + `none` + "`" + `, the default, or ` + "`" + `first_name` + "`" + `) decides whether the public queue page and joiners see the first name of each ticket in service.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "description": "Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character ` + "`" + `slug` + "`" + ` used in the join link. A user can host at most ` + "`" + `limits.queues_per_host` + "`" + ` queues (GET /meta; 10 unless an admin changed it) that are not deleted; one more answers 409 ` + "`" + `host_queue_limit` + "`" + `.\nOmitted fields take their defaults: no description, no cap, ` + "`" + `near_front_threshold` + "`" + ` 3, ` + "`" + `default_service_min` + "`" + ` 5, ` + "`" + `time_zone` + "`" + ` UTC and ` + "`" + `number_format` + "`" + ` ` + "`" + `{\"prefix\": \"\", \"digits\": 1}` + "`" + `; ` + "`" + `\"number_format\": null` + "`" + ` also takes the default. ` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers, and ` + "`" + `Queue.show_full_phone` + "`" + ` is always ` + "`" + `true` + "`" + `. It will be removed. ` + "`" + `cap` + "`" + ` is at most ` + "`" + `limits.active_tickets_per_queue` + "`" + ` (GET /meta; 500 unless an admin changed it), else 422 with ` + "`" + `/cap` + "`" + ` ` + "`" + `out_of_range` + "`" + `. ` + "`" + `time_zone` + "`" + ` must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `; the web app should send the browser's zone. An unknown zone answers 422 with the field error ` + "`" + `{\"pointer\": \"/time_zone\", \"code\": \"invalid_format\"}` + "`" + `.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5, default 1) is how many service counters the queue has; they are created as \"Counter 1\" to \"Counter N\" in the same transaction. ` + "`" + `public_names` + "`" + ` (` + "`" + `none` + "`" + `, the default, or ` + "`" + `first_name` + "`" + `) decides whether the public queue page and joiners see the first name of each ticket in service.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2625,7 +2774,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + ` or ` + "`" + `cap` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. The last write wins. Answers with the updated queue. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\n` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers. A patch with only ` + "`" + `show_full_phone` + "`" + ` answers 200 with the queue as it is, without a new version or event; with other fields it is left out of the change. It will be removed.\nField errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `, which belongs to the whole form; ` + "`" + `null` + "`" + ` for a field that cannot be cleared gives ` + "`" + `not_allowed` + "`" + `; an unknown ` + "`" + `time_zone` + "`" + ` (it must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `) gives ` + "`" + `invalid_format` + "`" + `.\n` + "`" + `number_format` + "`" + ` replaces the whole format, so send both ` + "`" + `prefix` + "`" + ` and ` + "`" + `digits` + "`" + `; ` + "`" + `null` + "`" + ` gives ` + "`" + `{\"pointer\": \"/number_format\", \"code\": \"not_allowed\"}` + "`" + ` and an unknown field inside it gives ` + "`" + `unknown_field` + "`" + `. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5) also needs ` + "`" + `counter.manage` + "`" + ` (host or manager), else 403 ` + "`" + `forbidden` + "`" + ` with that ` + "`" + `required_permission` + "`" + `. Raising it adds counters named \"Counter N\". Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 ` + "`" + `counter_busy` + "`" + ` and nothing changes, and members on removed counters are left on no counter. ` + "`" + `public_names` + "`" + ` is ` + "`" + `none` + "`" + ` or ` + "`" + `first_name` + "`" + `, else ` + "`" + `not_allowed` + "`" + `. A patch that only sets ` + "`" + `counter_count` + "`" + ` writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to}` + "`" + `; with other fields it writes ` + "`" + `queue_updated` + "`" + ` with ` + "`" + `counter_count` + "`" + ` in ` + "`" + `fields` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + ` or ` + "`" + `cap` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. A new ` + "`" + `cap` + "`" + ` is at most ` + "`" + `limits.active_tickets_per_queue` + "`" + ` (GET /meta), else 422 with ` + "`" + `/cap` + "`" + ` ` + "`" + `out_of_range` + "`" + `; a cap the queue already has stays valid when the limit is lowered. The last write wins. Answers with the updated queue. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\n` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers. A patch with only ` + "`" + `show_full_phone` + "`" + ` answers 200 with the queue as it is, without a new version or event; with other fields it is left out of the change. It will be removed.\nField errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `, which belongs to the whole form; ` + "`" + `null` + "`" + ` for a field that cannot be cleared gives ` + "`" + `not_allowed` + "`" + `; an unknown ` + "`" + `time_zone` + "`" + ` (it must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `) gives ` + "`" + `invalid_format` + "`" + `.\n` + "`" + `number_format` + "`" + ` replaces the whole format, so send both ` + "`" + `prefix` + "`" + ` and ` + "`" + `digits` + "`" + `; ` + "`" + `null` + "`" + ` gives ` + "`" + `{\"pointer\": \"/number_format\", \"code\": \"not_allowed\"}` + "`" + ` and an unknown field inside it gives ` + "`" + `unknown_field` + "`" + `. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5) also needs ` + "`" + `counter.manage` + "`" + ` (host or manager), else 403 ` + "`" + `forbidden` + "`" + ` with that ` + "`" + `required_permission` + "`" + `. Raising it adds counters named \"Counter N\". Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 ` + "`" + `counter_busy` + "`" + ` and nothing changes, and members on removed counters are left on no counter. ` + "`" + `public_names` + "`" + ` is ` + "`" + `none` + "`" + ` or ` + "`" + `first_name` + "`" + `, else ` + "`" + `not_allowed` + "`" + `. A patch that only sets ` + "`" + `counter_count` + "`" + ` writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to}` + "`" + `; with other fields it writes ` + "`" + `queue_updated` + "`" + ` with ` + "`" + `counter_count` + "`" + ` in ` + "`" + `fields` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
                 "consumes": [
                     "application/json",
                     "application/merge-patch+json"
@@ -3828,7 +3977,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs ` + "`" + `queue.view` + "`" + ` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `.\n` + "`" + `version` + "`" + ` is the queue version the snapshot was read at. ` + "`" + `counts.served_today` + "`" + ` counts tickets served since midnight in the queue's ` + "`" + `time_zone` + "`" + `. ` + "`" + `ewt` + "`" + ` follows the public page: ` + "`" + `none` + "`" + ` when closed, ` + "`" + `paused` + "`" + ` when paused, ` + "`" + `next` + "`" + ` with nobody waiting, else an estimate. ` + "`" + `service_interval.basis` + "`" + ` is ` + "`" + `history` + "`" + ` when the last hour has at least 3 gaps between calls, else ` + "`" + `default` + "`" + ` and ` + "`" + `seconds` + "`" + ` is ` + "`" + `default_service_min` + "`" + ` divided by the number of open counters (at least 1), rounded up to whole minutes, x 60.\n` + "`" + `tickets` + "`" + ` lists every active ticket (at most 500): serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with ` + "`" + `phone.full` + "`" + ` for every member. Each ticket has the ` + "`" + `counter_id` + "`" + ` it was called to, null while waiting. ` + "`" + `counters` + "`" + ` lists the queue's counters as GET /queues/{queueId}/counters does, and ` + "`" + `my_counter_id` + "`" + ` is the caller's counter, or null when on none. ` + "`" + `channels.web_push` + "`" + ` is true when Web Push is configured on the server and on for the queue.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "description": "Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs ` + "`" + `queue.view` + "`" + ` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `.\n` + "`" + `version` + "`" + ` is the queue version the snapshot was read at. ` + "`" + `counts.served_today` + "`" + ` counts tickets served since midnight in the queue's ` + "`" + `time_zone` + "`" + `. ` + "`" + `ewt` + "`" + ` follows the public page: ` + "`" + `none` + "`" + ` when closed, ` + "`" + `paused` + "`" + ` when paused, ` + "`" + `next` + "`" + ` with nobody waiting, else an estimate. ` + "`" + `service_interval.basis` + "`" + ` is ` + "`" + `history` + "`" + ` when the last hour has at least 3 gaps between calls, else ` + "`" + `default` + "`" + ` and ` + "`" + `seconds` + "`" + ` is ` + "`" + `default_service_min` + "`" + ` divided by the number of open counters (at least 1), rounded up to whole minutes, x 60.\n` + "`" + `tickets` + "`" + ` lists every active ticket: serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with ` + "`" + `phone.full` + "`" + ` for every member. Each ticket has the ` + "`" + `counter_id` + "`" + ` it was called to, null while waiting. ` + "`" + `counters` + "`" + ` lists the queue's counters as GET /queues/{queueId}/counters does, and ` + "`" + `my_counter_id` + "`" + ` is the caller's counter, or null when on none. ` + "`" + `channels.web_push` + "`" + ` is true when Web Push is configured on the server and on for the queue.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5789,7 +5938,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the ` + "`" + `ticket.operate` + "`" + ` permission (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `). A caller who is not a member of the queue gets 404 ` + "`" + `not_found` + "`" + `, a member without the permission 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `.\nSend a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 ` + "`" + `idempotency_key_reused` + "`" + `. A key already used for a join in the same queue also answers 422 ` + "`" + `idempotency_key_reused` + "`" + `; send a fresh key.\n` + "`" + `display_name` + "`" + ` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The answer's ` + "`" + `ticket` + "`" + ` is shaped as in the ticket list, where every member sees full phone numbers. The ticket counts against the queue's cap and the 500 active-ticket limit like a join (409 ` + "`" + `queue_full` + "`" + `), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows ` + "`" + `added_by_member` + "`" + ` true.\n` + "`" + `status_url` + "`" + ` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in ` + "`" + `ticket.id` + "`" + ` opens it at ` + "`" + `GET /queues/{queueId}/tickets/{ticketId}` + "`" + `.",
+                "description": "Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the ` + "`" + `ticket.operate` + "`" + ` permission (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `). A caller who is not a member of the queue gets 404 ` + "`" + `not_found` + "`" + `, a member without the permission 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `.\nSend a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 ` + "`" + `idempotency_key_reused` + "`" + `. A key already used for a join in the same queue also answers 422 ` + "`" + `idempotency_key_reused` + "`" + `; send a fresh key.\n` + "`" + `display_name` + "`" + ` is trimmed and must be 1 to 40 characters. No phone is accepted: any other field answers 422. The answer's ` + "`" + `ticket` + "`" + ` is shaped as in the ticket list, where every member sees full phone numbers. The ticket counts against the queue's cap and the instance's active-ticket limit like a join (409 ` + "`" + `queue_full` + "`" + `), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows ` + "`" + `added_by_member` + "`" + ` true.\n` + "`" + `status_url` + "`" + ` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in ` + "`" + `ticket.id` + "`" + ` opens it at ` + "`" + `GET /queues/{queueId}/tickets/{ticketId}` + "`" + `.",
                 "consumes": [
                     "application/json"
                 ],
@@ -7283,6 +7432,53 @@ const docTemplate = `{
                 "version": {
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "AdminLimits": {
+            "type": "object",
+            "required": [
+                "active_tickets_per_queue",
+                "queues_per_host",
+                "updated_at",
+                "updated_by"
+            ],
+            "properties": {
+                "active_tickets_per_queue": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 500
+                },
+                "queues_per_host": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 10
+                },
+                "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_by": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AdminLimitsUpdate": {
+            "type": "object",
+            "properties": {
+                "active_tickets_per_queue": {
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "example": 500
+                },
+                "queues_per_host": {
+                    "type": "integer",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "example": 10
                 }
             }
         },
@@ -9594,7 +9790,6 @@ const docTemplate = `{
             "properties": {
                 "cap": {
                     "type": "integer",
-                    "maximum": 500,
                     "minimum": 1
                 },
                 "counter_count": {
@@ -9737,7 +9932,6 @@ const docTemplate = `{
             "properties": {
                 "cap": {
                     "type": "integer",
-                    "maximum": 500,
                     "minimum": 1,
                     "x-nullable": true
                 },
