@@ -12,6 +12,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AdminAction struct {
+	ID           int64       `json:"id"`
+	Action       string      `json:"action"`
+	ActorUserID  *uuid.UUID  `json:"actor_user_id"`
+	TargetUserID *uuid.UUID  `json:"target_user_id"`
+	QueueID      pgtype.Int8 `json:"queue_id"`
+	Reason       pgtype.Text `json:"reason"`
+	At           time.Time   `json:"at"`
+}
+
 type AppUser struct {
 	ID          uuid.UUID   `json:"id"`
 	Email       string      `json:"email"`

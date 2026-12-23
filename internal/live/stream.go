@@ -23,6 +23,7 @@ const (
 	ReasonServerShutdown = "server_shutdown"
 	ReasonTokenExpired   = "token_expired"
 	ReasonAccessRevoked  = "access_revoked"
+	ReasonSessionEnded   = "session_ended"
 
 	DefaultPing        = 15 * time.Second
 	DefaultWriteWindow = 30 * time.Second
@@ -50,6 +51,11 @@ type ReloadFunc func(notified int64) (Frame, error)
 
 type EncodeFunc func(Message) any
 
+type Session struct {
+	Until time.Time
+	Ended func() bool
+}
+
 type Streamer struct {
 	Ping        time.Duration
 	WriteWindow time.Duration
@@ -68,10 +74,10 @@ type writer struct {
 }
 
 func (st Streamer) Serve(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, first Frame, reload ReloadFunc, encode EncodeFunc) {
-	st.ServeUntil(w, r, sub, done, time.Time{}, first, reload, encode)
+	st.ServeUntil(w, r, sub, done, Session{}, first, reload, encode)
 }
 
-func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, until time.Time, first Frame, reload ReloadFunc, encode EncodeFunc) {
+func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscription, done <-chan struct{}, session Session, first Frame, reload ReloadFunc, encode EncodeFunc) {
 	rc := http.NewResponseController(w)
 	out := &writer{w: w, rc: rc, window: st.WriteWindow, encode: encode}
 	if err := out.extend(); err != nil {
@@ -99,8 +105,8 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 	ping := time.NewTicker(st.Ping)
 	defer ping.Stop()
 	var expired <-chan time.Time
-	if !until.IsZero() {
-		expiry := time.NewTimer(time.Until(until))
+	if !session.Until.IsZero() {
+		expiry := time.NewTimer(time.Until(session.Until))
 		defer expiry.Stop()
 		expired = expiry.C
 	}
@@ -118,6 +124,10 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 			_ = out.end(last, ReasonTokenExpired)
 			return
 		case <-ping.C:
+			if session.Ended != nil && session.Ended() {
+				_ = out.end(last, ReasonSessionEnded)
+				return
+			}
 			if out.raw(": ping\n\n") != nil {
 				return
 			}

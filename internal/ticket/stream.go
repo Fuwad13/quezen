@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
@@ -20,6 +22,7 @@ import (
 const (
 	streamOpenTimeout    = 10 * time.Second
 	streamRebuildTimeout = 10 * time.Second
+	accountStatusActive  = "active"
 )
 
 type publicQueueEvent struct {
@@ -157,6 +160,31 @@ func (snap joinerSnapshot) view(ticketID int64) (joinerTicket, bool) {
 	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.channels, snap.rail, snap.at), true
 }
 
+func (h *StreamHandler) session(r *http.Request) live.Session {
+	p, _ := auth.PrincipalFromContext(r.Context())
+	return live.Session{Until: p.AccessExpiresAt, Ended: func() bool {
+		ctx, cancel := h.rebuildContext(r)
+		defer cancel()
+		active, err := h.svc.accountActive(ctx, p.User.ID)
+		if err != nil {
+			h.logger.Errorw("stream account check failed", "error", err, "request_id", middleware.GetReqID(r.Context()))
+			return false
+		}
+		return !active
+	}}
+}
+
+func (s *Service) accountActive(ctx context.Context, userID uuid.UUID) (bool, error) {
+	user, err := repo.New(s.pool).GetUserByID(ctx, userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get user: %w", err)
+	}
+	return user.Status == accountStatusActive, nil
+}
+
 func ticketEnded(state string) bool {
 	return state != stateWaiting && state != stateCalled && state != stateServing
 }
@@ -267,12 +295,12 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancel()
-	h.serveJoiner(w, r, sub, t, view, time.Time{}, func(ctx context.Context) (joinerTicket, error) {
+	h.serveJoiner(w, r, sub, t, view, live.Session{}, func(ctx context.Context) (joinerTicket, error) {
 		return h.ticketView(ctx, token)
 	})
 }
 
-func (h *StreamHandler) serveJoiner(w http.ResponseWriter, r *http.Request, sub live.Subscription, t repo.Ticket, view joinerTicket, until time.Time, final func(ctx context.Context) (joinerTicket, error)) {
+func (h *StreamHandler) serveJoiner(w http.ResponseWriter, r *http.Request, sub live.Subscription, t repo.Ticket, view joinerTicket, session live.Session, final func(ctx context.Context) (joinerTicket, error)) {
 	first := live.Frame{Version: view.Version, View: view}
 	if ticketEnded(view.Ticket.State) {
 		first.End = live.ReasonTicketEnded
@@ -302,5 +330,5 @@ func (h *StreamHandler) serveJoiner(w http.ResponseWriter, r *http.Request, sub 
 		}
 		return live.Frame{Version: final.Version, View: final, End: live.ReasonTicketEnded}, nil
 	}
-	h.streamer.ServeUntil(w, r, sub, h.b.Done(), until, first, reload, encodeJoiner)
+	h.streamer.ServeUntil(w, r, sub, h.b.Done(), session, first, reload, encodeJoiner)
 }

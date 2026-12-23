@@ -393,3 +393,15 @@ func TestDashboardStreamEndsWhenTheRoleLosesQueueView(t *testing.T) {
 	st.expectEnd(live.ReasonAccessRevoked)
 	host.expect(live.TypeView)
 }
+
+func TestSignedInStreamsEndWhenAccountIsDisabled(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	s.sh.streamer.Ping = 50 * time.Millisecond
+	row := s.hostedQueue()
+	st := s.openDashboard(s.host, row.ID)
+	st.expect(live.TypeSnapshot)
+	if _, err := s.pool.Exec(context.Background(), `UPDATE app_user SET status = 'disabled' WHERE id = $1`, s.host.ID); err != nil {
+		t.Fatal(err)
+	}
+	st.expectEnd(live.ReasonSessionEnded)
+}

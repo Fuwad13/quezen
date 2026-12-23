@@ -36,6 +36,16 @@ gen-sql:
 gen-docs:
 	@swag init -g cmd/api/main.go -d . --requiredByDefault && swag fmt
 
+.PHONY: admin-grant
+admin-grant:
+	@if [ -z "$(email)" ]; then echo "Usage: make admin-grant email=<email>"; exit 1; fi
+	go run ./cmd/api admin grant "$(email)"
+
+.PHONY: admin-revoke
+admin-revoke:
+	@if [ -z "$(email)" ]; then echo "Usage: make admin-revoke email=<email>"; exit 1; fi
+	go run ./cmd/api admin revoke "$(email)"
+
 .PHONY: db-up
 db-up:
 	docker compose up -d
