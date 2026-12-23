@@ -269,23 +269,23 @@ func TestUndoNeedsAnOpenCounterWithAMember(t *testing.T) {
 						e.done(e.act(e.staff, actStartServing, id, nil))
 					}
 					ended := e.acted(e.staff, action, id, nil)
-					if e.dashboard(e.host).Undo == nil {
+					if e.dashboard(e.staff).Undo == nil {
 						t.Fatal("undo not offered while the counter is open and staffed")
 					}
 					e.counterList(tc.spoil(e, first))
 					before := e.snapshot(id)
-					e.wantProblem(e.undo(e.host, ended.Version), http.StatusConflict, "undo_not_allowed")
+					e.wantProblem(e.undo(e.staff, ended.Version), http.StatusConflict, "undo_not_allowed")
 					if e.snapshot(id) != before {
 						t.Fatal("a refused undo changed the ticket")
 					}
-					if u := e.dashboard(e.host).Undo; u != nil {
+					if u := e.dashboard(e.staff).Undo; u != nil {
 						t.Fatalf("dashboard offers undo %+v", u)
 					}
 					e.counterList(tc.fix(e, first))
-					if u := e.dashboard(e.host).Undo; u == nil || u.Version != ended.Version {
+					if u := e.dashboard(e.staff).Undo; u == nil || u.Version != ended.Version {
 						t.Fatalf("dashboard undo = %+v", u)
 					}
-					if got := e.done(e.undo(e.host, ended.Version)); got.Ticket.State != state || !ptrIs(got.Ticket.CounterID, first) {
+					if got := e.done(e.undo(e.staff, ended.Version)); got.Ticket.State != state || !ptrIs(got.Ticket.CounterID, first) {
 						t.Fatalf("restored = %+v", got.Ticket)
 					}
 				})

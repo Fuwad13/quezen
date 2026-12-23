@@ -96,7 +96,7 @@ func TestUndoRestoresEachAction(t *testing.T) {
 			if out.Undo == nil || out.Undo.Version != out.Version || out.Undo.Action != c.event || out.Undo.TicketID != target || out.Undo.ExpiresAt.IsZero() {
 				t.Fatalf("undo %+v", out.Undo)
 			}
-			res := e.undo(e.manager, out.Version)
+			res := e.undo(e.staff, out.Version)
 			undone := e.done(res)
 			if undone.Version != out.Version+1 || e.version() != out.Version+1 || undone.Undo != nil {
 				t.Fatalf("undone %+v", undone)
@@ -275,6 +275,7 @@ func TestUndoAccess(t *testing.T) {
 	e.wantProblem(e.send(uuid.Nil, e.undoPath(out.Version), uuid.NewString(), nil), http.StatusUnauthorized, "unauthenticated")
 	e.wantProblem(e.send(e.host, e.undoPath(out.Version), "", nil), http.StatusBadRequest, "idempotency_key_required")
 
+	e.exec(`CREATE TABLE held AS SELECT * FROM role_permission WHERE role = 'staff' AND permission = 'ticket.operate'`)
 	e.exec(`DELETE FROM role_permission WHERE role = 'staff' AND permission = 'ticket.operate'`)
 	p := e.wantProblem(e.undo(e.staff, out.Version), http.StatusForbidden, "forbidden")
 	if p.RequiredPermission != access.TicketOperate {
@@ -283,7 +284,77 @@ func TestUndoAccess(t *testing.T) {
 	if e.events() != events {
 		t.Fatal("refused undo wrote events")
 	}
-	e.done(e.undo(e.host, out.Version))
+	e.wantProblem(e.undo(e.host, out.Version), http.StatusConflict, "undo_not_allowed")
+	e.exec(`INSERT INTO role_permission SELECT * FROM held`)
+	e.done(e.undo(e.staff, out.Version))
+}
+
+func TestUndoOnlyOwnActions(t *testing.T) {
+	cases := []struct {
+		name  string
+		actor func(*memberEnv) uuid.UUID
+		other func(*memberEnv) uuid.UUID
+	}{
+		{"host undoes staff", func(e *memberEnv) uuid.UUID { return e.staff }, func(e *memberEnv) uuid.UUID { return e.host }},
+		{"manager undoes staff", func(e *memberEnv) uuid.UUID { return e.staff }, func(e *memberEnv) uuid.UUID { return e.manager }},
+		{"staff undoes host", func(e *memberEnv) uuid.UUID { return e.host }, func(e *memberEnv) uuid.UUID { return e.staff }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newMemberEnv(t)
+			id := e.ids(2)[0]
+			e.setTicketState(id, stateCalled)
+			out := e.acted(c.actor(e), actServe, id, nil)
+			ticket, events, version := e.snapshot(id), e.events(), e.version()
+			p := e.wantProblem(e.undo(c.other(e), out.Version), http.StatusConflict, "undo_not_allowed")
+			if p.Detail != "someone else did this action" {
+				t.Fatalf("detail %q", p.Detail)
+			}
+			if e.snapshot(id) != ticket || e.events() != events || e.version() != version {
+				t.Fatal("refused undo wrote")
+			}
+			e.clock(undoT0.Add(time.Minute))
+			e.wantProblem(e.undo(c.other(e), out.Version), http.StatusConflict, "undo_not_allowed")
+			e.clock(undoT0.Add(time.Second))
+			e.done(e.undo(c.actor(e), out.Version))
+		})
+	}
+}
+
+func TestDashboardUndoIsTheCallersOwn(t *testing.T) {
+	e := newMemberEnv(t)
+	ids := e.ids(5)
+	want := func(user uuid.UUID, undo *undoInfo) {
+		t.Helper()
+		got := e.dashboard(user).Undo
+		if (got == nil) != (undo == nil) || (got != nil && *got != *undo) {
+			t.Fatalf("dashboard undo %+v, want %+v", got, undo)
+		}
+	}
+	first := e.acted(e.staff, actRemove, ids[0], nil)
+	want(e.staff, first.Undo)
+	want(e.host, nil)
+	want(e.manager, nil)
+
+	second := e.acted(e.staff, actRemove, ids[1], nil)
+	hosts := e.acted(e.host, actRemove, ids[2], nil)
+	want(e.staff, second.Undo)
+	want(e.host, hosts.Undo)
+	want(e.manager, nil)
+
+	e.done(e.undo(e.staff, second.Version))
+	want(e.staff, first.Undo)
+	want(e.host, hosts.Undo)
+	e.done(e.undo(e.host, hosts.Version))
+	want(e.host, nil)
+	want(e.staff, first.Undo)
+
+	moved := e.acted(e.staff, actMoveBack, ids[3], map[string]any{"mode": "end"})
+	want(e.staff, moved.Undo)
+	taken := e.acted(e.host, actRemove, ids[3], nil)
+	want(e.staff, first.Undo)
+	want(e.host, taken.Undo)
+	e.wantProblem(e.undo(e.staff, moved.Version), http.StatusConflict, "undo_not_allowed")
 }
 
 func TestUndoIdempotency(t *testing.T) {
