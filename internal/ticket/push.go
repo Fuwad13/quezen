@@ -96,10 +96,10 @@ func checkPushSubscription(req pushSubscriptionRequest) (pushSubscription, error
 	return sub, nil
 }
 
-type ticketLocker func(ctx context.Context, q *repo.Queries) (repo.Ticket, error)
+type ticketLocker func(ctx context.Context, q repo.Querier) (repo.Ticket, error)
 
-func (s *Service) withLockedTicket(ctx context.Context, lock ticketLocker, fn func(q *repo.Queries, row repo.Queue, t repo.Ticket) (int, any, error)) (queuecmd.Response, error) {
-	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+func (s *Service) withLockedTicket(ctx context.Context, lock ticketLocker, fn func(q repo.Querier, row repo.Queue, t repo.Ticket) (int, any, error)) (queuecmd.Response, error) {
+	return queuecmd.RunLocked(ctx, s.store, func(q repo.Querier) (int, any, error) {
 		t, err := lock(ctx, q)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errTicketNotFound
@@ -123,7 +123,7 @@ func (s *Service) tokenLocker(token string) (ticketLocker, bool) {
 		return nil, false
 	}
 	hash := hashToken(token)
-	return func(ctx context.Context, q *repo.Queries) (repo.Ticket, error) {
+	return func(ctx context.Context, q repo.Querier) (repo.Ticket, error) {
 		return q.LockTicketByTokenHash(ctx, hash)
 	}, true
 }
@@ -133,13 +133,13 @@ func refLocker(userID uuid.UUID, ref string) (ticketLocker, bool) {
 	if !ok {
 		return nil, false
 	}
-	return func(ctx context.Context, q *repo.Queries) (repo.Ticket, error) {
+	return func(ctx context.Context, q repo.Querier) (repo.Ticket, error) {
 		return q.LockUserTicketByRef(ctx, repo.LockUserTicketByRefParams{UserID: &userID, Ref: prefix})
 	}, true
 }
 
 func (s *Service) subscribe(ctx context.Context, lock ticketLocker, sub pushSubscription) (queuecmd.Response, error) {
-	return s.withLockedTicket(ctx, lock, func(q *repo.Queries, row repo.Queue, t repo.Ticket) (int, any, error) {
+	return s.withLockedTicket(ctx, lock, func(q repo.Querier, row repo.Queue, t repo.Ticket) (int, any, error) {
 		if t.State != stateWaiting && t.State != stateCalled {
 			return 0, nil, queuecmd.TicketInvalidTransition(t.State)
 		}
@@ -188,7 +188,7 @@ func (s *Service) subscribe(ctx context.Context, lock ticketLocker, sub pushSubs
 }
 
 func (s *Service) unsubscribe(ctx context.Context, lock ticketLocker, id int64) (queuecmd.Response, error) {
-	return s.withLockedTicket(ctx, lock, func(q *repo.Queries, _ repo.Queue, t repo.Ticket) (int, any, error) {
+	return s.withLockedTicket(ctx, lock, func(q repo.Querier, _ repo.Queue, t repo.Ticket) (int, any, error) {
 		n, err := q.DeletePushSubscription(ctx, repo.DeletePushSubscriptionParams{ID: id, TicketID: t.ID})
 		if err != nil {
 			return 0, nil, fmt.Errorf("delete push subscription: %w", err)
@@ -364,7 +364,7 @@ func (h *Handler) unsubscribeMyPush(w http.ResponseWriter, r *http.Request) {
 	queuecmd.Respond(w, r, h.logger, resp, err)
 }
 
-func (s *Service) planJoined(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) error {
+func (s *Service) planJoined(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket) error {
 	info, err := s.ticketInfo(ctx, q, row, t)
 	if err != nil {
 		return err

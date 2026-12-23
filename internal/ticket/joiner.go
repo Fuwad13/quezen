@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/counter"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -68,7 +67,7 @@ func (s *Service) Ticket(ctx context.Context, token string) (joinerTicket, error
 		return joinerTicket{}, errTicketNotFound
 	}
 	var view joinerTicket
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		t, err := q.GetTicketByTokenHash(ctx, hashToken(token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errTicketNotFound
@@ -94,7 +93,7 @@ func (s *Service) Leave(ctx context.Context, token string) (queuecmd.Response, e
 		return queuecmd.Response{}, errTicketNotFound
 	}
 	hash := hashToken(token)
-	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.RunLocked(ctx, s.store, func(q repo.Querier) (int, any, error) {
 		row, err := q.LockQueueByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errTicketNotFound
@@ -113,7 +112,7 @@ func (s *Service) Leave(ctx context.Context, token string) (queuecmd.Response, e
 	})
 }
 
-func (s *Service) leaveLocked(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (int, any, error) {
+func (s *Service) leaveLocked(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket) (int, any, error) {
 	switch t.State {
 	case stateLeft:
 		view, err := s.joinerView(ctx, q, row, t)
@@ -145,7 +144,7 @@ func (s *Service) leaveLocked(ctx context.Context, q *repo.Queries, row repo.Que
 	return http.StatusOK, view, err
 }
 
-func (s *Service) joinerView(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicket, error) {
+func (s *Service) joinerView(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket) (joinerTicket, error) {
 	info, err := s.ticketInfo(ctx, q, row, t)
 	if err != nil {
 		return joinerTicket{}, err
@@ -169,13 +168,13 @@ type railNumbers struct {
 	places    map[int64]counter.Place
 }
 
-func (r *railNumbers) addCounters(ctx context.Context, q *repo.Queries, row repo.Queue) error {
+func (r *railNumbers) addCounters(ctx context.Context, q repo.Querier, row repo.Queue) error {
 	var err error
 	r.counters, r.places, err = counter.Public(ctx, q, row.ID, row.PublicNames)
 	return err
 }
 
-func (s *Service) railNumbers(ctx context.Context, q *repo.Queries, row repo.Queue) (railNumbers, error) {
+func (s *Service) railNumbers(ctx context.Context, q repo.Querier, row repo.Queue) (railNumbers, error) {
 	rows, err := q.ListRailNumbers(ctx, repo.ListRailNumbersParams{QueueID: row.ID, FrontLimit: maxFrontNumbers})
 	if err != nil {
 		return railNumbers{}, fmt.Errorf("list rail numbers: %w", err)

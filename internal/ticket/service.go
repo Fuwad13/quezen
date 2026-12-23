@@ -17,7 +17,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -26,7 +25,7 @@ const (
 )
 
 type Service struct {
-	pool    *pgxpool.Pool
+	store   postgresql.Store
 	appURL  string
 	secret  []byte
 	now     func() time.Time
@@ -34,13 +33,13 @@ type Service struct {
 	planner Planner
 }
 
-func NewService(pool *pgxpool.Pool, appURL string, secret []byte) *Service {
-	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), secret: secret, now: time.Now, planner: noPlanner{}}
+func NewService(store postgresql.Store, appURL string, secret []byte) *Service {
+	return &Service{store: store, appURL: strings.TrimRight(appURL, "/"), secret: secret, now: time.Now, planner: noPlanner{}}
 }
 
 func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, error) {
 	var view publicQueue
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := s.queueBySlug(ctx, q, slug)
 		if err != nil {
 			return err
@@ -104,18 +103,18 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	if acct != nil {
 		idem.RequestHash = acct.requestHash(idem.RequestHash)
 	}
-	row, err := s.queueBySlug(ctx, repo.New(s.pool), slug)
+	row, err := s.queueBySlug(ctx, s.store.Queries(), slug)
 	if err != nil {
 		return queuecmd.Response{}, "", err
 	}
 	token := deriveToken(s.secret, row.ID, idem.Key)
 	hash := hashToken(token)
 	scope := fmt.Sprintf("join:%d", row.ID)
-	resp, err := queuecmd.RunUnstored(ctx, s.pool, scope, idem,
-		func(q *repo.Queries) (int, any, error) {
+	resp, err := queuecmd.RunUnstored(ctx, s.store, scope, idem,
+		func(q repo.Querier) (int, any, error) {
 			return s.join(ctx, q, row.ID, name, token, hash, acct)
 		},
-		func(q *repo.Queries) (int, any, error) {
+		func(q repo.Querier) (int, any, error) {
 			return s.replayJoin(ctx, q, slug, token, hash)
 		},
 	)
@@ -125,7 +124,7 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	return resp, token, nil
 }
 
-func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name, token string, hash []byte, acct *account) (int, any, error) {
+func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name, token string, hash []byte, acct *account) (int, any, error) {
 	row, err := q.LockQueueForJoin(ctx, queueID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("lock queue: %w", err)
@@ -159,7 +158,7 @@ func (s *Service) join(ctx context.Context, q *repo.Queries, queueID int64, name
 	return http.StatusCreated, resp, nil
 }
 
-func (s *Service) replayJoin(ctx context.Context, q *repo.Queries, slug, token string, hash []byte) (int, any, error) {
+func (s *Service) replayJoin(ctx context.Context, q repo.Querier, slug, token string, hash []byte) (int, any, error) {
 	row, err := s.queueBySlug(ctx, q, slug)
 	if err != nil {
 		return 0, nil, err
@@ -175,7 +174,7 @@ func (s *Service) replayJoin(ctx context.Context, q *repo.Queries, slug, token s
 	return http.StatusOK, resp, nil
 }
 
-func (s *Service) joinResponse(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, token string) (joinResponse, error) {
+func (s *Service) joinResponse(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket, token string) (joinResponse, error) {
 	view, err := s.joinerView(ctx, q, row, t)
 	if err != nil {
 		return joinResponse{}, err
@@ -203,7 +202,7 @@ type newTicket struct {
 	Payload map[string]any
 }
 
-func (s *Service) addTicket(ctx context.Context, q *repo.Queries, row repo.Queue, in newTicket) (repo.Queue, repo.Ticket, error) {
+func (s *Service) addTicket(ctx context.Context, q repo.Querier, row repo.Queue, in newTicket) (repo.Queue, repo.Ticket, error) {
 	counts, err := q.CountActiveTickets(ctx, row.ID)
 	if err != nil {
 		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("count tickets: %w", err)
@@ -260,7 +259,7 @@ func (s *Service) addTicket(ctx context.Context, q *repo.Queries, row repo.Queue
 	return updated, t, nil
 }
 
-func (s *Service) ticketInfo(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
+func (s *Service) ticketInfo(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
 	if t.State != stateWaiting {
 		return infoOf(row, t, 0, 0), nil
 	}
@@ -300,7 +299,7 @@ func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) 
 	return info
 }
 
-func (s *Service) interval(ctx context.Context, q *repo.Queries, row repo.Queue) (time.Duration, bool, error) {
+func (s *Service) interval(ctx context.Context, q repo.Querier, row repo.Queue) (time.Duration, bool, error) {
 	now := s.now()
 	rows, err := q.ListEstimatorEvents(ctx, repo.ListEstimatorEventsParams{QueueID: row.ID, Since: now.Add(-estimatorWindow)})
 	if err != nil {
@@ -323,7 +322,7 @@ func defaultMinutes(serviceMin, openCounters int32) int32 {
 	return (serviceMin + open - 1) / open
 }
 
-func (s *Service) queueBySlug(ctx context.Context, q *repo.Queries, slug string) (repo.Queue, error) {
+func (s *Service) queueBySlug(ctx context.Context, q repo.Querier, slug string) (repo.Queue, error) {
 	row, err := q.GetQueueBySlug(ctx, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repo.Queue{}, queuecmd.ErrNotFound

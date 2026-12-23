@@ -33,7 +33,7 @@ func (s *Service) SetNotifications(ctx context.Context, token string, on bool) (
 		return queuecmd.Response{}, errTicketNotFound
 	}
 	hash := hashToken(token)
-	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.RunLocked(ctx, s.store, func(q repo.Querier) (int, any, error) {
 		row, err := q.LockQueueByTokenHash(ctx, hash)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errTicketNotFound
@@ -52,7 +52,7 @@ func (s *Service) SetNotifications(ctx context.Context, token string, on bool) (
 	})
 }
 
-func (s *Service) setNotificationsLocked(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, on bool) (int, any, error) {
+func (s *Service) setNotificationsLocked(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket, on bool) (int, any, error) {
 	if t.State != stateWaiting && t.State != stateCalled {
 		return 0, nil, queuecmd.TicketInvalidTransition(t.State)
 	}

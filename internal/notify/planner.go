@@ -41,7 +41,7 @@ type job struct {
 	ticketIDs     []int64
 }
 
-func (p *Planner) Plan(ctx context.Context, q *repo.Queries, queueID, version int64) error {
+func (p *Planner) Plan(ctx context.Context, q repo.Querier, queueID, version int64) error {
 	ev, err := q.GetPlanEvent(ctx, repo.GetPlanEventParams{QueueID: queueID, Version: version})
 	if err != nil {
 		return fmt.Errorf("get planned event: %w", err)
@@ -52,7 +52,7 @@ func (p *Planner) Plan(ctx context.Context, q *repo.Queries, queueID, version in
 	return p.armNearFront(ctx, q, queueID, ev.ID)
 }
 
-func (p *Planner) PlanJoined(ctx context.Context, q *repo.Queries, ticketID int64, peopleAhead int32, ewtMinutes *int32) error {
+func (p *Planner) PlanJoined(ctx context.Context, q repo.Querier, ticketID int64, peopleAhead int32, ewtMinutes *int32) error {
 	eventID, err := q.GetJoinedEventID(ctx, pgtype.Int8{Int64: ticketID, Valid: true})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
@@ -69,7 +69,7 @@ func (p *Planner) PlanJoined(ctx context.Context, q *repo.Queries, ticketID int6
 	})
 }
 
-func (p *Planner) planEvent(ctx context.Context, q *repo.Queries, queueID, version int64, ev repo.GetPlanEventRow) error {
+func (p *Planner) planEvent(ctx context.Context, q repo.Querier, queueID, version int64, ev repo.GetPlanEventRow) error {
 	at := strconv.FormatInt(version, 10)
 	switch ev.Type {
 	case "ticket_joined":
@@ -122,7 +122,7 @@ func (p *Planner) planEvent(ctx context.Context, q *repo.Queries, queueID, versi
 	return nil
 }
 
-func quiet(ctx context.Context, q *repo.Queries, ticketID pgtype.Int8) error {
+func quiet(ctx context.Context, q repo.Querier, ticketID pgtype.Int8) error {
 	if !ticketID.Valid {
 		return nil
 	}
@@ -132,7 +132,7 @@ func quiet(ctx context.Context, q *repo.Queries, ticketID pgtype.Int8) error {
 	return nil
 }
 
-func (p *Planner) armNearFront(ctx context.Context, q *repo.Queries, queueID, eventID int64) error {
+func (p *Planner) armNearFront(ctx context.Context, q repo.Querier, queueID, eventID int64) error {
 	crossed, err := q.ArmNearFront(ctx, queueID)
 	if err != nil {
 		return fmt.Errorf("arm near front: %w", err)
@@ -151,7 +151,7 @@ func (p *Planner) armNearFront(ctx context.Context, q *repo.Queries, queueID, ev
 	return nil
 }
 
-func (p *Planner) insert(ctx context.Context, q *repo.Queries, j job) error {
+func (p *Planner) insert(ctx context.Context, q repo.Querier, j job) error {
 	if !p.webPush || len(j.ticketIDs) == 0 {
 		return nil
 	}

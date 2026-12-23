@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/config"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -160,7 +161,7 @@ func (e *memberEnv) deliveryStatus(ticketID int64) string {
 
 func newFakeWorker(e *memberEnv, outcomes map[int64][]string) (*notify.Worker, *fakeChannel) {
 	ch := &fakeChannel{outcomes: outcomes}
-	return notify.NewWorker(e.pool, zap.NewNop().Sugar(), ch), ch
+	return notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), ch), ch
 }
 
 type testPushService struct {
@@ -283,7 +284,7 @@ func (s *testPushService) subscribe(e *memberEnv, token, path string) {
 func TestWorkerSendsWebPush(t *testing.T) {
 	e := newMemberEnvWith(t, true)
 	push := newTestPushService(t)
-	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), notify.NewWebPush(e.pool, push.config(), push.srv.Client()))
+	w := notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), notify.NewWebPush(postgresql.NewStore(e.pool), push.config(), push.srv.Client()))
 	tokens := e.waiting(2)
 	id := e.ticketID(tokens[1])
 	push.subscribe(e, tokens[1], "/send/live")
@@ -344,7 +345,7 @@ func TestWorkerSendsWebPush(t *testing.T) {
 func TestWorkerFailsWhenEverySubscriptionIsGone(t *testing.T) {
 	e := newMemberEnvWith(t, true)
 	push := newTestPushService(t)
-	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), notify.NewWebPush(e.pool, push.config(), push.srv.Client()))
+	w := notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), notify.NewWebPush(postgresql.NewStore(e.pool), push.config(), push.srv.Client()))
 	tokens := e.waiting(1)
 	id := e.ticketID(tokens[0])
 	push.subscribe(e, tokens[0], "/gone/a")
@@ -541,7 +542,7 @@ func TestWorkerClaimsEachJobOnce(t *testing.T) {
 		e.subscribe(token, i+1)
 	}
 	ch := &fakeChannel{}
-	workers := []*notify.Worker{notify.NewWorker(e.pool, zap.NewNop().Sugar(), ch), notify.NewWorker(e.pool, zap.NewNop().Sugar(), ch), notify.NewWorker(e.pool, zap.NewNop().Sugar(), ch)}
+	workers := []*notify.Worker{notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), ch), notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), ch), notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), ch)}
 	var wg sync.WaitGroup
 	for _, w := range workers {
 		wg.Go(func() {
@@ -630,7 +631,7 @@ func TestWorkerRecordsAfterASlowSend(t *testing.T) {
 	tokens := e.waiting(1)
 	id := e.ticketID(tokens[0])
 	e.subscribe(tokens[0], 1)
-	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), hangingChannel{}).WithSendTimeout(100 * time.Millisecond)
+	w := notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), hangingChannel{}).WithSendTimeout(100 * time.Millisecond)
 	e.runWorker(w)
 	if j := e.workerJob(id, notify.TriggerJoined); j.Status != "pending" || j.Attempts != 1 || j.Code == nil || *j.Code != "network_error" {
 		t.Fatalf("job = %+v", j)
@@ -643,7 +644,7 @@ func TestWorkerRecordsAfterASlowSend(t *testing.T) {
 func TestMemberTicketShowsDeliveryStatus(t *testing.T) {
 	e := newMemberEnvWith(t, true)
 	push := newTestPushService(t)
-	w := notify.NewWorker(e.pool, zap.NewNop().Sugar(), notify.NewWebPush(e.pool, push.config(), push.srv.Client()))
+	w := notify.NewWorker(postgresql.NewStore(e.pool), zap.NewNop().Sugar(), notify.NewWebPush(postgresql.NewStore(e.pool), push.config(), push.srv.Client()))
 	tokens := e.waiting(3)
 	ids := []int64{e.ticketID(tokens[0]), e.ticketID(tokens[1]), e.ticketID(tokens[2])}
 	push.subscribe(e, tokens[0], "/send/ok")

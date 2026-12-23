@@ -17,7 +17,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
 
@@ -49,15 +48,15 @@ type jobParams struct {
 }
 
 type Worker struct {
-	pool        *pgxpool.Pool
+	store       postgresql.Store
 	channels    map[string]Channel
 	logger      *zap.SugaredLogger
 	wake        chan struct{}
 	sendTimeout time.Duration
 }
 
-func NewWorker(pool *pgxpool.Pool, logger *zap.SugaredLogger, channels ...Channel) *Worker {
-	w := &Worker{pool: pool, channels: make(map[string]Channel, len(channels)), logger: logger, wake: make(chan struct{}, 1), sendTimeout: workerSendTimeout}
+func NewWorker(store postgresql.Store, logger *zap.SugaredLogger, channels ...Channel) *Worker {
+	w := &Worker{store: store, channels: make(map[string]Channel, len(channels)), logger: logger, wake: make(chan struct{}, 1), sendTimeout: workerSendTimeout}
 	for _, c := range channels {
 		w.channels[c.Name()] = c
 	}
@@ -123,7 +122,7 @@ func (w *Worker) RunDue(ctx context.Context) (int, error) {
 	if ctx.Err() != nil {
 		return 0, nil
 	}
-	q := repo.New(w.pool)
+	q := w.store.Queries()
 	if _, err := q.ReleaseExpiredNotificationJobs(ctx); err != nil {
 		return 0, fmt.Errorf("release expired jobs: %w", err)
 	}
@@ -144,7 +143,7 @@ func (w *Worker) RunDue(ctx context.Context) (int, error) {
 }
 
 func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) error {
-	q := repo.New(w.pool)
+	q := w.store.Queries()
 	ch, ok := w.channels[j.Channel]
 	if !ok {
 		return w.stale(ctx, q, j)
@@ -213,7 +212,7 @@ func ticketRef(tokenHash []byte) string {
 	return base64.RawURLEncoding.EncodeToString(tokenHash[:16])
 }
 
-func (w *Worker) stale(ctx context.Context, q *repo.Queries, j repo.ClaimNotificationJobsRow) error {
+func (w *Worker) stale(ctx context.Context, q repo.Querier, j repo.ClaimNotificationJobsRow) error {
 	ctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
 	defer cancel()
 	n, err := q.MarkNotificationJobStale(ctx, repo.MarkNotificationJobStaleParams{ID: j.ID, LeaseUntil: j.LeaseUntil})
@@ -231,7 +230,7 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 	defer cancel()
 	attempt := j.Attempts + 1
 	code := pgtype.Text{String: res.ErrorCode, Valid: res.ErrorCode != ""}
-	insertAttempt := func(q *repo.Queries) error {
+	insertAttempt := func(q repo.Querier) error {
 		if err := q.InsertNotificationAttempt(ctx, repo.InsertNotificationAttemptParams{
 			JobID:          j.ID,
 			Attempt:        attempt,
@@ -245,7 +244,7 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 	}
 	if res.Outcome == OutcomeTransient && attempt < j.MaxAttempts {
 		delay := retryDelays[min(int(attempt)-1, len(retryDelays)-1)]
-		return postgresql.WithTx(ctx, w.pool, func(q *repo.Queries) error {
+		return w.store.InTx(ctx, func(q repo.Querier) error {
 			n, err := q.RetryNotificationJob(ctx, repo.RetryNotificationJobParams{DelaySeconds: int32(delay / time.Second), ErrorCode: code, ID: j.ID, LeaseUntil: j.LeaseUntil})
 			if err != nil {
 				return fmt.Errorf("schedule retry: %w", err)
@@ -260,7 +259,7 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 	if res.Outcome == OutcomeDelivered {
 		status = jobStatusSent
 	}
-	return postgresql.WithTx(ctx, w.pool, func(q *repo.Queries) error {
+	return w.store.InTx(ctx, func(q repo.Querier) error {
 		qu, err := q.LockTicketQueue(ctx, j.TicketID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost

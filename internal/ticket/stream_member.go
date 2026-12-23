@@ -9,7 +9,6 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/queue"
@@ -36,7 +35,7 @@ func encodeDashboard(m live.Message) any {
 
 func (s *Service) streamDashboardBase(ctx context.Context, queueID int64) (dashboardBase, error) {
 	var base dashboardBase
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := q.GetQueue(ctx, queueID)
 		if err != nil {
 			return fmt.Errorf("get queue: %w", err)
@@ -52,7 +51,7 @@ func (s *Service) streamDashboardBase(ctx context.Context, queueID int64) (dashb
 }
 
 func (s *Service) dashboardFor(ctx context.Context, base dashboardBase, userID uuid.UUID) (dashboard, bool, error) {
-	q := repo.New(s.pool)
+	q := s.store.Queries()
 	role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: base.row.ID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dashboard{}, false, nil
@@ -77,7 +76,7 @@ func (s *Service) userTicketByRef(ctx context.Context, userID uuid.UUID, ref str
 	if !ok {
 		return repo.Ticket{}, errTicketNotFound
 	}
-	t, err := repo.New(s.pool).GetUserTicketByRef(ctx, repo.GetUserTicketByRefParams{UserID: &userID, Ref: prefix})
+	t, err := s.store.Queries().GetUserTicketByRef(ctx, repo.GetUserTicketByRefParams{UserID: &userID, Ref: prefix})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repo.Ticket{}, errTicketNotFound
 	}

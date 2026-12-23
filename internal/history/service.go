@@ -19,7 +19,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -35,13 +34,13 @@ var outcomes = []string{"served", "no_show", "left", "removed", "cancelled"}
 var errTicketNotFound = &queuecmd.Error{Status: 404, Code: "not_found", Title: "Ticket not found"}
 
 type Service struct {
-	pool       *pgxpool.Pool
+	store      postgresql.Store
 	now        func() time.Time
 	exportPage int32
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, now: time.Now, exportPage: 500}
+func NewService(store postgresql.Store) *Service {
+	return &Service{store: store, now: time.Now, exportPage: 500}
 }
 
 type Query struct {
@@ -154,8 +153,8 @@ func (s *Service) parseFilter(row repo.Queue, in Query) (filter, error) {
 	return f, nil
 }
 
-func (s *Service) withQueue(ctx context.Context, userID uuid.UUID, queueID int64, fn func(q *repo.Queries, row repo.Queue) error) error {
-	return postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+func (s *Service) withQueue(ctx context.Context, userID uuid.UUID, queueID int64, fn func(q repo.Querier, row repo.Queue) error) error {
+	return s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{UserID: userID, Permission: access.QueueViewHistory, QueueID: queueID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return queuecmd.Refusal(ctx, q, queueID, userID, access.QueueViewHistory)
@@ -169,7 +168,7 @@ func (s *Service) withQueue(ctx context.Context, userID uuid.UUID, queueID int64
 
 func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64, in Query) (historyPage, error) {
 	var page historyPage
-	err := s.withQueue(ctx, userID, queueID, func(q *repo.Queries, row repo.Queue) error {
+	err := s.withQueue(ctx, userID, queueID, func(q repo.Querier, row repo.Queue) error {
 		f, err := s.parseFilter(row, in)
 		if err != nil {
 			return err
@@ -208,7 +207,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64, in 
 	return page, err
 }
 
-func listRows(ctx context.Context, q *repo.Queries, queueID int64, f filter, before *cursor, limit int32) ([]repo.ListHistoryRow, error) {
+func listRows(ctx context.Context, q repo.Querier, queueID int64, f filter, before *cursor, limit int32) ([]repo.ListHistoryRow, error) {
 	params := repo.ListHistoryParams{
 		QueueID:   queueID,
 		FromAt:    &f.rng.fromAt,
@@ -230,7 +229,7 @@ func listRows(ctx context.Context, q *repo.Queries, queueID int64, f filter, bef
 
 func (s *Service) Ticket(ctx context.Context, userID uuid.UUID, queueID, ticketID int64) (ticketDetail, error) {
 	var out ticketDetail
-	err := s.withQueue(ctx, userID, queueID, func(q *repo.Queries, row repo.Queue) error {
+	err := s.withQueue(ctx, userID, queueID, func(q repo.Querier, row repo.Queue) error {
 		t, err := q.GetHistoryTicket(ctx, repo.GetHistoryTicketParams{ID: ticketID, QueueID: row.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errTicketNotFound
@@ -263,7 +262,7 @@ func (s *Service) Ticket(ctx context.Context, userID uuid.UUID, queueID, ticketI
 
 func (s *Service) Summary(ctx context.Context, userID uuid.UUID, queueID int64, in Query) (summary, error) {
 	var out summary
-	err := s.withQueue(ctx, userID, queueID, func(q *repo.Queries, row repo.Queue) error {
+	err := s.withQueue(ctx, userID, queueID, func(q repo.Querier, row repo.Queue) error {
 		rng, err := parseRange(in.From, in.To, row.TimeZone, s.now())
 		if err != nil {
 			return err

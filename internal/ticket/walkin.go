@@ -80,8 +80,8 @@ func (s *Service) WalkIn(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	idem.RequestHash = sum.Sum(nil)
 	token := deriveToken(s.secret, queueID, idem.Key)
 	hash := hashToken(token)
-	return queuecmd.RunUnstored(ctx, s.pool, fmt.Sprintf("walkin:%d", queueID), idem,
-		func(q *repo.Queries) (int, any, error) {
+	return queuecmd.RunUnstored(ctx, s.store, fmt.Sprintf("walkin:%d", queueID), idem,
+		func(q repo.Querier) (int, any, error) {
 			row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.TicketOperate)
 			if err != nil {
 				return 0, nil, err
@@ -102,7 +102,7 @@ func (s *Service) WalkIn(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 			}
 			return http.StatusCreated, resp, nil
 		},
-		func(q *repo.Queries) (int, any, error) {
+		func(q repo.Querier) (int, any, error) {
 			row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 				UserID:     userID,
 				Permission: access.TicketOperate,
@@ -127,7 +127,7 @@ func (s *Service) WalkIn(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	)
 }
 
-func (s *Service) walkInResponse(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, userID uuid.UUID, token string) (walkInResponse, error) {
+func (s *Service) walkInResponse(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket, userID uuid.UUID, token string) (walkInResponse, error) {
 	view, err := memberView(ctx, q, row, t, userID)
 	if err != nil {
 		return walkInResponse{}, err

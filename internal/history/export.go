@@ -23,7 +23,7 @@ type Export struct {
 
 func (s *Service) Export(ctx context.Context, userID uuid.UUID, queueID int64, in Query) (Export, error) {
 	var out Export
-	err := s.withQueue(ctx, userID, queueID, func(q *repo.Queries, row repo.Queue) error {
+	err := s.withQueue(ctx, userID, queueID, func(q repo.Querier, row repo.Queue) error {
 		f, err := s.parseFilter(row, in)
 		if err != nil {
 			return err

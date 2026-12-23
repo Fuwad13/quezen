@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -46,10 +47,10 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
-	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(true)
+	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(true)
 	unlimited := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute)
 	h := NewHandler(svc, logger, unlimited, unlimited).WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
-	qh := queue.NewHandler(queue.NewService(pool, testAppURL), fakeAuth(pool, true), httpx.NewValidator(), logger)
+	qh := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), testAppURL), fakeAuth(pool, true), httpx.NewValidator(), logger)
 
 	hubCtx, stopHub := context.WithCancel(context.Background())
 	hub := live.NewHub(hubCtx)
@@ -73,7 +74,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 		return base(ctx, queueID)
 	}
 	mh := NewMemberHandler(svc, fakeAuth(pool, true), logger)
-	members := member.NewHandler(member.NewService(pool), fakeAuth(pool, true), httpx.NewValidator(), logger)
+	members := member.NewHandler(member.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), httpx.NewValidator(), logger)
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))

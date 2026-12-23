@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	"github.com/google/uuid"
 )
@@ -35,7 +36,7 @@ SELECT $1, 1, n, 'Guest ' || n, sha256(n::text::bytea), 'left', n, '2026-12-10 0
 FROM generate_series(1, 5) AS n`, queueID); err != nil {
 		t.Fatal(err)
 	}
-	svc := NewService(pool)
+	svc := NewService(postgresql.NewStore(pool))
 	svc.exportPage = 2
 	file, err := svc.Export(ctx, user, queueID, Query{From: "2026-12-10"})
 	if err != nil {

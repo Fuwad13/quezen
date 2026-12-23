@@ -13,7 +13,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/counter"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -479,7 +478,7 @@ func (s *Service) ListTickets(ctx context.Context, userID uuid.UUID, queueID int
 		}
 	}
 	var page memberTicketPage
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := viewQueue(ctx, q, queueID, userID)
 		if err != nil {
 			return err
@@ -529,7 +528,7 @@ func (s *Service) ListTickets(ctx context.Context, userID uuid.UUID, queueID int
 
 func (s *Service) MemberTicket(ctx context.Context, userID uuid.UUID, queueID, ticketID int64) (memberTicket, error) {
 	var view memberTicket
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := viewQueue(ctx, q, queueID, userID)
 		if err != nil {
 			return err
@@ -553,7 +552,7 @@ func (s *Service) CallNext(ctx context.Context, userID uuid.UUID, idem queuecmd.
 	}
 	var at repo.Counter
 	return s.ticketCommand(ctx, userID, idem, queueID,
-		func(q *repo.Queries, row repo.Queue) (repo.Ticket, error) {
+		func(q repo.Querier, row repo.Queue) (repo.Ticket, error) {
 			var err error
 			if at, err = counter.ForCall(ctx, q, row.ID, userID, req.CounterID); err != nil {
 				return repo.Ticket{}, err
@@ -567,7 +566,7 @@ func (s *Service) CallNext(ctx context.Context, userID uuid.UUID, idem queuecmd.
 			}
 			return t, nil
 		},
-		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			return callTicket(ctx, q, t, false, at)
 		},
 	)
@@ -578,7 +577,7 @@ func (s *Service) CallTicket(ctx context.Context, userID uuid.UUID, idem queuecm
 		return queuecmd.Response{}, err
 	}
 	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
-		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			if t.State != stateWaiting {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 			}
@@ -595,7 +594,7 @@ func (s *Service) CallTicket(ctx context.Context, userID uuid.UUID, idem queuecm
 	)
 }
 
-func callTicket(ctx context.Context, q *repo.Queries, t repo.Ticket, outOfOrder bool, at repo.Counter) (ticketChange, error) {
+func callTicket(ctx context.Context, q repo.Querier, t repo.Ticket, outOfOrder bool, at repo.Counter) (ticketChange, error) {
 	called, err := q.CallTicket(ctx, repo.CallTicketParams{ID: t.ID, CounterID: pgtype.Int8{Int64: at.ID, Valid: true}})
 	if err != nil {
 		return ticketChange{}, fmt.Errorf("call ticket: %w", err)
@@ -609,7 +608,7 @@ func (s *Service) ServeTicket(ctx context.Context, userID uuid.UUID, idem queuec
 
 func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
 	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
-		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			if t.State != stateCalled {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 			}
@@ -638,7 +637,7 @@ func (s *Service) RemoveTicket(ctx context.Context, userID uuid.UUID, idem queue
 }
 
 func endTicket(ctx context.Context, userID uuid.UUID, state, event string, from ...string) changeTicketFunc {
-	return func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+	return func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 		if !slices.Contains(from, t.State) {
 			return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 		}
@@ -652,7 +651,7 @@ func endTicket(ctx context.Context, userID uuid.UUID, state, event string, from 
 
 func (s *Service) MoveTicketBack(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64, req moveBackRequest) (queuecmd.Response, error) {
 	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
-		func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error) {
+		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			if t.State != stateWaiting && t.State != stateCalled && t.State != stateServing {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
 			}
@@ -694,7 +693,7 @@ func (s *Service) MoveTicketBack(ctx context.Context, userID uuid.UUID, idem que
 	)
 }
 
-func placeOrderKey(ctx context.Context, q *repo.Queries, t repo.Ticket, target int32) (int64, bool, error) {
+func placeOrderKey(ctx context.Context, q repo.Querier, t repo.Ticket, target int32) (int64, bool, error) {
 	key, ok, err := neighbourOrderKey(ctx, q, t, target)
 	if err != nil || ok {
 		return key, false, err
@@ -715,7 +714,7 @@ func placeOrderKey(ctx context.Context, q *repo.Queries, t repo.Ticket, target i
 	return key, true, nil
 }
 
-func neighbourOrderKey(ctx context.Context, q *repo.Queries, t repo.Ticket, target int32) (int64, bool, error) {
+func neighbourOrderKey(ctx context.Context, q repo.Querier, t repo.Ticket, target int32) (int64, bool, error) {
 	keys, err := q.NeighbourOrderKeys(ctx, repo.NeighbourOrderKeysParams{QueueID: t.QueueID, TicketID: t.ID, Skip: max(target-1, 0)})
 	if err != nil {
 		return 0, false, fmt.Errorf("read neighbour order keys: %w", err)
@@ -738,12 +737,12 @@ type ticketChange struct {
 	Payload map[string]any
 }
 
-type pickTicketFunc func(q *repo.Queries, row repo.Queue) (repo.Ticket, error)
+type pickTicketFunc func(q repo.Querier, row repo.Queue) (repo.Ticket, error)
 
-type changeTicketFunc func(q *repo.Queries, row repo.Queue, t repo.Ticket) (ticketChange, error)
+type changeTicketFunc func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error)
 
 func lockTicket(ctx context.Context, ticketID int64) pickTicketFunc {
-	return func(q *repo.Queries, row repo.Queue) (repo.Ticket, error) {
+	return func(q repo.Querier, row repo.Queue) (repo.Ticket, error) {
 		t, err := q.LockTicketInQueue(ctx, repo.LockTicketInQueueParams{ID: ticketID, QueueID: row.ID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return repo.Ticket{}, errTicketNotFound
@@ -756,7 +755,7 @@ func lockTicket(ctx context.Context, ticketID int64) pickTicketFunc {
 }
 
 func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, pick pickTicketFunc, change changeTicketFunc) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.TicketOperate)
 		if err != nil {
 			return 0, nil, err
@@ -805,7 +804,7 @@ func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queu
 	})
 }
 
-func viewQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID) (repo.Queue, error) {
+func viewQueue(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (repo.Queue, error) {
 	row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: access.QueueView,
@@ -820,7 +819,7 @@ func viewQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 	return row, nil
 }
 
-func showFullPhone(ctx context.Context, q *repo.Queries, row repo.Queue, userID uuid.UUID) (bool, error) {
+func showFullPhone(ctx context.Context, q repo.Querier, row repo.Queue, userID uuid.UUID) (bool, error) {
 	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{
 		Permission: access.TicketViewPhone,
 		QueueID:    row.ID,
@@ -832,7 +831,7 @@ func showFullPhone(ctx context.Context, q *repo.Queries, row repo.Queue, userID 
 	return ok, nil
 }
 
-func positionOf(ctx context.Context, q *repo.Queries, t repo.Ticket) (*int32, error) {
+func positionOf(ctx context.Context, q repo.Querier, t repo.Ticket) (*int32, error) {
 	if t.State != stateWaiting {
 		return nil, nil
 	}
@@ -844,7 +843,7 @@ func positionOf(ctx context.Context, q *repo.Queries, t repo.Ticket) (*int32, er
 	return &position, nil
 }
 
-func memberView(ctx context.Context, q *repo.Queries, row repo.Queue, t repo.Ticket, userID uuid.UUID) (memberTicket, error) {
+func memberView(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket, userID uuid.UUID) (memberTicket, error) {
 	fullPhone, err := showFullPhone(ctx, q, row, userID)
 	if err != nil {
 		return memberTicket{}, err

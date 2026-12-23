@@ -22,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -46,12 +45,12 @@ const (
 )
 
 type Service struct {
-	pool    *pgxpool.Pool
+	store   postgresql.Store
 	planner queue.Planner
 }
 
-func NewService(pool *pgxpool.Pool, planner queue.Planner) *Service {
-	return &Service{pool: pool, planner: planner}
+func NewService(store postgresql.Store, planner queue.Planner) *Service {
+	return &Service{store: store, planner: planner}
 }
 
 type userFilter struct {
@@ -62,7 +61,7 @@ type userFilter struct {
 }
 
 func (s *Service) Allowed(ctx context.Context, userID uuid.UUID) (bool, error) {
-	ok, err := repo.New(s.pool).HasPlatformPermission(ctx, repo.HasPlatformPermissionParams{UserID: userID, Permission: access.InstanceManage})
+	ok, err := s.store.Queries().HasPlatformPermission(ctx, repo.HasPlatformPermissionParams{UserID: userID, Permission: access.InstanceManage})
 	if err != nil {
 		return false, fmt.Errorf("check platform permission: %w", err)
 	}
@@ -74,7 +73,7 @@ func (s *Service) ListUsers(ctx context.Context, f userFilter) (userPage, error)
 	if err != nil {
 		return userPage{}, err
 	}
-	rows, err := repo.New(s.pool).ListUsersForAdmin(ctx, params)
+	rows, err := s.store.Queries().ListUsersForAdmin(ctx, params)
 	if err != nil {
 		return userPage{}, fmt.Errorf("list users: %w", err)
 	}
@@ -139,7 +138,7 @@ func listParams(f userFilter) (repo.ListUsersForAdminParams, error) {
 
 func (s *Service) GetUser(ctx context.Context, id uuid.UUID) (userDetail, error) {
 	var out userDetail
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		var err error
 		out, err = detail(ctx, q, id)
 		return err
@@ -155,7 +154,7 @@ func (s *Service) DisableUser(ctx context.Context, actor, id uuid.UUID, req disa
 	if err != nil {
 		return userDetail{}, err
 	}
-	return s.setStatus(ctx, id, statusDisabled, func(q *repo.Queries, changed bool) error {
+	return s.setStatus(ctx, id, statusDisabled, func(q repo.Querier, changed bool) error {
 		if _, err := q.RevokeUserAuthSessions(ctx, repo.RevokeUserAuthSessionsParams{UserID: id, RevokeReason: text(reasonAccountDisabled)}); err != nil {
 			return fmt.Errorf("revoke sessions: %w", err)
 		}
@@ -167,7 +166,7 @@ func (s *Service) DisableUser(ctx context.Context, actor, id uuid.UUID, req disa
 }
 
 func (s *Service) EnableUser(ctx context.Context, actor, id uuid.UUID) (userDetail, error) {
-	return s.setStatus(ctx, id, statusActive, func(q *repo.Queries, changed bool) error {
+	return s.setStatus(ctx, id, statusActive, func(q repo.Querier, changed bool) error {
 		if !changed {
 			return nil
 		}
@@ -175,9 +174,9 @@ func (s *Service) EnableUser(ctx context.Context, actor, id uuid.UUID) (userDeta
 	})
 }
 
-func (s *Service) setStatus(ctx context.Context, id uuid.UUID, status string, after func(q *repo.Queries, changed bool) error) (userDetail, error) {
+func (s *Service) setStatus(ctx context.Context, id uuid.UUID, status string, after func(q repo.Querier, changed bool) error) (userDetail, error) {
 	var out userDetail
-	err := postgresql.WithTx(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InTx(ctx, func(q repo.Querier) error {
 		changed, err := q.SetUserStatus(ctx, repo.SetUserStatusParams{ID: id, Status: status})
 		if err != nil {
 			return fmt.Errorf("set user status: %w", err)
@@ -192,7 +191,7 @@ func (s *Service) setStatus(ctx context.Context, id uuid.UUID, status string, af
 }
 
 func (s *Service) CloseQueue(ctx context.Context, actor uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(actor), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(actor), idem, func(q repo.Querier) (int, any, error) {
 		row, err := q.LockQueueWithPlatformPermission(ctx, repo.LockQueueWithPlatformPermissionParams{
 			QueueID:    queueID,
 			UserID:     actor,
@@ -237,7 +236,7 @@ func (s *Service) CloseQueue(ctx context.Context, actor uuid.UUID, idem queuecmd
 }
 
 func (s *Service) Limits(ctx context.Context) (limits, error) {
-	row, err := repo.New(s.pool).GetInstanceLimits(ctx)
+	row, err := s.store.Queries().GetInstanceLimits(ctx)
 	if err != nil {
 		return limits{}, fmt.Errorf("get limits: %w", err)
 	}
@@ -249,7 +248,7 @@ func (s *Service) UpdateLimits(ctx context.Context, actor uuid.UUID, req updateL
 		return limits{}, err
 	}
 	var out limits
-	err := postgresql.WithTx(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InTx(ctx, func(q repo.Querier) error {
 		row, err := q.LockInstanceLimits(ctx)
 		if err != nil {
 			return fmt.Errorf("lock limits: %w", err)
@@ -317,20 +316,20 @@ func checkLimits(req updateLimitsRequest) error {
 }
 
 func (s *Service) GrantAdmin(ctx context.Context, email string) (bool, error) {
-	return s.changeAdmin(ctx, email, actionAdminGranted, func(q *repo.Queries, id uuid.UUID) (int64, error) {
+	return s.changeAdmin(ctx, email, actionAdminGranted, func(q repo.Querier, id uuid.UUID) (int64, error) {
 		return q.GrantPlatformRole(ctx, repo.GrantPlatformRoleParams{UserID: id, Role: roleAdmin})
 	})
 }
 
 func (s *Service) RevokeAdmin(ctx context.Context, email string) (bool, error) {
-	return s.changeAdmin(ctx, email, actionAdminRevoked, func(q *repo.Queries, id uuid.UUID) (int64, error) {
+	return s.changeAdmin(ctx, email, actionAdminRevoked, func(q repo.Querier, id uuid.UUID) (int64, error) {
 		return q.RevokePlatformRole(ctx, repo.RevokePlatformRoleParams{UserID: id, Role: roleAdmin})
 	})
 }
 
-func (s *Service) changeAdmin(ctx context.Context, email, action string, change func(q *repo.Queries, id uuid.UUID) (int64, error)) (bool, error) {
+func (s *Service) changeAdmin(ctx context.Context, email, action string, change func(q repo.Querier, id uuid.UUID) (int64, error)) (bool, error) {
 	var changed bool
-	err := postgresql.WithTx(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InTx(ctx, func(q repo.Querier) error {
 		u, err := q.GetUserByEmail(ctx, strings.TrimSpace(email))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoSuchUser
@@ -350,7 +349,7 @@ func (s *Service) changeAdmin(ctx context.Context, email, action string, change 
 	return changed, err
 }
 
-func detail(ctx context.Context, q *repo.Queries, id uuid.UUID) (userDetail, error) {
+func detail(ctx context.Context, q repo.Querier, id uuid.UUID) (userDetail, error) {
 	u, err := q.GetUserByID(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return userDetail{}, errUserNotFound
@@ -401,7 +400,7 @@ func detail(ctx context.Context, q *repo.Queries, id uuid.UUID) (userDetail, err
 	return out, nil
 }
 
-func record(ctx context.Context, q *repo.Queries, action repo.InsertAdminActionParams) error {
+func record(ctx context.Context, q repo.Querier, action repo.InsertAdminActionParams) error {
 	if err := q.InsertAdminAction(ctx, action); err != nil {
 		return fmt.Errorf("record admin action: %w", err)
 	}

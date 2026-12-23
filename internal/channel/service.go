@@ -12,21 +12,20 @@ import (
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Service struct {
-	pool    *pgxpool.Pool
+	store   postgresql.Store
 	webPush bool
 }
 
-func NewService(pool *pgxpool.Pool, webPushAvailable bool) *Service {
-	return &Service{pool: pool, webPush: webPushAvailable}
+func NewService(store postgresql.Store, webPushAvailable bool) *Service {
+	return &Service{store: store, webPush: webPushAvailable}
 }
 
 func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (channelList, error) {
 	var list channelList
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		_, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 			UserID:     userID,
 			Permission: access.QueueView,
@@ -59,7 +58,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (ch
 }
 
 func (s *Service) SetWebPush(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, enabled bool) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueManageChannels)
 		if err != nil {
 			return 0, nil, err

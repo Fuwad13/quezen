@@ -9,7 +9,6 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/counter"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queue"
@@ -88,7 +87,7 @@ type dashboardBase struct {
 
 func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64) (dashboard, error) {
 	var view dashboard
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := viewQueue(ctx, q, queueID, userID)
 		if err != nil {
 			return err
@@ -115,7 +114,7 @@ func (s *Service) Dashboard(ctx context.Context, userID uuid.UUID, queueID int64
 	return view, err
 }
 
-func (s *Service) dashboardBase(ctx context.Context, q *repo.Queries, row repo.Queue) (dashboardBase, error) {
+func (s *Service) dashboardBase(ctx context.Context, q repo.Querier, row repo.Queue) (dashboardBase, error) {
 	now := s.now()
 	since, err := startOfDay(now, row.TimeZone)
 	if err != nil {

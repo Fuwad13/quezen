@@ -35,7 +35,7 @@ func parseDay(date string, today time.Time) (time.Time, error) {
 
 func (s *Service) Day(ctx context.Context, userID uuid.UUID, queueID int64, date string) (dayDetail, error) {
 	var out dayDetail
-	err := s.withQueue(ctx, userID, queueID, func(q *repo.Queries, row repo.Queue) error {
+	err := s.withQueue(ctx, userID, queueID, func(q repo.Querier, row repo.Queue) error {
 		loc, err := time.LoadLocation(row.TimeZone)
 		if err != nil {
 			return fmt.Errorf("load time zone: %w", err)
@@ -84,7 +84,7 @@ func (s *Service) Day(ctx context.Context, userID uuid.UUID, queueID int64, date
 	return out, err
 }
 
-func usualDays(ctx context.Context, q *repo.Queries, row repo.Queue, day time.Time, loc *time.Location) ([]pgtype.Date, error) {
+func usualDays(ctx context.Context, q repo.Querier, row repo.Queue, day time.Time, loc *time.Location) ([]pgtype.Date, error) {
 	rng := newRange(day.AddDate(0, 0, -7*usualWeeks), day.AddDate(0, 0, -7), loc)
 	joins, err := q.HistoryJoins(ctx, repo.HistoryJoinsParams{TimeZone: row.TimeZone, QueueID: row.ID, FromAt: rng.fromAt, ToAt: rng.toAt})
 	if err != nil {

@@ -18,11 +18,13 @@ internal/<feature>/      one package per feature: auth, queue, ...
 internal/httpx/          middleware, JSON and problem responses, request decoding, allowed origins
 internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
-internal/db/postgresql/  pool, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
+internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
 docs/                    generated Swagger spec
 ```
 
-A feature package has `dto.go` (request and response types), `errors.go`, `service.go` (logic and SQL calls) and `handler.go` (annotated handlers and a `Routes(r chi.Router)` method). `cmd/api/main.go` builds the service and handler; `mount()` in `cmd/api/api.go` mounts `Routes` inside the request-timeout group. Routes for signed-in users sit behind `auth.Handler.RequireUser`, and the handler reads the user with `auth.PrincipalFromContext`. The join route, open to guests and signed-in users, sits behind `auth.Handler.OptionalUser`.
+A feature package has `dto.go` (request and response types), `errors.go`, `service.go` (logic and query calls) and `handler.go` (annotated handlers and a `Routes(r chi.Router)` method). `cmd/api/main.go` builds the service and handler; `mount()` in `cmd/api/api.go` mounts `Routes` inside the request-timeout group. Routes for signed-in users sit behind `auth.Handler.RequireUser`, and the handler reads the user with `auth.PrincipalFromContext`. The join route, open to guests and signed-in users, sits behind `auth.Handler.OptionalUser`.
+
+Services take a `postgresql.Store`, never the pool: `Queries()` for single reads, `InTx` for writes, `InSnapshot` for reads that must agree with each other, and `queuecmd.Run` for queue commands. Helpers take a `repo.Querier`. A cache wraps `Store` and overrides reads on `Queries()` only; `InTx` and `InSnapshot` always go to Postgres, and permission checks are never cached. `internal/auth` declares its own narrower store so its tests can use a fake.
 
 ## The API docs are the frontend's contract
 

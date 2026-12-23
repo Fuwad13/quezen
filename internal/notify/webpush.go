@@ -25,8 +25,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/config"
-	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 )
 
 const (
@@ -63,15 +62,15 @@ type pushPayload struct {
 }
 
 type WebPush struct {
-	pool      *pgxpool.Pool
+	store     postgresql.Store
 	key       *ecdsa.PrivateKey
 	publicKey string
 	subject   string
 	client    *http.Client
 }
 
-func NewWebPush(pool *pgxpool.Pool, vapid config.VAPIDConfig, client *http.Client) *WebPush {
-	return &WebPush{pool: pool, key: vapid.PrivateKey, publicKey: vapid.PublicKey, subject: vapid.Subject, client: client}
+func NewWebPush(store postgresql.Store, vapid config.VAPIDConfig, client *http.Client) *WebPush {
+	return &WebPush{store: store, key: vapid.PrivateKey, publicKey: vapid.PublicKey, subject: vapid.Subject, client: client}
 }
 
 func NewPushClient() *http.Client {
@@ -113,7 +112,7 @@ func (p *WebPush) Name() string {
 }
 
 func (p *WebPush) Send(ctx context.Context, d Delivery) (Result, error) {
-	q := repo.New(p.pool)
+	q := p.store.Queries()
 	subs, err := q.ListTicketPushSubscriptions(ctx, d.TicketID)
 	if err != nil {
 		return Result{}, fmt.Errorf("list push subscriptions: %w", err)

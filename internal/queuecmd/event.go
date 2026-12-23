@@ -34,7 +34,7 @@ type Event struct {
 	Payload  any
 }
 
-func InsertEvent(ctx context.Context, q *repo.Queries, queueID, version int64, e Event) error {
+func InsertEvent(ctx context.Context, q repo.Querier, queueID, version int64, e Event) error {
 	if e.Actor.kind == "" {
 		return fmt.Errorf("insert queue event %s: no actor", e.Type)
 	}

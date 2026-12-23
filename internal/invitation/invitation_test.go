@@ -14,6 +14,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -56,9 +57,9 @@ func newEnv(t *testing.T) *env {
 	}
 	validate := httpx.NewValidator()
 	logger := zap.NewNop().Sugar()
-	queues := queue.NewHandler(queue.NewService(pool, "https://app.example.test"), requireUser, validate, logger)
-	members := member.NewHandler(member.NewService(pool), requireUser, validate, logger)
-	invitations := NewHandler(NewService(pool), requireUser, validate, logger)
+	queues := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), "https://app.example.test"), requireUser, validate, logger)
+	members := member.NewHandler(member.NewService(postgresql.NewStore(pool)), requireUser, validate, logger)
+	invitations := NewHandler(NewService(postgresql.NewStore(pool)), requireUser, validate, logger)
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		queues.Routes(r)

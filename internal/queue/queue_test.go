@@ -15,6 +15,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -51,7 +52,7 @@ func newEnv(t *testing.T) *env {
 			next.ServeHTTP(w, r.WithContext(auth.ContextWithPrincipal(r.Context(), p)))
 		})
 	}
-	h := NewHandler(NewService(pool, testAppURL+"/"), requireUser, httpx.NewValidator(), zap.NewNop().Sugar())
+	h := NewHandler(NewService(postgresql.NewStore(pool), testAppURL+"/"), requireUser, httpx.NewValidator(), zap.NewNop().Sugar())
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
 	return &env{t: t, pool: pool, router: r}

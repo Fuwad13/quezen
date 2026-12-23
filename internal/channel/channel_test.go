@@ -12,6 +12,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -49,8 +50,8 @@ func newEnv(t *testing.T, webPush bool) *env {
 	}
 	validate := httpx.NewValidator()
 	logger := zap.NewNop().Sugar()
-	queues := queue.NewHandler(queue.NewService(pool, "https://app.example.test"), requireUser, validate, logger)
-	channels := NewHandler(NewService(pool, webPush), requireUser, validate, logger)
+	queues := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), "https://app.example.test"), requireUser, validate, logger)
+	channels := NewHandler(NewService(postgresql.NewStore(pool), webPush), requireUser, validate, logger)
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		queues.Routes(r)

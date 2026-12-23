@@ -16,7 +16,7 @@ func (s *Service) WithWebPush(available bool) *Service {
 	return s
 }
 
-func (s *Service) queueChannels(ctx context.Context, q *repo.Queries, row repo.Queue) (channels, error) {
+func (s *Service) queueChannels(ctx context.Context, q repo.Querier, row repo.Queue) (channels, error) {
 	if !s.webPush {
 		return channelsOf(false, false), nil
 	}

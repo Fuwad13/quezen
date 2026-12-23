@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -21,7 +22,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -40,13 +40,13 @@ const (
 )
 
 type Service struct {
-	pool    *pgxpool.Pool
+	store   postgresql.Store
 	appURL  string
 	planner Planner
 }
 
-func NewService(pool *pgxpool.Pool, appURL string) *Service {
-	return &Service{pool: pool, appURL: strings.TrimRight(appURL, "/"), planner: noPlanner{}}
+func NewService(store postgresql.Store, appURL string) *Service {
+	return &Service{store: store, appURL: strings.TrimRight(appURL, "/"), planner: noPlanner{}}
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, req createQueueRequest) (queuecmd.Response, error) {
@@ -55,7 +55,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		return queuecmd.Response{}, err
 	}
 	for attempt := 1; ; attempt++ {
-		resp, err := queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+		resp, err := queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 			return s.create(ctx, q, userID, in)
 		})
 		if queuecmd.IsUniqueViolation(err, slugUniqueConstraint) && attempt < slugAttempts {
@@ -65,7 +65,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	}
 }
 
-func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID, in createInput) (int, any, error) {
+func (s *Service) create(ctx context.Context, q repo.Querier, userID uuid.UUID, in createInput) (int, any, error) {
 	if _, err := q.LockUserForUpdate(ctx, userID); err != nil {
 		return 0, nil, fmt.Errorf("lock user: %w", err)
 	}
@@ -115,7 +115,7 @@ func (s *Service) create(ctx context.Context, q *repo.Queries, userID uuid.UUID,
 }
 
 func (s *Service) Get(ctx context.Context, userID uuid.UUID, queueID int64) (View, error) {
-	q := repo.New(s.pool)
+	q := s.store.Queries()
 	row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: access.QueueView,
@@ -149,7 +149,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, limit int, cursor 
 		}
 		params.BeforeID = pgtype.Int8{Int64: before, Valid: true}
 	}
-	rows, err := repo.New(s.pool).ListMyQueues(ctx, params)
+	rows, err := s.store.Queries().ListMyQueues(ctx, params)
 	if err != nil {
 		return queueSummaryPage{}, fmt.Errorf("list queues: %w", err)
 	}
@@ -178,7 +178,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		return queuecmd.Response{}, err
 	}
 	if !changesSettings(req) {
-		return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+		return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 			row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueUpdate)
 			if err != nil {
 				return 0, nil, err
@@ -194,7 +194,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 			return http.StatusOK, view, nil
 		})
 	}
-	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
 		if err := checkCap(ctx, q, row, req.Cap); err != nil {
 			return repo.Queue{}, "", nil, err
 		}
@@ -219,7 +219,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	})
 }
 
-func (s *Service) setCounterCount(ctx context.Context, q *repo.Queries, userID uuid.UUID, queueID int64, to int32) (int32, error) {
+func (s *Service) setCounterCount(ctx context.Context, q repo.Querier, userID uuid.UUID, queueID int64, to int32) (int32, error) {
 	if err := queuecmd.Require(ctx, q, queueID, userID, access.CounterManage); err != nil {
 		return 0, err
 	}
@@ -264,7 +264,7 @@ func (s *Service) Reopen(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, mode string) (queuecmd.Response, error) {
-	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
 		if row.State != access.QueueOpen && row.State != access.QueuePaused {
 			return repo.Queue{}, "", nil, queuecmd.InvalidTransition(row.State)
 		}
@@ -285,7 +285,7 @@ func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem queuecmd.Ide
 }
 
 func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueDelete)
 		if err != nil {
 			return 0, nil, err
@@ -309,7 +309,7 @@ func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, from []access.QueueState, to access.QueueState, event string) (queuecmd.Response, error) {
-	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q *repo.Queries, row repo.Queue) (repo.Queue, string, any, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
 		allowed := false
 		for _, state := range from {
 			allowed = allowed || row.State == state
@@ -325,10 +325,10 @@ func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem queuecm
 	})
 }
 
-type commandFunc func(q *repo.Queries, row repo.Queue) (updated repo.Queue, event string, payload any, err error)
+type commandFunc func(q repo.Querier, row repo.Queue) (updated repo.Queue, event string, payload any, err error)
 
 func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, permission access.Permission, fn commandFunc) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, permission)
 		if err != nil {
 			return 0, nil, err
@@ -355,11 +355,11 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 	})
 }
 
-func (s *Service) view(ctx context.Context, q *repo.Queries, row repo.Queue, role access.QueueRole) (View, error) {
+func (s *Service) view(ctx context.Context, q repo.Querier, row repo.Queue, role access.QueueRole) (View, error) {
 	return NewView(ctx, q, s.appURL, row, role)
 }
 
-func NewView(ctx context.Context, q *repo.Queries, appURL string, row repo.Queue, role access.QueueRole) (View, error) {
+func NewView(ctx context.Context, q repo.Querier, appURL string, row repo.Queue, role access.QueueRole) (View, error) {
 	perms, err := q.ListRolePermissions(ctx, role)
 	if err != nil {
 		return View{}, fmt.Errorf("list permissions: %w", err)
@@ -450,7 +450,7 @@ func normalizeCreate(req createQueueRequest) (createInput, error) {
 	return createInput{params: in, counters: counters}, nil
 }
 
-func checkCap(ctx context.Context, q *repo.Queries, row repo.Queue, wanted Field[int32]) error {
+func checkCap(ctx context.Context, q repo.Querier, row repo.Queue, wanted Field[int32]) error {
 	if !wanted.Set || wanted.Null || (row.Cap.Valid && row.Cap.Int32 == wanted.Value) {
 		return nil
 	}
