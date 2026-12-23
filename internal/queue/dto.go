@@ -71,6 +71,7 @@ type createQueueRequest struct {
 	NumberFormat       *numberFormatInput `json:"number_format,omitempty"`
 	CounterCount       *int32             `json:"counter_count,omitempty" validate:"omitempty,min=1,max=5" minimum:"1" maximum:"5" default:"1"`
 	PublicNames        *string            `json:"public_names,omitempty" validate:"omitempty,oneof=none first_name" enums:"none,first_name" default:"none"`
+	PhoneCountry       *string            `json:"phone_country,omitempty" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueCreate
 
 type updateQueueRequest struct {
@@ -84,6 +85,7 @@ type updateQueueRequest struct {
 	NumberFormat       numberFormatInput `json:"number_format,omitempty"`
 	CounterCount       Field[int32]      `json:"counter_count,omitempty" swaggertype:"integer" minimum:"1" maximum:"5"`
 	PublicNames        Field[string]     `json:"public_names,omitempty" swaggertype:"string" enums:"none,first_name"`
+	PhoneCountry       Field[string]     `json:"phone_country,omitempty" swaggertype:"string" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueUpdate
 
 type closeQueueRequest struct {
@@ -110,6 +112,7 @@ type View struct {
 	NumberFormat       ticketfmt.Format  `json:"number_format"`
 	CounterCount       int32             `json:"counter_count" minimum:"1" maximum:"5"`
 	PublicNames        string            `json:"public_names" enums:"none,first_name"`
+	PhoneCountry       *string           `json:"phone_country" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
 	NextNumber         int32             `json:"next_number" minimum:"1"`
 	Version            int64             `json:"version" minimum:"1"`
