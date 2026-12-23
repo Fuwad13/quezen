@@ -36,10 +36,25 @@ INSERT INTO
         number_digits,
         public_names,
         version,
-        created_by
+        created_by,
+        phone_country
     )
 VALUES
-    ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 1, $11)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        1,
+        $11,
+        $12
+    )
 RETURNING
     *;
 
@@ -143,6 +158,7 @@ SET
     number_prefix = $8,
     number_digits = $9,
     public_names = $10,
+    phone_country = $11,
     version = version + 1,
     updated_at = now()
 WHERE

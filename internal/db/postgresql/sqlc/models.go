@@ -160,6 +160,7 @@ type Queue struct {
 	NumberPrefix       string            `json:"number_prefix"`
 	NumberDigits       int16             `json:"number_digits"`
 	PublicNames        string            `json:"public_names"`
+	PhoneCountry       pgtype.Text       `json:"phone_country"`
 }
 
 type QueueEvent struct {

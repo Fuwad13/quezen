@@ -19,6 +19,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
+	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -393,8 +394,13 @@ func NewView(ctx context.Context, q repo.Querier, appURL string, row repo.Queue,
 	if row.Cap.Valid {
 		v.Cap = &row.Cap.Int32
 	}
+	if row.PhoneCountry.Valid {
+		v.PhoneCountry = &row.PhoneCountry.String
+	}
 	return v, nil
 }
+
+var countries = validator.New()
 
 type createInput struct {
 	params   repo.CreateQueueParams
@@ -439,6 +445,13 @@ func normalizeCreate(req createQueueRequest) (createInput, error) {
 			fields = append(fields, timeZoneError())
 		}
 		in.TimeZone = *req.TimeZone
+	}
+	if req.PhoneCountry != nil {
+		country, ok := cleanCountry(*req.PhoneCountry)
+		if !ok {
+			fields = append(fields, phoneCountryError())
+		}
+		in.PhoneCountry = pgtype.Text{String: country, Valid: true}
 	}
 	if req.NumberFormat != nil {
 		fields = append(fields, checkNumberFormat(*req.NumberFormat)...)
@@ -493,6 +506,9 @@ func checkPatch(req updateQueueRequest) error {
 	if req.Cap.Set {
 		set++
 	}
+	if req.PhoneCountry.Set {
+		set++
+	}
 	if set == 0 {
 		return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "", Code: "no_fields", Message: "send at least one field to change"})
 	}
@@ -522,6 +538,11 @@ func checkPatch(req updateQueueRequest) error {
 	}
 	if req.TimeZone.Set && !req.TimeZone.Null && !validTimeZone(req.TimeZone.Value) {
 		fields = append(fields, timeZoneError())
+	}
+	if req.PhoneCountry.Set && !req.PhoneCountry.Null {
+		if _, ok := cleanCountry(req.PhoneCountry.Value); !ok {
+			fields = append(fields, phoneCountryError())
+		}
 	}
 	if req.NumberFormat.set && !req.NumberFormat.null {
 		fields = append(fields, checkNumberFormat(req.NumberFormat)...)
@@ -574,7 +595,7 @@ func alphanumeric(s string) bool {
 }
 
 func changesSettings(req updateQueueRequest) bool {
-	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set || req.CounterCount.Set || req.PublicNames.Set
+	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set || req.CounterCount.Set || req.PublicNames.Set || req.PhoneCountry.Set
 }
 
 func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSettingsParams, []string) {
@@ -589,6 +610,7 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		NumberPrefix:       row.NumberPrefix,
 		NumberDigits:       row.NumberDigits,
 		PublicNames:        row.PublicNames,
+		PhoneCountry:       row.PhoneCountry,
 	}
 	changed := []string{}
 	if req.Name.Set {
@@ -629,6 +651,14 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		p.PublicNames = req.PublicNames.Value
 		changed = append(changed, "public_names")
 	}
+	if req.PhoneCountry.Set {
+		p.PhoneCountry = pgtype.Text{}
+		if !req.PhoneCountry.Null {
+			country, _ := cleanCountry(req.PhoneCountry.Value)
+			p.PhoneCountry = pgtype.Text{String: country, Valid: true}
+		}
+		changed = append(changed, "phone_country")
+	}
 	return p, changed
 }
 
@@ -652,6 +682,15 @@ func validTimeZone(tz string) bool {
 
 func timeZoneError() httpx.FieldError {
 	return httpx.FieldError{Pointer: "/time_zone", Code: "invalid_format", Message: "must be an IANA time zone such as Asia/Dhaka"}
+}
+
+func cleanCountry(code string) (string, bool) {
+	code = strings.ToUpper(code)
+	return code, countries.Var(code, "len=2,iso3166_1_alpha2") == nil
+}
+
+func phoneCountryError() httpx.FieldError {
+	return httpx.FieldError{Pointer: "/phone_country", Code: "invalid_format", Message: "must be a two-letter country code such as BD"}
 }
 
 func newSlug() (string, error) {

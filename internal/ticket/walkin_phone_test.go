@@ -173,3 +173,25 @@ func TestWalkInPhoneStaysPrivate(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuePhoneCountryReachesTheDashboardOnly(t *testing.T) {
+	e := newMemberEnv(t)
+	if got := e.dashboard(e.staff).Queue.PhoneCountry; got != nil {
+		t.Fatalf("phone_country before it is set = %q", *got)
+	}
+	version := e.version()
+	if res := e.req(e.host, http.MethodPatch, fmt.Sprintf("/queues/%d", e.q.ID), uuid.NewString(), map[string]any{"phone_country": "bd"}); res.status != http.StatusOK {
+		t.Fatalf("patch status = %d, body %s", res.status, res.body)
+	}
+	d := e.dashboard(e.staff)
+	if d.Queue.PhoneCountry == nil || *d.Queue.PhoneCountry != "BD" || d.Version != version+1 {
+		t.Fatalf("dashboard version %d queue %+v", d.Version, d.Queue)
+	}
+	wantPhone(t, "foreign number", e.addedWithPhone("+44 7911 123456").Ticket.Phone, "+447911123456")
+	e.wantProblem(e.walkIn(e.staff, e.q.ID, uuid.NewString(), map[string]any{"display_name": "Karim", "phone": "01712345678"}), http.StatusUnprocessableEntity, "validation_failed")
+	for _, path := range []string{"/public/queues/" + e.q.Slug, "/tickets/" + e.joined(e.q.Slug, "Ana").Token} {
+		if res := e.as(uuid.Nil, http.MethodGet, path, ""); res.status != http.StatusOK || strings.Contains(string(res.body), "phone_country") {
+			t.Errorf("%s = %d, body %s", path, res.status, res.body)
+		}
+	}
+}
