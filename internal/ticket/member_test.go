@@ -46,6 +46,22 @@ func newMemberEnv(t *testing.T) *memberEnv {
 
 func newMemberEnvWith(t *testing.T, webPush bool) *memberEnv {
 	t.Helper()
+	e := newOffCounterEnv(t, webPush)
+	e.seat(e.q.ID, e.host, e.manager, e.staff)
+	return e
+}
+
+func (e *env) seat(queueID int64, users ...uuid.UUID) {
+	e.t.Helper()
+	for _, user := range users {
+		if _, err := e.pool.Exec(e.t.Context(), `INSERT INTO counter_member (queue_id, user_id, counter_id) SELECT queue_id, $2, id FROM counter WHERE queue_id = $1 AND position = 1 AND removed_at IS NULL`, queueID, user); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+func newOffCounterEnv(t *testing.T, webPush bool) *memberEnv {
+	t.Helper()
 	pool := pgtest.New(t)
 	logger := zap.NewNop().Sugar()
 	requireUser := func(next http.Handler) http.Handler {

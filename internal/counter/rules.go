@@ -11,92 +11,93 @@ import (
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type standing struct {
-	anyCounter bool
-	mine       int64
-	onCounter  bool
-	active     int32
-	open       int32
-}
-
-func standingOf(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (standing, error) {
-	var st standing
-	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{QueueID: queueID, UserID: userID, Permission: access.TicketAnyCounter})
+func memberCounter(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (*int64, error) {
+	id, err := q.GetMemberCounter(ctx, repo.GetMemberCounterParams{QueueID: queueID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		return st, fmt.Errorf("check permission: %w", err)
+		return nil, fmt.Errorf("get member counter: %w", err)
 	}
-	st.anyCounter = ok
-	st.mine, err = q.GetMemberCounter(ctx, repo.GetMemberCounterParams{QueueID: queueID, UserID: userID})
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return st, fmt.Errorf("get member counter: %w", err)
-	default:
-		st.onCounter = true
-	}
-	counts, err := q.CountCounters(ctx, queueID)
-	if err != nil {
-		return st, fmt.Errorf("count counters: %w", err)
-	}
-	st.active, st.open = counts.Active, counts.Open
-	return st, nil
-}
-
-func (st standing) mayActAt(counterID int64) bool {
-	return st.anyCounter || st.onCounter && st.mine == counterID || !st.onCounter && st.active == 1
+	return &id, nil
 }
 
 func CheckAt(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, counterID int64) error {
-	st, err := standingOf(ctx, q, queueID, userID)
+	mine, err := memberCounter(ctx, q, queueID, userID)
 	if err != nil {
 		return err
 	}
-	if !st.mayActAt(counterID) {
-		return queuecmd.Forbidden(access.TicketAnyCounter)
+	if mine == nil || *mine != counterID {
+		return errNotAtCounter
 	}
 	return nil
 }
 
-func ForCall(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, requested *int64) (repo.Counter, error) {
-	st, err := standingOf(ctx, q, queueID, userID)
-	if err != nil {
-		return repo.Counter{}, err
+func checkMaySetState(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, counterID int64) error {
+	err := CheckAt(ctx, q, queueID, userID, counterID)
+	if errors.Is(err, errNotAtCounter) {
+		return queuecmd.Require(ctx, q, queueID, userID, access.TicketAnyCounter)
 	}
-	var c repo.Counter
-	switch {
-	case requested != nil:
-		c, err = q.GetCounter(ctx, repo.GetCounterParams{ID: *requested, QueueID: queueID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return repo.Counter{}, errUnknownCounter()
+	return err
+}
+
+func ForCall(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, requested *int64) (repo.Counter, error) {
+	target := requested
+	if target == nil {
+		mine, err := memberCounter(ctx, q, queueID, userID)
+		if err != nil {
+			return repo.Counter{}, err
 		}
-	case st.onCounter:
-		c, err = q.GetCounter(ctx, repo.GetCounterParams{ID: st.mine, QueueID: queueID})
-	case st.active == 1:
-		var all []repo.Counter
-		all, err = q.ListCounters(ctx, queueID)
-		if err == nil && len(all) != 1 {
-			err = fmt.Errorf("expected one counter, found %d", len(all))
+		if mine == nil {
+			return repo.Counter{}, errNotAtCounter
 		}
-		if err == nil {
-			c = all[0]
-		}
-	case st.anyCounter:
-		return repo.Counter{}, errChooseCounter()
-	default:
-		return repo.Counter{}, queuecmd.Forbidden(access.TicketAnyCounter)
+		target = mine
+	}
+	c, err := q.GetCounter(ctx, repo.GetCounterParams{ID: *target, QueueID: queueID})
+	if errors.Is(err, pgx.ErrNoRows) && requested != nil {
+		return repo.Counter{}, errUnknownCounter()
 	}
 	if err != nil {
 		return repo.Counter{}, fmt.Errorf("get counter: %w", err)
 	}
-	if !st.mayActAt(c.ID) {
-		return repo.Counter{}, queuecmd.Forbidden(access.TicketAnyCounter)
+	if requested != nil {
+		if err := CheckAt(ctx, q, queueID, userID, c.ID); err != nil {
+			return repo.Counter{}, err
+		}
 	}
 	if c.State == StateClosed {
 		return repo.Counter{}, ErrClosed
 	}
 	return c, nil
+}
+
+func CheckMayLeave(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) error {
+	mine, err := memberCounter(ctx, q, queueID, userID)
+	if err != nil || mine == nil {
+		return err
+	}
+	members, err := q.CountCounterMembers(ctx, *mine)
+	if err != nil {
+		return fmt.Errorf("count counter members: %w", err)
+	}
+	if members > 1 {
+		return nil
+	}
+	return checkFinished(ctx, q, *mine, errLastAtCounter)
+}
+
+func checkFinished(ctx context.Context, q repo.Querier, counterID int64, refusal error) error {
+	unfinished, err := q.CounterHasUnfinishedTicket(ctx, pgtype.Int8{Int64: counterID, Valid: true})
+	if err != nil {
+		return fmt.Errorf("check unfinished tickets: %w", err)
+	}
+	if unfinished {
+		return refusal
+	}
+	return nil
 }
 
 func Load(ctx context.Context, q repo.Querier, queueID int64) ([]Counter, error) {

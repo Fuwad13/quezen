@@ -222,15 +222,15 @@ func TestHistoryRangeFiltersAndPaging(t *testing.T) {
 	e := newMemberEnv(t)
 	e.exec(`UPDATE queue SET time_zone = 'Asia/Dhaka' WHERE id = $1`, e.q.ID)
 	e.withCounters(2)
-	second := e.counterID(2)
+	second := e.onCounter(e.manager, 2)
 	ids := e.ids(5)
 	for i, id := range ids {
+		worker := e.host
 		if i < 2 {
-			e.called(e.callTo(e.host, second))
-		} else {
-			e.called(e.callTo(e.host, e.counterID(1)))
+			worker = e.manager
 		}
-		e.done(e.act(e.host, actServe, id, nil))
+		e.called(e.callNext(worker))
+		e.done(e.act(worker, actServe, id, nil))
 		e.setTimes(id, at("08:00:00"), ptrTime(at("08:30:00")), nil, ptrTime(at(fmt.Sprintf("1%d:00:00", i))))
 	}
 	e.exec(`UPDATE ticket SET ended_at = $2 WHERE id = $1`, ids[4], at("19:00:00"))
@@ -370,7 +370,7 @@ func TestHistoryTimeline(t *testing.T) {
 func TestHistorySummary(t *testing.T) {
 	e := newMemberEnv(t)
 	e.withCounters(2)
-	first, second := e.counterID(1), e.counterID(2)
+	first, second := e.counterID(1), e.onCounter(e.manager, 2)
 	tokens := e.waiting(6)
 	ids := make([]int64, len(tokens))
 	for i, tok := range tokens {
@@ -379,9 +379,9 @@ func TestHistorySummary(t *testing.T) {
 	e.called(e.callTo(e.host, first))
 	e.done(e.act(e.host, actServe, ids[0], nil))
 	e.setTimes(ids[0], at("09:00:00"), ptrTime(at("09:10:00")), nil, ptrTime(at("09:20:00")))
-	e.called(e.callTo(e.host, second))
-	e.done(e.act(e.host, "start-serving", ids[1], nil))
-	e.done(e.act(e.host, actServe, ids[1], nil))
+	e.called(e.callTo(e.manager, second))
+	e.done(e.act(e.manager, "start-serving", ids[1], nil))
+	e.done(e.act(e.manager, actServe, ids[1], nil))
 	e.setTimes(ids[1], at("09:00:00"), ptrTime(at("09:05:00")), ptrTime(at("09:10:00")), ptrTime(at("09:12:00")))
 	e.called(e.callTo(e.host, first))
 	e.done(e.act(e.host, actSkip, ids[2], nil))

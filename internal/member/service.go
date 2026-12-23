@@ -160,6 +160,9 @@ func (s *Service) Remove(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		if m.Role == access.RoleHost {
 			return 0, nil, errHostLocked
 		}
+		if err := counter.CheckMayLeave(ctx, q, row.ID, target); err != nil {
+			return 0, nil, err
+		}
 		n, err := q.DeleteQueueMember(ctx, repo.DeleteQueueMemberParams{QueueID: row.ID, UserID: target})
 		if err != nil {
 			return 0, nil, fmt.Errorf("delete member: %w", err)

@@ -131,6 +131,7 @@ func TestDashboardStreamMatchesGetPerCaller(t *testing.T) {
 	row := s.hostedQueue()
 	staff := s.user("Staff")
 	s.addMember(row.ID, staff, "staff")
+	s.seat(row.ID, staff.ID)
 	ana := s.joined(row.Slug, "Ana").Token
 	if _, err := s.pool.Exec(context.Background(), `UPDATE ticket SET phone = '+8801712345678', link_token_hash = $2 WHERE token_hash = $1`, hashToken(ana), hashToken("link")); err != nil {
 		t.Fatal(err)

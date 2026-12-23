@@ -167,3 +167,23 @@ SELECT
             AND state = 'serving'
             AND id <> $2
     );
+
+-- name: CounterHasUnfinishedTicket :one
+SELECT
+    EXISTS (
+        SELECT
+            1
+        FROM
+            ticket
+        WHERE
+            counter_id = $1
+            AND state IN ('called', 'serving')
+    );
+
+-- name: CountCounterMembers :one
+SELECT
+    count(*)::integer
+FROM
+    counter_member
+WHERE
+    counter_id = $1;

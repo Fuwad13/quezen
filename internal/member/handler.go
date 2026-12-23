@@ -63,7 +63,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Change a member's role or counter
-// @Description	JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{"pointer": "", "code": "no_fields"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. Tickets at a counter stay when its member leaves it.
+// @Description	JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{"pointer": "", "code": "no_fields"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. The last member on a counter with a `called` or `serving` ticket cannot be moved or taken off it: 409 `counter_busy` and nothing changes, the role included, until those people are served, skipped, removed or moved back, or another member joins.
 // @Description	A change raises the queue's version by one and writes one event: `member_role_changed` when the role changes (with the counter change in its payload), else `counter_member_assigned`. Sending values the member already has answers 200 and changes nothing. Answers with the member after the change.
 // @Description	A `userId` that is not a member of the queue answers 404 `not_found`. Field errors: a `role` other than `manager` or `staff`, or `null`, gives `{"pointer": "/role", "code": "not_allowed"}`; a `counter_id` that is not an active counter of the queue gives `{"pointer": "/counter_id", "code": "not_allowed"}`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
@@ -80,7 +80,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"host_role_locked"
+// @Failure		409				{object}	httpx.Problem	"host_role_locked, counter_busy"
 // @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -106,7 +106,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Remove a member or leave a queue
-// @Description	Removes a manager or staff member from the queue. Removing someone else needs `queue.manage_members` (host only); any manager or staff member may remove themselves to leave the queue. The host cannot be removed or leave: 409 `host_role_locked`; the host deletes the queue instead. Raises the queue's version by one and writes a `member_removed` event. The removed user gets 404 on their next request for the queue.
+// @Description	Removes a manager or staff member from the queue. Removing someone else needs `queue.manage_members` (host only); any manager or staff member may remove themselves to leave the queue. The host cannot be removed or leave: 409 `host_role_locked`; the host deletes the queue instead. The last member on a counter with a `called` or `serving` ticket cannot be removed or leave: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins that counter. Raises the queue's version by one and writes a `member_removed` event. The removed user gets 404 on their next request for the queue.
 // @Description	A `userId` that is not a member of the queue answers 404 `not_found`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on the role change; a retry after leaving still replays 204.
 // @Tags			members
@@ -120,7 +120,7 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"host_role_locked"
+// @Failure		409				{object}	httpx.Problem	"host_role_locked, counter_busy"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"

@@ -125,6 +125,7 @@ func (s *streamEnv) hostedQueue() repo.Queue {
 	if _, err := s.pool.Exec(context.Background(), `INSERT INTO queue_member (queue_id, user_id, role) VALUES ($1, $2, 'host')`, row.ID, s.host.ID); err != nil {
 		s.t.Fatal(err)
 	}
+	s.seat(row.ID, s.host.ID)
 	return row
 }
 

@@ -82,11 +82,16 @@ func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem queuecmd.Ide
 
 func (s *Service) setState(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64, from, to, event string) (queuecmd.Response, error) {
 	return s.command(ctx, userID, idem, queueID, counterID, access.TicketOperate, func(q repo.Querier, c repo.Counter) (string, any, error) {
-		if err := CheckAt(ctx, q, c.QueueID, userID, c.ID); err != nil {
+		if err := checkMaySetState(ctx, q, c.QueueID, userID, c.ID); err != nil {
 			return "", nil, err
 		}
 		if c.State != from {
 			return "", nil, queuecmd.TicketInvalidTransition(c.State)
+		}
+		if to == StateClosed {
+			if err := checkFinished(ctx, q, c.ID, errCloseBusy); err != nil {
+				return "", nil, err
+			}
 		}
 		if _, err := q.SetCounterState(ctx, repo.SetCounterStateParams{ID: c.ID, State: to}); err != nil {
 			return "", nil, fmt.Errorf("set counter state: %w", err)
@@ -96,23 +101,21 @@ func (s *Service) setState(ctx context.Context, userID uuid.UUID, idem queuecmd.
 }
 
 func Assign(ctx context.Context, q repo.Querier, queueID int64, actor, target uuid.UUID, counterID *int64) (string, any, error) {
-	current, err := q.GetMemberCounter(ctx, repo.GetMemberCounterParams{QueueID: queueID, UserID: target})
-	var from *int64
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
-		return "", nil, fmt.Errorf("get member counter: %w", err)
-	default:
-		from = &current
+	from, err := memberCounter(ctx, q, queueID, target)
+	if err != nil {
+		return "", nil, err
 	}
-	switch {
-	case counterID == nil && from == nil, counterID != nil && from != nil && *from == *counterID:
+	if counterID == nil && from == nil || counterID != nil && from != nil && *from == *counterID {
 		return "", nil, nil
-	case counterID == nil:
+	}
+	if err := CheckMayLeave(ctx, q, queueID, target); err != nil {
+		return "", nil, err
+	}
+	if counterID == nil {
 		if _, err := q.UnassignCounterMember(ctx, repo.UnassignCounterMemberParams{QueueID: queueID, UserID: target}); err != nil {
 			return "", nil, fmt.Errorf("unassign counter: %w", err)
 		}
-	default:
+	} else {
 		if err := q.AssignCounterMember(ctx, repo.AssignCounterMemberParams{QueueID: queueID, UserID: target, CounterID: *counterID, AssignedBy: &actor}); err != nil {
 			return "", nil, fmt.Errorf("assign counter: %w", err)
 		}

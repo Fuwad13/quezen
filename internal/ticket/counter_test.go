@@ -152,7 +152,7 @@ func ptrIs(p *int64, want int64) bool {
 }
 
 func TestCountersList(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	cs := e.counterList(e.req(e.staff, http.MethodGet, e.counterPath(""), "", nil))
 	if cs.Version != e.version() || len(cs.Counters) != 1 {
 		t.Fatalf("list = %+v", cs)
@@ -166,10 +166,10 @@ func TestCountersList(t *testing.T) {
 	e.wantProblem(e.req(e.host, http.MethodGet, "/queues/0/counters", "", nil), http.StatusNotFound, "not_found")
 
 	ids := e.ids(3)
+	e.onCounter(e.staff, 1)
 	e.called(e.call(e.staff, ids[0]))
 	e.called(e.call(e.staff, ids[1]))
 	e.done(e.act(e.staff, "start-serving", ids[1], nil))
-	e.onCounter(e.staff, 1)
 	c = e.counters()[0]
 	if len(c.Called) != 1 || c.Called[0].ID != ids[0] || c.Serving == nil || c.Serving.ID != ids[1] || len(c.Members) != 1 || c.Members[0].UserID != e.staff {
 		t.Fatalf("busy counter = %+v", c)
@@ -177,7 +177,7 @@ func TestCountersList(t *testing.T) {
 }
 
 func TestCounterCount(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	before := e.version()
 	res := e.setCounterCount(3)
 	if res.status != http.StatusOK {
@@ -226,12 +226,12 @@ func TestCounterCount(t *testing.T) {
 }
 
 func TestCounterCountLowering(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(3)
 	third := e.onCounter(e.staff, 3)
 	e.onCounter(e.manager, 2)
 	ids := e.ids(2)
-	e.called(e.callTo(e.host, third))
+	e.called(e.callTo(e.staff, third))
 
 	before := e.version()
 	e.wantProblem(e.setCounterCount(2), http.StatusConflict, "counter_busy")
@@ -257,7 +257,7 @@ func TestCounterCountLowering(t *testing.T) {
 }
 
 func TestCreateQueueWithCounters(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	res := e.req(e.host, http.MethodPost, "/queues", uuid.NewString(), map[string]any{"name": "Bank", "counter_count": 3, "public_names": "first_name"})
 	if res.status != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", res.status, res.body)
@@ -288,7 +288,7 @@ func TestCreateQueueWithCounters(t *testing.T) {
 }
 
 func TestCounterRename(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	id := e.counterID(1)
 	path := e.counterPath(fmt.Sprintf("/%d", id))
 	before := e.version()
@@ -323,7 +323,7 @@ func TestCounterRename(t *testing.T) {
 }
 
 func TestCounterJoinAndLeave(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
 	first, second := e.counterID(1), e.counterID(2)
 	before := e.version()
@@ -351,6 +351,7 @@ func TestCounterJoinAndLeave(t *testing.T) {
 	leave := func(user uuid.UUID) result {
 		return e.req(user, http.MethodPost, e.counterPath("/leave"), uuid.NewString(), nil)
 	}
+	e.onCounter(e.manager, 1)
 	v := e.version()
 	cs = e.counterList(leave(e.staff))
 	if cs.Version != v+1 || e.memberCounter(e.staff) != nil {
@@ -374,7 +375,7 @@ func TestCounterJoinAndLeave(t *testing.T) {
 }
 
 func TestAssignMemberToCounter(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
 	second := e.counterID(2)
 	path := fmt.Sprintf("/queues/%d/members/%s", e.q.ID, e.staff)
@@ -423,21 +424,13 @@ func TestAssignMemberToCounter(t *testing.T) {
 }
 
 func TestCallToCounters(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
 	first, second := e.counterID(1), e.counterID(2)
 	ids := e.ids(6)
 
-	p := e.wantProblem(e.callNext(e.staff), http.StatusForbidden, "forbidden")
-	if p.RequiredPermission != access.TicketAnyCounter {
-		t.Fatalf("required = %s", p.RequiredPermission)
-	}
-	p = e.wantProblem(e.callNext(e.host), http.StatusUnprocessableEntity, "validation_failed")
-	if len(p.Errors) != 1 || p.Errors[0].Pointer != "/counter_id" || p.Errors[0].Code != "required" {
-		t.Fatalf("errors %+v", p.Errors)
-	}
 	for _, id := range []int64{999999, 0} {
-		p = e.wantProblem(e.callTo(e.host, id), http.StatusUnprocessableEntity, "validation_failed")
+		p := e.wantProblem(e.callTo(e.host, id), http.StatusUnprocessableEntity, "validation_failed")
 		if len(p.Errors) != 1 || p.Errors[0].Code != "not_allowed" {
 			t.Fatalf("counter %d errors %+v", id, p.Errors)
 		}
@@ -448,6 +441,7 @@ func TestCallToCounters(t *testing.T) {
 		t.Fatal("a refused call called a ticket")
 	}
 
+	e.onCounter(e.host, 2)
 	got := e.called(e.callTo(e.host, second))
 	if got.Ticket.ID != ids[0] || !ptrIs(got.Ticket.CounterID, second) || !ptrIs(e.counterOf(ids[0]), second) {
 		t.Fatalf("ticket = %+v", got.Ticket)
@@ -465,22 +459,15 @@ func TestCallToCounters(t *testing.T) {
 	if !ptrIs(got.Ticket.CounterID, first) || len(e.counters()[0].Called) != 2 {
 		t.Fatal("a second call to the same counter failed")
 	}
-	if p := e.wantProblem(e.callTo(e.staff, second), http.StatusForbidden, "forbidden"); p.RequiredPermission != access.TicketAnyCounter {
-		t.Fatalf("required = %s", p.RequiredPermission)
-	}
-	e.onCounter(e.manager, 1)
-	if got := e.called(e.callTo(e.manager, second)); !ptrIs(got.Ticket.CounterID, second) {
-		t.Fatal("manager could not call to another counter")
-	}
 }
 
 func TestClosedCounter(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
 	first, second := e.counterID(1), e.counterID(2)
 	e.onCounter(e.staff, 1)
-	ids := e.ids(3)
-	e.called(e.callNext(e.staff))
+	e.onCounter(e.host, 1)
+	e.ids(3)
 	path := func(id int64, action string) string { return e.counterPath(fmt.Sprintf("/%d/%s", id, action)) }
 
 	before := e.version()
@@ -496,7 +483,6 @@ func TestClosedCounter(t *testing.T) {
 	if p := e.wantProblem(e.req(e.staff, http.MethodPost, path(first, "close"), uuid.NewString(), nil), http.StatusConflict, "invalid_transition"); p.CurrentState != "closed" {
 		t.Fatalf("current_state = %s", p.CurrentState)
 	}
-	e.done(e.act(e.staff, actServe, ids[0], nil))
 
 	if p := e.wantProblem(e.req(e.staff, http.MethodPost, path(second, "close"), uuid.NewString(), nil), http.StatusForbidden, "forbidden"); p.RequiredPermission != access.TicketAnyCounter {
 		t.Fatalf("required = %s", p.RequiredPermission)
@@ -522,54 +508,16 @@ func TestClosedCounter(t *testing.T) {
 	e.wantProblem(e.req(uuid.Nil, http.MethodPost, path(first, "close"), uuid.NewString(), nil), http.StatusUnauthorized, "unauthenticated")
 }
 
-func TestCounterSingleCounterStaffOnNone(t *testing.T) {
-	e := newMemberEnv(t)
-	ids := e.ids(1)
-	got := e.called(e.callNext(e.staff))
-	if !ptrIs(got.Ticket.CounterID, e.counterID(1)) {
-		t.Fatalf("counter = %v", got.Ticket.CounterID)
-	}
-	e.done(e.act(e.staff, actServe, ids[0], nil))
-	e.counterList(e.req(e.staff, http.MethodPost, e.counterPath(fmt.Sprintf("/%d/close", e.counterID(1))), uuid.NewString(), nil))
-}
-
-func TestActOnlyAtOwnCounter(t *testing.T) {
-	for _, action := range []string{"start-serving", actServe, actSkip, actRemove, actMoveBack} {
-		t.Run(action, func(t *testing.T) {
-			e := newMemberEnv(t)
-			e.withCounters(2)
-			second := e.counterID(2)
-			ids := e.ids(3)
-			e.called(e.callTo(e.host, second))
-			p := e.wantProblem(e.act(e.staff, action, ids[0], nil), http.StatusForbidden, "forbidden")
-			if p.RequiredPermission != access.TicketAnyCounter {
-				t.Fatalf("required = %s", p.RequiredPermission)
-			}
-			e.onCounter(e.staff, 1)
-			e.wantProblem(e.act(e.staff, action, ids[0], nil), http.StatusForbidden, "forbidden")
-			e.done(e.act(e.manager, action, ids[0], nil))
-
-			e.called(e.callNext(e.staff))
-			e.done(e.act(e.staff, action, ids[1], nil))
-		})
-	}
-	e := newMemberEnv(t)
-	e.withCounters(2)
-	ids := e.ids(3)
-	e.done(e.act(e.staff, actRemove, ids[0], nil))
-	e.done(e.act(e.staff, actMoveBack, ids[1], map[string]any{"mode": "end"}))
-}
-
 func TestServingPerCounter(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
-	first, second := e.counterID(1), e.counterID(2)
+	first, second := e.onCounter(e.host, 1), e.onCounter(e.manager, 2)
 	ids := e.ids(3)
 	e.called(e.callTo(e.host, first))
-	e.called(e.callTo(e.host, second))
+	e.called(e.callTo(e.manager, second))
 	e.called(e.callTo(e.host, first))
 	e.done(e.act(e.host, "start-serving", ids[0], nil))
-	e.done(e.act(e.host, "start-serving", ids[1], nil))
+	e.done(e.act(e.manager, "start-serving", ids[1], nil))
 	e.wantProblem(e.act(e.host, "start-serving", ids[2], nil), http.StatusConflict, "counter_busy")
 	pub := e.public(e.q.Slug)
 	if len(pub.ServingNumbers) != 2 || len(pub.Counters) != 2 || len(pub.Counters[0].Serving) != 1 || len(pub.Counters[1].Serving) != 1 || len(pub.Counters[0].Called) != 1 {
@@ -578,9 +526,9 @@ func TestServingPerCounter(t *testing.T) {
 }
 
 func TestMoveBackClearsCounterAndUndoRestoresIt(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
-	second := e.counterID(2)
+	second := e.onCounter(e.host, 2)
 	ids := e.ids(3)
 	e.called(e.callTo(e.host, second))
 	moved := e.acted(e.host, actMoveBack, ids[0], map[string]any{"mode": "end"})
@@ -601,15 +549,15 @@ func TestMoveBackClearsCounterAndUndoRestoresIt(t *testing.T) {
 }
 
 func TestUndoServingChecksItsCounter(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
-	first, second := e.counterID(1), e.counterID(2)
+	first, second := e.onCounter(e.host, 1), e.onCounter(e.manager, 2)
 	ids := e.ids(3)
 	e.called(e.callTo(e.host, first))
 	e.done(e.act(e.host, "start-serving", ids[0], nil))
 	served := e.acted(e.host, actServe, ids[0], nil)
-	e.called(e.callTo(e.host, second))
-	e.done(e.act(e.host, "start-serving", ids[1], nil))
+	e.called(e.callTo(e.manager, second))
+	e.done(e.act(e.manager, "start-serving", ids[1], nil))
 	restored := e.done(e.undo(e.host, served.Undo.Version))
 	if restored.Ticket.State != stateServing || !ptrIs(restored.Ticket.CounterID, first) {
 		t.Fatalf("restored = %+v", restored.Ticket)
@@ -621,7 +569,7 @@ func TestUndoServingChecksItsCounter(t *testing.T) {
 }
 
 func TestConcurrentCallsAtTwoCounters(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
 	other := e.member(e.q.ID, access.RoleStaff)
 	first := e.onCounter(e.staff, 1)
@@ -648,9 +596,9 @@ func TestConcurrentCallsAtTwoCounters(t *testing.T) {
 }
 
 func TestJoinerSeesCounters(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	e.withCounters(2)
-	second := e.counterID(2)
+	second := e.onCounter(e.host, 2)
 	e.req(e.host, http.MethodPatch, fmt.Sprintf("/queues/%d/counters/%d", e.q.ID, second), uuid.NewString(), map[string]any{"name": "Window B"})
 	tokens := []string{e.joined(e.q.Slug, "Rahim Uddin").Token, e.joined(e.q.Slug, "Karim").Token}
 	ids := []int64{e.ticketID(tokens[0]), e.ticketID(tokens[1])}
@@ -695,7 +643,7 @@ func TestJoinerSeesCounters(t *testing.T) {
 }
 
 func TestDefaultIntervalSplitsAcrossOpenCounters(t *testing.T) {
-	e := newMemberEnv(t)
+	e := newOffCounterEnv(t, false)
 	if d := e.dashboard(e.host); d.ServiceInterval.Seconds != 300 {
 		t.Fatalf("one counter: %d", d.ServiceInterval.Seconds)
 	}
@@ -719,9 +667,9 @@ func TestCalledNotificationNamesTheCounter(t *testing.T) {
 		want     string
 	}{{1, "please come to the counter."}, {2, "please come to Window B."}} {
 		t.Run(fmt.Sprint(tc.counters), func(t *testing.T) {
-			e := newMemberEnvWith(t, true)
+			e := newOffCounterEnv(t, true)
 			e.withCounters(tc.counters)
-			last := e.counterID(tc.counters)
+			last := e.onCounter(e.host, tc.counters)
 			e.req(e.host, http.MethodPatch, fmt.Sprintf("/queues/%d/counters/%d", e.q.ID, last), uuid.NewString(), map[string]any{"name": "Window B"})
 			token := e.waiting(1)[0]
 			e.subscribe(token, 1)
