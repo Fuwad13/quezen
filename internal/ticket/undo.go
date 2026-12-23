@@ -36,9 +36,9 @@ func undoNotAllowed(detail string) *queuecmd.Error {
 var errUndoExpired = &queuecmd.Error{Status: http.StatusConflict, Code: "undo_expired", Title: "The undo window has passed"}
 
 // @Summary		Undo a ticket action
-// @Description	Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
-// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
-// @Description	Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.
+// @Description	Reverses one of the caller's own last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
+// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when someone else did the action, whatever the caller's role, the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+// @Description	Needs `ticket.operate` (host, manager or staff), and only the member who did an action may undo it. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -88,22 +88,27 @@ func undoFor(ctx context.Context, q repo.Querier, queueID, version int64, event 
 	return &undoInfo{Version: version, Action: event, TicketID: ticketID, ExpiresAt: ev.At.Add(undoWindow).UTC()}, nil
 }
 
-func latestUndo(ctx context.Context, q repo.Querier, queueID int64, now time.Time) (*undoInfo, error) {
+func latestUndos(ctx context.Context, q repo.Querier, queueID int64, now time.Time) (map[uuid.UUID]*undoInfo, error) {
 	events, err := q.ListUndoableEvents(ctx, repo.ListUndoableEventsParams{QueueID: queueID, Since: now.Add(-undoWindow)})
 	if err != nil {
 		return nil, fmt.Errorf("list undoable events: %w", err)
 	}
+	undos := map[uuid.UUID]*undoInfo{}
 	for _, ev := range events {
+		if ev.ActorUserID == nil || undos[*ev.ActorUserID] != nil {
+			continue
+		}
 		_, err := undoBlock(ctx, q, ev, now)
 		if err == nil {
-			return &undoInfo{Version: ev.Version, Action: ev.Type, TicketID: ev.TicketID.Int64, ExpiresAt: ev.At.Add(undoWindow).UTC()}, nil
+			undos[*ev.ActorUserID] = &undoInfo{Version: ev.Version, Action: ev.Type, TicketID: ev.TicketID.Int64, ExpiresAt: ev.At.Add(undoWindow).UTC()}
+			continue
 		}
 		var qe *queuecmd.Error
 		if !errors.As(err, &qe) {
 			return nil, err
 		}
 	}
-	return nil, nil
+	return undos, nil
 }
 
 func undoBlock(ctx context.Context, q repo.Querier, ev repo.QueueEvent, now time.Time) (ticketBefore, error) {
@@ -182,6 +187,9 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 		}
 		if err != nil {
 			return 0, nil, fmt.Errorf("get queue event: %w", err)
+		}
+		if ev.ActorUserID == nil || *ev.ActorUserID != userID {
+			return 0, nil, undoNotAllowed("someone else did this action")
 		}
 		before, err := undoBlock(ctx, q, ev, s.now())
 		if err != nil {

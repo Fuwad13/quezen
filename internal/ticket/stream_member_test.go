@@ -184,6 +184,41 @@ func TestDashboardStreamMatchesGetPerCaller(t *testing.T) {
 	}
 }
 
+func TestDashboardStreamUndoIsTheCallersOwn(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.hostedQueue()
+	staff := s.user("Staff")
+	s.addMember(row.ID, staff, "staff")
+	ids := map[*repo.AppUser]int64{}
+	for _, u := range []*repo.AppUser{staff, s.host} {
+		s.joined(row.Slug, "Ana")
+		tickets := s.getDashboard(s.host, row.ID).Tickets
+		ids[u] = tickets[len(tickets)-1].ID
+	}
+	streams := map[*repo.AppUser]*stream{staff: s.openDashboard(staff, row.ID), s.host: s.openDashboard(s.host, row.ID)}
+	for _, st := range streams {
+		st.expect(live.TypeSnapshot)
+	}
+	want := map[*repo.AppUser]int64{}
+	for _, actor := range []*repo.AppUser{staff, s.host} {
+		res := s.doAs(caller{user: actor}, http.MethodPost, fmt.Sprintf("/queues/%d/tickets/%d/remove", row.ID, ids[actor]), uuid.NewString(), nil)
+		if res.status != http.StatusOK {
+			t.Fatalf("remove status = %d, body %s", res.status, res.body)
+		}
+		want[actor] = s.queueVersion(row.ID)
+		for u, st := range streams {
+			undo := dashboardOf(t, st.expect(live.TypeView)).View.Undo
+			if v, ok := want[u]; ok != (undo != nil) || (ok && undo.Version != v) {
+				t.Fatalf("stream undo = %+v, want version %d (offered %t)", undo, v, ok)
+			}
+		}
+	}
+	again := s.openDashboard(staff, row.ID)
+	if undo := dashboardOf(t, again.expect(live.TypeSnapshot)).View.Undo; undo == nil || undo.Version != want[staff] {
+		t.Fatalf("snapshot undo = %+v, want version %d", undo, want[staff])
+	}
+}
+
 func TestMemberStreamsEndWhenTheTokenExpires(t *testing.T) {
 	s := newStreamEnv(t, nil)
 	row := s.hostedQueue()
