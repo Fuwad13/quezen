@@ -17,6 +17,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (
@@ -195,6 +196,7 @@ func (s *Service) statusURL(token string) string {
 
 type newTicket struct {
 	Name    string
+	Phone   string
 	Hash    []byte
 	UserID  *uuid.UUID
 	AddedBy *uuid.UUID
@@ -231,6 +233,7 @@ func (s *Service) addTicket(ctx context.Context, q repo.Querier, row repo.Queue,
 		OrderKey:    last + orderKeyStep,
 		UserID:      in.UserID,
 		AddedBy:     in.AddedBy,
+		Phone:       pgtype.Text{String: in.Phone, Valid: in.Phone != ""},
 	})
 	if queuecmd.IsUniqueViolation(err, "ticket_user_active_key") {
 		return repo.Queue{}, repo.Ticket{}, alreadyInQueue("")

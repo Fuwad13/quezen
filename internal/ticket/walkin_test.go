@@ -232,7 +232,6 @@ func TestWalkInValidation(t *testing.T) {
 		{"blank", map[string]any{"display_name": "   "}, 422, "validation_failed"},
 		{"missing", map[string]any{}, 422, "validation_failed"},
 		{"41 characters", map[string]any{"display_name": strings.Repeat("a", 41)}, 422, "validation_failed"},
-		{"phone", map[string]any{"display_name": "Karim", "phone": "+8801712345678"}, 422, "validation_failed"},
 		{"unknown field", map[string]any{"display_name": "Karim", "x": 1}, 422, "validation_failed"},
 		{"malformed", "{", 400, "malformed_request"},
 	}

@@ -14,6 +14,7 @@ import (
 const (
 	beforeCounters = 20261221105234
 	beforeHistory  = 20261221111858
+	beforePhone    = 20261223064553
 )
 
 func TestMain(m *testing.M) {
@@ -163,5 +164,35 @@ FROM (VALUES
 	var perms int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM role_permission WHERE permission = 'queue.view_history'`).Scan(&perms); err != nil || perms != 2 {
 		t.Fatalf("view_history grants = %d, %v", perms, err)
+	}
+}
+
+func TestPhoneWithoutLinkTokenDownKeepsPhones(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.New(t)
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+WITH q AS (INSERT INTO queue (slug, name) VALUES ('phonetest001', 'Q') RETURNING id)
+INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, order_key, phone)
+SELECT q.id, 1, n, 'A', sha256(n::text::bytea), n, CASE WHEN n < 3 THEN '+8801712345678' END FROM q, generate_series(1, 3) n`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE ticket SET link_token_hash = sha256('x') WHERE phone IS NULL`); err == nil {
+		t.Fatal("a link token without a phone was accepted")
+	}
+	if _, err := provider.DownTo(ctx, beforePhone); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var phones int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ticket WHERE phone = '+8801712345678'`).Scan(&phones); err != nil || phones != 2 {
+		t.Fatalf("phones = %d, %v", phones, err)
 	}
 }
