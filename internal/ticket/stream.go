@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/auth"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -93,7 +92,7 @@ func (h *StreamHandler) Routes(r chi.Router) {
 }
 
 func (s *Service) queueIDBySlug(ctx context.Context, slug string) (int64, error) {
-	row, err := s.queueBySlug(ctx, repo.New(s.pool), slug)
+	row, err := s.queueBySlug(ctx, s.store.Queries(), slug)
 	return row.ID, err
 }
 
@@ -101,7 +100,7 @@ func (s *Service) ticketByToken(ctx context.Context, token string) (repo.Ticket,
 	if !validToken(token) {
 		return repo.Ticket{}, errTicketNotFound
 	}
-	t, err := repo.New(s.pool).GetTicketByTokenHash(ctx, hashToken(token))
+	t, err := s.store.Queries().GetTicketByTokenHash(ctx, hashToken(token))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repo.Ticket{}, errTicketNotFound
 	}
@@ -113,7 +112,7 @@ func (s *Service) ticketByToken(ctx context.Context, token string) (repo.Ticket,
 
 func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnapshot, error) {
 	snap := joinerSnapshot{tickets: map[int64]repo.Ticket{}, ahead: map[int64]int32{}}
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := q.GetQueue(ctx, queueID)
 		if err != nil {
 			return fmt.Errorf("get queue: %w", err)
@@ -175,7 +174,7 @@ func (h *StreamHandler) session(r *http.Request) live.Session {
 }
 
 func (s *Service) accountActive(ctx context.Context, userID uuid.UUID) (bool, error) {
-	user, err := repo.New(s.pool).GetUserByID(ctx, userID)
+	user, err := s.store.Queries().GetUserByID(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

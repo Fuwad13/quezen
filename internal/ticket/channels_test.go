@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
@@ -14,7 +15,7 @@ import (
 func newChannelEnv(t *testing.T, webPush bool) *env {
 	t.Helper()
 	pool := pgtest.New(t)
-	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(webPush)
+	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush)
 	h := NewHandler(svc, zap.NewNop().Sugar(),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))

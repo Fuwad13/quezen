@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
@@ -100,7 +101,7 @@ FROM queue_event WHERE queue_id = $1 ORDER BY version`, f.queue.ID)
 func (f fixture) run(t *testing.T, scope string, idem Idempotency, e Event) (Response, int) {
 	t.Helper()
 	calls := 0
-	resp, err := Run(context.Background(), f.pool, scope, idem, func(q *repo.Queries) (int, any, error) {
+	resp, err := Run(context.Background(), postgresql.NewStore(f.pool), scope, idem, func(q repo.Querier) (int, any, error) {
 		calls++
 		row, err := q.BumpQueueVersion(context.Background(), f.queue.ID)
 		if err != nil {
@@ -210,7 +211,7 @@ func (f fixture) version(t *testing.T) int64 {
 	return v
 }
 
-func (f fixture) bump(ctx context.Context, q *repo.Queries) (repo.Queue, error) {
+func (f fixture) bump(ctx context.Context, q repo.Querier) (repo.Queue, error) {
 	if _, err := q.LockQueueByTokenHash(ctx, make([]byte, 32)); err != nil {
 		return repo.Queue{}, err
 	}
@@ -220,7 +221,7 @@ func (f fixture) bump(ctx context.Context, q *repo.Queries) (repo.Queue, error) 
 func TestRunLockedCommitsWithoutRecord(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	resp, err := RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+	resp, err := RunLocked(ctx, postgresql.NewStore(f.pool), func(q repo.Querier) (int, any, error) {
 		row, err := f.bump(ctx, q)
 		if err != nil {
 			return 0, nil, err
@@ -242,7 +243,7 @@ func TestRunLockedCommitsWithoutRecord(t *testing.T) {
 func TestRunLockedRollsBackOnError(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	_, err := RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+	_, err := RunLocked(ctx, postgresql.NewStore(f.pool), func(q repo.Querier) (int, any, error) {
 		if _, err := f.bump(ctx, q); err != nil {
 			return 0, nil, err
 		}
@@ -271,7 +272,7 @@ func TestRunLockedAnswersQueueBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = RunLocked(ctx, f.pool, func(q *repo.Queries) (int, any, error) {
+	_, err = RunLocked(ctx, postgresql.NewStore(f.pool), func(q repo.Querier) (int, any, error) {
 		_, err := f.bump(ctx, q)
 		return http.StatusOK, nil, err
 	})
@@ -309,7 +310,7 @@ func TestCommandsNotifyAfterCommit(t *testing.T) {
 	conn := listen(t, f)
 	ctx := context.Background()
 	event := Event{Type: "queue_paused", Actor: UserActor(f.user)}
-	bump := func(q *repo.Queries) (int, any, error) {
+	bump := func(q repo.Querier) (int, any, error) {
 		row, err := q.BumpQueueVersion(ctx, f.queue.ID)
 		if err != nil {
 			return 0, nil, err
@@ -319,48 +320,48 @@ func TestCommandsNotifyAfterCommit(t *testing.T) {
 	want := func(version int64) string { return fmt.Sprintf("%d:%d", f.queue.ID, version) }
 
 	idem := Idempotency{Key: uuid.New(), RequestHash: make([]byte, 32)}
-	if _, err := Run(ctx, f.pool, "s", idem, bump); err != nil {
+	if _, err := Run(ctx, postgresql.NewStore(f.pool), "s", idem, bump); err != nil {
 		t.Fatal(err)
 	}
 	if got := notified(t, conn); got != want(f.queue.Version+1) {
 		t.Fatalf("Run notified %q, want %q", got, want(f.queue.Version+1))
 	}
-	if _, err := Run(ctx, f.pool, "s", idem, bump); err != nil {
+	if _, err := Run(ctx, postgresql.NewStore(f.pool), "s", idem, bump); err != nil {
 		t.Fatal(err)
 	}
 	if got := notified(t, conn); got != "" {
 		t.Fatalf("a replay notified %q", got)
 	}
 
-	replay := func(q *repo.Queries) (int, any, error) { return http.StatusOK, nil, nil }
+	replay := func(q repo.Querier) (int, any, error) { return http.StatusOK, nil, nil }
 	unstored := Idempotency{Key: uuid.New(), RequestHash: make([]byte, 32)}
-	if _, err := RunUnstored(ctx, f.pool, "s", unstored, bump, replay); err != nil {
+	if _, err := RunUnstored(ctx, postgresql.NewStore(f.pool), "s", unstored, bump, replay); err != nil {
 		t.Fatal(err)
 	}
 	if got := notified(t, conn); got != want(f.queue.Version+2) {
 		t.Fatalf("RunUnstored notified %q, want %q", got, want(f.queue.Version+2))
 	}
-	if _, err := RunUnstored(ctx, f.pool, "s", unstored, bump, replay); err != nil {
+	if _, err := RunUnstored(ctx, postgresql.NewStore(f.pool), "s", unstored, bump, replay); err != nil {
 		t.Fatal(err)
 	}
 	if got := notified(t, conn); got != "" {
 		t.Fatalf("an unstored replay notified %q", got)
 	}
 
-	if _, err := RunLocked(ctx, f.pool, bump); err != nil {
+	if _, err := RunLocked(ctx, postgresql.NewStore(f.pool), bump); err != nil {
 		t.Fatal(err)
 	}
 	if got := notified(t, conn); got != want(f.queue.Version+3) {
 		t.Fatalf("RunLocked notified %q, want %q", got, want(f.queue.Version+3))
 	}
 
-	failing := func(q *repo.Queries) (int, any, error) {
+	failing := func(q repo.Querier) (int, any, error) {
 		if _, _, err := bump(q); err != nil {
 			return 0, nil, err
 		}
 		return 0, nil, ErrNotFound
 	}
-	if _, err := RunLocked(ctx, f.pool, failing); !errors.Is(err, ErrNotFound) {
+	if _, err := RunLocked(ctx, postgresql.NewStore(f.pool), failing); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
 	}
 	if got := notified(t, conn); got != "" {

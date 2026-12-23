@@ -177,7 +177,8 @@ internal/
   db/
     postgresql/
       postgres.go              connection pool setup
-      tx.go                    WithTx: run sqlc queries in one transaction
+      store.go                 Store: the interface services use to run queries, transactions and snapshots
+      tx.go                    WithTx and WithSnapshot: run sqlc queries in one transaction
       migrations/              Goose SQL migrations
       queries/                 SQL queries that sqlc compiles
       sqlc/                    generated query code (do not edit)
@@ -199,7 +200,7 @@ Each feature package follows the same layout:
 
 - `dto.go`: request and response types and the mapping from database rows.
 - `errors.go`: sentinel errors the service returns.
-- `service.go`: business logic. It declares the small interface of queries it needs, which `*repo.Queries` satisfies, so tests use a fake. There is no repository layer. A feature whose rules live in SQL, such as locking a queue, tests against a real database instead with `pgtest.New(t)`.
+- `service.go`: business logic. It takes a `postgresql.Store`, never the connection pool. The generated `repo.Querier` is the repository layer, so there is no other one. A feature whose rules live in SQL, such as locking a queue, tests against a real database with `pgtest.New(t)`. A feature with logic worth testing with a fake declares its own narrower store, as `internal/auth/store.go` does.
 - `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
 
 ## Adding a feature
@@ -235,9 +236,9 @@ Follow these steps for a new feature, say `projects`.
 
    This writes the methods and row types to `internal/db/postgresql/sqlc/` (package `repo`).
 
-5. **Service.** In `internal/projects/service.go`, declare an interface with only the generated query methods the service calls, and pass `repo.New(pool)` to the constructor. For writes that span several queries, use `postgresql.WithTx`. See `internal/auth/service.go`.
+5. **Service.** In `internal/projects/service.go`, take a `postgresql.Store` in the constructor; `cmd/api/main.go` passes the shared one. Use `store.Queries()` for a single read, `store.InTx` for writes that span several queries, `store.InSnapshot` for several reads that must agree, and `queuecmd.Run` for commands that change a queue. See `internal/member/service.go`.
 
-6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test the service with a fake of its interface, as in `internal/auth/auth_test.go` and `fakes_test.go`.
+6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test rules that live in SQL against a real database, as in `internal/member/member_test.go`, and other logic with a fake of a narrow store, as in `internal/auth/auth_test.go` and `fakes_test.go`.
 
 7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and writes them with `httpx.WriteProblem` (see Errors below), and logs unknown ones with the request ID. Add swag annotations above each handler, including an `@Failure` line for every status it can return with its `code` values as the description (see `internal/auth/handler.go`). Give response types a schema name with `//@name`, and mark nullable fields with `extensions:"x-nullable"`. Use `auth.PrincipalFromContext` to get the signed-in user.
 

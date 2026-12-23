@@ -14,20 +14,19 @@ import (
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Service struct {
-	pool *pgxpool.Pool
+	store postgresql.Store
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func NewService(store postgresql.Store) *Service {
+	return &Service{store: store}
 }
 
 func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (memberList, error) {
 	var list memberList
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		_, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 			UserID:     userID,
 			Permission: access.QueueView,
@@ -56,7 +55,7 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	if err := checkUpdate(req); err != nil {
 		return queuecmd.Response{}, err
 	}
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueView)
 		if err != nil {
 			return 0, nil, err
@@ -149,7 +148,7 @@ func (s *Service) Remove(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	if leaving {
 		permission = access.QueueView
 	}
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, permission)
 		if err != nil {
 			return 0, nil, err
@@ -176,7 +175,7 @@ func (s *Service) Remove(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	})
 }
 
-func getMember(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID) (repo.GetQueueMemberRow, error) {
+func getMember(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (repo.GetQueueMemberRow, error) {
 	m, err := q.GetQueueMember(ctx, repo.GetQueueMemberParams{QueueID: queueID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repo.GetQueueMemberRow{}, errMemberNotFound
@@ -187,7 +186,7 @@ func getMember(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 	return m, nil
 }
 
-func bumpAndRecord(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, event string, payload any) error {
+func bumpAndRecord(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, event string, payload any) error {
 	bumped, err := q.BumpQueueVersion(ctx, queueID)
 	if err != nil {
 		return fmt.Errorf("bump queue version: %w", err)

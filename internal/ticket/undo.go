@@ -76,7 +76,7 @@ func (h *MemberHandler) undo(w http.ResponseWriter, r *http.Request) {
 	queuecmd.Respond(w, r, h.logger, resp, err)
 }
 
-func undoFor(ctx context.Context, q *repo.Queries, queueID, version int64, event string, ticketID int64) (*undoInfo, error) {
+func undoFor(ctx context.Context, q repo.Querier, queueID, version int64, event string, ticketID int64) (*undoInfo, error) {
 	if !slices.Contains(undoableEvents, event) {
 		return nil, nil
 	}
@@ -87,7 +87,7 @@ func undoFor(ctx context.Context, q *repo.Queries, queueID, version int64, event
 	return &undoInfo{Version: version, Action: event, TicketID: ticketID, ExpiresAt: ev.At.Add(undoWindow).UTC()}, nil
 }
 
-func latestUndo(ctx context.Context, q *repo.Queries, queueID int64, now time.Time) (*undoInfo, error) {
+func latestUndo(ctx context.Context, q repo.Querier, queueID int64, now time.Time) (*undoInfo, error) {
 	events, err := q.ListUndoableEvents(ctx, repo.ListUndoableEventsParams{QueueID: queueID, Since: now.Add(-undoWindow)})
 	if err != nil {
 		return nil, fmt.Errorf("list undoable events: %w", err)
@@ -105,7 +105,7 @@ func latestUndo(ctx context.Context, q *repo.Queries, queueID int64, now time.Ti
 	return nil, nil
 }
 
-func undoBlock(ctx context.Context, q *repo.Queries, ev repo.QueueEvent, now time.Time) (ticketBefore, error) {
+func undoBlock(ctx context.Context, q repo.Querier, ev repo.QueueEvent, now time.Time) (ticketBefore, error) {
 	var before ticketBefore
 	if !slices.Contains(undoableEvents, ev.Type) || !ev.TicketID.Valid {
 		return before, undoNotAllowed("this event cannot be undone")
@@ -158,7 +158,7 @@ func undoBlock(ctx context.Context, q *repo.Queries, ev repo.QueueEvent, now tim
 }
 
 func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, version int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.TicketOperate)
 		if err != nil {
 			return 0, nil, err

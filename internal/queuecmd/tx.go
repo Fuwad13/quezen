@@ -12,7 +12,6 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Idempotency struct {
@@ -29,21 +28,21 @@ func UserScope(userID uuid.UUID) string {
 	return "user:" + userID.String()
 }
 
-type CommandFunc func(q *repo.Queries) (int, any, error)
+type CommandFunc func(q repo.Querier) (int, any, error)
 
-type ReplayFunc func(q *repo.Queries) (int, any, error)
+type ReplayFunc func(q repo.Querier) (int, any, error)
 
-func Run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc) (Response, error) {
-	return run(ctx, pool, scope, idem, fn, nil)
+func Run(ctx context.Context, store postgresql.Store, scope string, idem Idempotency, fn CommandFunc) (Response, error) {
+	return run(ctx, store, scope, idem, fn, nil)
 }
 
-func RunUnstored(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
-	return run(ctx, pool, scope, idem, fn, replay)
+func RunUnstored(ctx context.Context, store postgresql.Store, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
+	return run(ctx, store, scope, idem, fn, replay)
 }
 
-func RunLocked(ctx context.Context, pool *pgxpool.Pool, fn CommandFunc) (Response, error) {
+func RunLocked(ctx context.Context, store postgresql.Store, fn CommandFunc) (Response, error) {
 	var resp Response
-	err := postgresql.WithTx(ctx, pool, func(q *repo.Queries) error {
+	err := store.InTx(ctx, func(q repo.Querier) error {
 		if err := q.SetLockTimeout(ctx); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
@@ -57,9 +56,9 @@ func RunLocked(ctx context.Context, pool *pgxpool.Pool, fn CommandFunc) (Respons
 	return resp, err
 }
 
-func run(ctx context.Context, pool *pgxpool.Pool, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
+func run(ctx context.Context, store postgresql.Store, scope string, idem Idempotency, fn CommandFunc, replay ReplayFunc) (Response, error) {
 	var resp Response
-	err := postgresql.WithTx(ctx, pool, func(q *repo.Queries) error {
+	err := store.InTx(ctx, func(q repo.Querier) error {
 		if err := q.SetLockTimeout(ctx); err != nil {
 			return fmt.Errorf("set lock timeout: %w", err)
 		}
@@ -118,7 +117,7 @@ func encode(status int, body any, err error) (Response, error) {
 	return resp, nil
 }
 
-func LockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) (repo.Queue, error) {
+func LockQueue(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, permission access.Permission) (repo.Queue, error) {
 	row, err := q.LockQueueWithPermission(ctx, repo.LockQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: permission,
@@ -133,7 +132,7 @@ func LockQueue(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.
 	return row, nil
 }
 
-func Require(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) error {
+func Require(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, permission access.Permission) error {
 	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{QueueID: queueID, UserID: userID, Permission: permission})
 	if err != nil {
 		return fmt.Errorf("check permission: %w", err)
@@ -144,7 +143,7 @@ func Require(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UU
 	return nil
 }
 
-func Refusal(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, permission access.Permission) error {
+func Refusal(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, permission access.Permission) error {
 	_, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: queueID, UserID: userID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound

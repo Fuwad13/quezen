@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/Fuwad13/quezen/internal/auth"
-	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -95,7 +94,7 @@ func (h *Handler) perAccount(rl ratelimiter.RateLimiter, suffix func(r *http.Req
 	}
 }
 
-func checkNoActiveTicket(ctx context.Context, q *repo.Queries, queueID int64, acct *account) error {
+func checkNoActiveTicket(ctx context.Context, q repo.Querier, queueID int64, acct *account) error {
 	if acct == nil {
 		return nil
 	}
@@ -122,7 +121,7 @@ func parseRef(ref string) ([]byte, bool) {
 
 func (s *Service) MyTickets(ctx context.Context, userID uuid.UUID) (myTicketList, error) {
 	list := myTicketList{Items: make([]joinerTicket, 0)}
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		rows, err := q.ListUserActiveTickets(ctx, &userID)
 		if err != nil {
 			return fmt.Errorf("list tickets: %w", err)
@@ -149,7 +148,7 @@ func (s *Service) MyTicket(ctx context.Context, userID uuid.UUID, ref string) (j
 		return joinerTicket{}, errTicketNotFound
 	}
 	var view joinerTicket
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		t, err := q.GetUserTicketByRef(ctx, repo.GetUserTicketByRefParams{UserID: &userID, Ref: prefix})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errTicketNotFound
@@ -175,7 +174,7 @@ func (s *Service) LeaveMine(ctx context.Context, userID uuid.UUID, ref string) (
 	if !ok {
 		return queuecmd.Response{}, errTicketNotFound
 	}
-	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.RunLocked(ctx, s.store, func(q repo.Querier) (int, any, error) {
 		row, err := q.LockQueueByUserTicketRef(ctx, repo.LockQueueByUserTicketRefParams{UserID: &userID, Ref: prefix})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errTicketNotFound
@@ -202,7 +201,7 @@ func (s *Service) SetMyNotifications(ctx context.Context, userID uuid.UUID, ref 
 	if !ok {
 		return queuecmd.Response{}, errTicketNotFound
 	}
-	return queuecmd.RunLocked(ctx, s.pool, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.RunLocked(ctx, s.store, func(q repo.Querier) (int, any, error) {
 		row, err := q.LockQueueByUserTicketRef(ctx, repo.LockQueueByUserTicketRefParams{UserID: &userID, Ref: prefix})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errTicketNotFound

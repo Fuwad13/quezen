@@ -71,7 +71,7 @@ func (h *Handler) qr(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) QR(ctx context.Context, userID uuid.UUID, queueID int64, query map[string][]string) (qrImage, error) {
-	q := repo.New(s.pool)
+	q := s.store.Queries()
 	row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: access.QueueView,

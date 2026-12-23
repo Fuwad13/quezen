@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const (
@@ -26,15 +26,15 @@ const (
 )
 
 type Service struct {
-	pool *pgxpool.Pool
+	store postgresql.Store
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func NewService(store postgresql.Store) *Service {
+	return &Service{store: store}
 }
 
 func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, req createInvitationRequest) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueManageMembers)
 		if err != nil {
 			return 0, nil, err
@@ -91,7 +91,7 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (invitationList, error) {
-	q := repo.New(s.pool)
+	q := s.store.Queries()
 	if _, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{
 		UserID:     userID,
 		Permission: access.QueueManageMembers,
@@ -120,7 +120,7 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (in
 }
 
 func (s *Service) Revoke(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, invitationID int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueManageMembers)
 		if err != nil {
 			return 0, nil, err
@@ -144,7 +144,7 @@ func (s *Service) Revoke(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) ListMine(ctx context.Context, userID uuid.UUID) (myInvitationList, error) {
-	rows, err := repo.New(s.pool).ListMyInvitations(ctx, userID)
+	rows, err := s.store.Queries().ListMyInvitations(ctx, userID)
 	if err != nil {
 		return myInvitationList{}, fmt.Errorf("list my invitations: %w", err)
 	}
@@ -166,7 +166,7 @@ func (s *Service) ListMine(ctx context.Context, userID uuid.UUID) (myInvitationL
 }
 
 func (s *Service) Accept(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, invitationID int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		inv, err := q.LockMyInvitation(ctx, repo.LockMyInvitationParams{UserID: userID, ID: invitationID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errNotFound
@@ -219,7 +219,7 @@ func (s *Service) Accept(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) Decline(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, invitationID int64) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		inv, err := q.LockMyInvitationForDecline(ctx, repo.LockMyInvitationForDeclineParams{UserID: userID, ID: invitationID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, nil, errNotFound
@@ -237,7 +237,7 @@ func (s *Service) Decline(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 	})
 }
 
-func checkMemberLimit(ctx context.Context, q *repo.Queries, queueID int64) error {
+func checkMemberLimit(ctx context.Context, q repo.Querier, queueID int64) error {
 	members, err := q.CountInvitationQueueMembers(ctx, queueID)
 	if err != nil {
 		return fmt.Errorf("count members: %w", err)

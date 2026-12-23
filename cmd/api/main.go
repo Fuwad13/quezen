@@ -16,7 +16,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
-	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/history"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/invitation"
@@ -73,9 +72,10 @@ func main() {
 	}
 	defer pool.Close()
 	logger.Infow("connected to database")
+	store := postgresql.NewStore(pool)
 
 	planner := notify.NewPlanner(cfg.VAPID.Enabled())
-	adminService := admin.NewService(pool, planner)
+	adminService := admin.NewService(store, planner)
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		message, err := runAdmin(ctx, adminService, os.Args[2:])
 		if err != nil {
@@ -122,19 +122,19 @@ func main() {
 	}
 
 	validate := httpx.NewValidator()
-	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
-	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled()).WithPlanner(planner)
+	queueHandler := queue.NewHandler(queue.NewService(store, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
+	ticketService := ticket.NewService(store, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled()).WithPlanner(planner)
 	ticketHandler := ticket.NewHandler(
 		ticketService,
 		logger,
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
 		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
 	).WithAuth(authHandler.OptionalUser, authHandler.RequireUser)
-	memberHandler := member.NewHandler(member.NewService(pool), authHandler.RequireUser, validate, logger)
+	memberHandler := member.NewHandler(member.NewService(store), authHandler.RequireUser, validate, logger)
 
-	invitationHandler := invitation.NewHandler(invitation.NewService(pool), authHandler.RequireUser, validate, logger)
+	invitationHandler := invitation.NewHandler(invitation.NewService(store), authHandler.RequireUser, validate, logger)
 
-	channelHandler := channel.NewHandler(channel.NewService(pool, cfg.VAPID.Enabled()), authHandler.RequireUser, validate, logger)
+	channelHandler := channel.NewHandler(channel.NewService(store, cfg.VAPID.Enabled()), authHandler.RequireUser, validate, logger)
 
 	hub := live.NewHub(ctx)
 	var broadcaster live.Broadcaster = hub
@@ -144,16 +144,16 @@ func main() {
 		workerWG.Wait()
 	}()
 	if cfg.VAPID.Enabled() {
-		worker := notify.NewWorker(pool, logger, notify.NewWebPush(pool, cfg.VAPID, notify.NewPushClient()))
+		worker := notify.NewWorker(store, logger, notify.NewWebPush(store, cfg.VAPID, notify.NewPushClient()))
 		broadcaster = worker.WakeOn(hub)
 		workerWG.Go(func() { worker.Run(ctx) })
 	}
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, repo.New(pool), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
-	app.counters = counter.NewHandler(counter.NewService(pool), authHandler.RequireUser, logger)
-	app.history = history.NewHandler(history.NewService(pool), authHandler.RequireUser, logger)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, store.Queries(), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
+	app.counters = counter.NewHandler(counter.NewService(store), authHandler.RequireUser, logger)
+	app.history = history.NewHandler(history.NewService(store), authHandler.RequireUser, logger)
 	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
 	app.mount()
 

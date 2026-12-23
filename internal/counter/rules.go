@@ -21,7 +21,7 @@ type standing struct {
 	open       int32
 }
 
-func standingOf(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID) (standing, error) {
+func standingOf(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (standing, error) {
 	var st standing
 	ok, err := q.HasQueuePermission(ctx, repo.HasQueuePermissionParams{QueueID: queueID, UserID: userID, Permission: access.TicketAnyCounter})
 	if err != nil {
@@ -48,7 +48,7 @@ func (st standing) mayActAt(counterID int64) bool {
 	return st.anyCounter || st.onCounter && st.mine == counterID || !st.onCounter && st.active == 1
 }
 
-func CheckAt(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, counterID int64) error {
+func CheckAt(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, counterID int64) error {
 	st, err := standingOf(ctx, q, queueID, userID)
 	if err != nil {
 		return err
@@ -59,7 +59,7 @@ func CheckAt(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UU
 	return nil
 }
 
-func ForCall(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UUID, requested *int64) (repo.Counter, error) {
+func ForCall(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID, requested *int64) (repo.Counter, error) {
 	st, err := standingOf(ctx, q, queueID, userID)
 	if err != nil {
 		return repo.Counter{}, err
@@ -99,7 +99,7 @@ func ForCall(ctx context.Context, q *repo.Queries, queueID int64, userID uuid.UU
 	return c, nil
 }
 
-func Load(ctx context.Context, q *repo.Queries, queueID int64) ([]Counter, error) {
+func Load(ctx context.Context, q repo.Querier, queueID int64) ([]Counter, error) {
 	counters, err := q.ListCounters(ctx, queueID)
 	if err != nil {
 		return nil, fmt.Errorf("list counters: %w", err)
@@ -138,7 +138,7 @@ func Load(ctx context.Context, q *repo.Queries, queueID int64) ([]Counter, error
 	return out, nil
 }
 
-func Public(ctx context.Context, q *repo.Queries, queueID int64, publicNames string) ([]PublicCounter, map[int64]Place, error) {
+func Public(ctx context.Context, q repo.Querier, queueID int64, publicNames string) ([]PublicCounter, map[int64]Place, error) {
 	counters, err := q.ListCounters(ctx, queueID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list counters: %w", err)

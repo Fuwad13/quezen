@@ -15,20 +15,19 @@ import (
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type Service struct {
-	pool *pgxpool.Pool
+	store postgresql.Store
 }
 
-func NewService(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool}
+func NewService(store postgresql.Store) *Service {
+	return &Service{store: store}
 }
 
 func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (list, error) {
 	var out list
-	err := postgresql.WithSnapshot(ctx, s.pool, func(q *repo.Queries) error {
+	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := q.GetQueueWithPermission(ctx, repo.GetQueueWithPermissionParams{UserID: userID, Permission: access.QueueView, QueueID: queueID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return queuecmd.Refusal(ctx, q, queueID, userID, access.QueueView)
@@ -50,7 +49,7 @@ func (s *Service) Rename(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	case n > maxNameLen:
 		return queuecmd.Response{}, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/name", Code: "too_long", Message: fmt.Sprintf("must be at most %d characters", maxNameLen)})
 	}
-	return s.command(ctx, userID, idem, queueID, counterID, access.CounterManage, func(q *repo.Queries, c repo.Counter) (string, any, error) {
+	return s.command(ctx, userID, idem, queueID, counterID, access.CounterManage, func(q repo.Querier, c repo.Counter) (string, any, error) {
 		if c.Name == name {
 			return "", nil, nil
 		}
@@ -62,13 +61,13 @@ func (s *Service) Rename(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 }
 
 func (s *Service) Join(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64) (queuecmd.Response, error) {
-	return s.command(ctx, userID, idem, queueID, counterID, access.TicketOperate, func(q *repo.Queries, c repo.Counter) (string, any, error) {
+	return s.command(ctx, userID, idem, queueID, counterID, access.TicketOperate, func(q repo.Querier, c repo.Counter) (string, any, error) {
 		return Assign(ctx, q, c.QueueID, userID, userID, &c.ID)
 	})
 }
 
 func (s *Service) Leave(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error) {
-	return s.command(ctx, userID, idem, queueID, 0, access.TicketOperate, func(q *repo.Queries, _ repo.Counter) (string, any, error) {
+	return s.command(ctx, userID, idem, queueID, 0, access.TicketOperate, func(q repo.Querier, _ repo.Counter) (string, any, error) {
 		return Assign(ctx, q, queueID, userID, userID, nil)
 	})
 }
@@ -82,7 +81,7 @@ func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem queuecmd.Ide
 }
 
 func (s *Service) setState(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64, from, to, event string) (queuecmd.Response, error) {
-	return s.command(ctx, userID, idem, queueID, counterID, access.TicketOperate, func(q *repo.Queries, c repo.Counter) (string, any, error) {
+	return s.command(ctx, userID, idem, queueID, counterID, access.TicketOperate, func(q repo.Querier, c repo.Counter) (string, any, error) {
 		if err := CheckAt(ctx, q, c.QueueID, userID, c.ID); err != nil {
 			return "", nil, err
 		}
@@ -96,7 +95,7 @@ func (s *Service) setState(ctx context.Context, userID uuid.UUID, idem queuecmd.
 	})
 }
 
-func Assign(ctx context.Context, q *repo.Queries, queueID int64, actor, target uuid.UUID, counterID *int64) (string, any, error) {
+func Assign(ctx context.Context, q repo.Querier, queueID int64, actor, target uuid.UUID, counterID *int64) (string, any, error) {
 	current, err := q.GetMemberCounter(ctx, repo.GetMemberCounterParams{QueueID: queueID, UserID: target})
 	var from *int64
 	switch {
@@ -121,7 +120,7 @@ func Assign(ctx context.Context, q *repo.Queries, queueID int64, actor, target u
 	return "counter_member_assigned", map[string]any{"user_id": target, "from": from, "to": counterID}, nil
 }
 
-func Find(ctx context.Context, q *repo.Queries, queueID, counterID int64) (repo.Counter, error) {
+func Find(ctx context.Context, q repo.Querier, queueID, counterID int64) (repo.Counter, error) {
 	c, err := q.GetCounter(ctx, repo.GetCounterParams{ID: counterID, QueueID: queueID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repo.Counter{}, errNotFound
@@ -132,10 +131,10 @@ func Find(ctx context.Context, q *repo.Queries, queueID, counterID int64) (repo.
 	return c, nil
 }
 
-type changeFunc func(q *repo.Queries, c repo.Counter) (event string, payload any, err error)
+type changeFunc func(q repo.Querier, c repo.Counter) (event string, payload any, err error)
 
 func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64, permission access.Permission, fn changeFunc) (queuecmd.Response, error) {
-	return queuecmd.Run(ctx, s.pool, queuecmd.UserScope(userID), idem, func(q *repo.Queries) (int, any, error) {
+	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, permission)
 		if err != nil {
 			return 0, nil, err
@@ -169,7 +168,7 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 	})
 }
 
-func listOf(ctx context.Context, q *repo.Queries, queueID, version int64) (list, error) {
+func listOf(ctx context.Context, q repo.Querier, queueID, version int64) (list, error) {
 	counters, err := Load(ctx, q, queueID)
 	if err != nil {
 		return list{}, err

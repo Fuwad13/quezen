@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
@@ -22,7 +23,7 @@ func newPushEnv(t *testing.T, webPush bool) *env {
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
-	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(webPush)
+	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush)
 	h := NewHandler(svc, logger,
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour)).

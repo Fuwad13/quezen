@@ -16,6 +16,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/counter"
+	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/history"
@@ -58,15 +59,15 @@ func newMemberEnvWith(t *testing.T, webPush bool) *memberEnv {
 		})
 	}
 	planner := notify.NewPlanner(webPush)
-	svc := NewService(pool, testAppURL+"/", testSecret()).WithWebPush(webPush).WithPlanner(planner)
-	queues := queue.NewHandler(queue.NewService(pool, testAppURL).WithPlanner(planner), requireUser, httpx.NewValidator(), logger)
+	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush).WithPlanner(planner)
+	queues := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), testAppURL).WithPlanner(planner), requireUser, httpx.NewValidator(), logger)
 	tickets := NewHandler(svc, logger,
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))
 	members := NewMemberHandler(svc, requireUser, logger)
-	counters := counter.NewHandler(counter.NewService(pool), requireUser, logger)
-	team := member.NewHandler(member.NewService(pool), requireUser, httpx.NewValidator(), logger)
-	past := history.NewHandler(history.NewService(pool), requireUser, logger)
+	counters := counter.NewHandler(counter.NewService(postgresql.NewStore(pool)), requireUser, logger)
+	team := member.NewHandler(member.NewService(postgresql.NewStore(pool)), requireUser, httpx.NewValidator(), logger)
+	past := history.NewHandler(history.NewService(postgresql.NewStore(pool)), requireUser, logger)
 	r := chi.NewRouter()
 	r.Route("/api/v1", func(r chi.Router) {
 		queues.Routes(r)
