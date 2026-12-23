@@ -19,6 +19,481 @@ const docTemplate = `{
     "host": "{{.Host}}",
     "basePath": "{{.BasePath}}",
     "paths": {
+        "/admin/queues/{queueId}/close": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Closes an open or paused queue, whoever hosts it, and ends every active ticket as cancelled. Raises the queue's version by one and writes a ` + "`" + `queue_closed` + "`" + ` event, so open screens update and joiners are notified as on a normal close. The host or a manager can reopen it. A closed queue answers 409 ` + "`" + `invalid_transition` + "`" + ` with ` + "`" + `current_state` + "`" + `; an unknown or deleted one 404 ` + "`" + `not_found` + "`" + `. Takes no body.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Close any queue",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminQueue"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "invalid_transition (with current_state)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/users": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every account, newest first. ` + "`" + `email` + "`" + ` keeps accounts whose email contains the text, in any case, and ` + "`" + `status` + "`" + ` keeps only ` + "`" + `active` + "`" + ` or ` + "`" + `disabled` + "`" + ` ones. Page with ` + "`" + `limit` + "`" + ` and the ` + "`" + `next_cursor` + "`" + ` from the previous page, sending the same filters; ` + "`" + `next_cursor` + "`" + ` is null on the last page.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "List accounts",
+                "parameters": [
+                    {
+                        "maxLength": 320,
+                        "type": "string",
+                        "description": "Part of the email",
+                        "name": "email",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "active",
+                            "disabled"
+                        ],
+                        "type": "string",
+                        "description": "Only accounts with this status",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 50,
+                        "description": "Page size",
+                        "name": "limit",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "next_cursor from the previous page",
+                        "name": "cursor",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminUserPage"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/users/{userId}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One account with its status, platform roles and the queues it hosts (deleted queues left out), newest first. ` + "`" + `disabled` + "`" + ` is there only while the account is disabled: when, by which admin (` + "`" + `by` + "`" + ` is null when that account is gone) and the ` + "`" + `reason` + "`" + `, null when none was given.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. An unknown user answers 404 ` + "`" + `not_found` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "User id",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminUserDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/users/{userId}/disable": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Blocks the account and revokes all its sessions. Its requests, token refreshes and sign-ins then answer ` + "`" + `account_disabled` + "`" + `, and its open live streams end within about 15 seconds with ` + "`" + `session_ended` + "`" + `. Its queues are left as they are; close them with POST /admin/queues/{queueId}/close.\nThe body is optional; ` + "`" + `reason` + "`" + ` (up to 500 characters) is kept with the action and shown as ` + "`" + `disabled.reason` + "`" + `. Safe to repeat: disabling a disabled account answers 200 and keeps the first reason. No ` + "`" + `Idempotency-Key` + "`" + ` is needed. Admins cannot disable themselves: 409 ` + "`" + `cannot_disable_self` + "`" + `.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Disable an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "User id",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Why, optional",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/AdminUserDisable"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminUserDetail"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "cannot_disable_self",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/users/{userId}/enable": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lets a disabled account sign in again. Its old sessions stay revoked. Safe to repeat: enabling an active account answers 200 and changes nothing. Takes no body and no ` + "`" + `Idempotency-Key` + "`" + `.\nNeeds the platform permission ` + "`" + `instance.manage` + "`" + ` (admin), else 403 ` + "`" + `forbidden` + "`" + ` with ` + "`" + `required_permission` + "`" + `. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Enable an account",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "User id",
+                        "name": "userId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminUserDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/auth/google/callback": {
             "get": {
                 "description": "Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the ` + "`" + `__Host-qa_at` + "`" + ` access cookie and the ` + "`" + `__Secure-qa_rt` + "`" + ` refresh cookie and redirects to ` + "`" + `{APP_URL}{return_to}` + "`" + `. When sign-in started on another allowed origin, it sets no cookies and instead redirects to ` + "`" + `{origin}/api/v1/auth/handoff?code={code}` + "`" + `. On failure it redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + `, where code is one of ` + "`" + `access_denied` + "`" + `, ` + "`" + `provider_error` + "`" + `, ` + "`" + `invalid_state` + "`" + `, ` + "`" + `invalid_request` + "`" + `, ` + "`" + `exchange_failed` + "`" + `, ` + "`" + `invalid_id_token` + "`" + `, ` + "`" + `email_not_verified` + "`" + `, ` + "`" + `account_disabled` + "`" + `, ` + "`" + `account_conflict` + "`" + `, ` + "`" + `invalid_handoff` + "`" + ` or ` + "`" + `internal_error` + "`" + `. The sign-in page should handle all of them.",
@@ -1388,7 +1863,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A server-sent event stream of one of the signed-in user's tickets, for the status page on any device. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; no queue role is needed. Each ` + "`" + `data` + "`" + ` line is one ` + "`" + `JoinerTicketStreamEvent` + "`" + ` in JSON and ` + "`" + `view` + "`" + ` is the same ` + "`" + `JoinerTicket` + "`" + ` that ` + "`" + `GET /me/tickets/{ticketRef}` + "`" + ` answers.\nThe stream starts with ` + "`" + `retry: 3000` + "`" + `, then a ` + "`" + `snapshot` + "`" + ` event with the current view. After every change to the queue it sends a ` + "`" + `view` + "`" + ` event with the whole new view. ` + "`" + `snapshot` + "`" + ` and ` + "`" + `view` + "`" + ` carry ` + "`" + `id:` + "`" + ` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A ` + "`" + `: ping` + "`" + ` comment comes every 15 seconds. ` + "`" + `Last-Event-ID` + "`" + ` is accepted and ignored: every connection starts with a fresh snapshot.\nAn ` + "`" + `end` + "`" + ` event comes before the server closes the stream for good: ` + "`" + `ticket_ended` + "`" + ` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), ` + "`" + `queue_deleted` + "`" + `, both meaning call ` + "`" + `EventSource.close()` + "`" + `, ` + "`" + `token_expired` + "`" + ` when the access token the stream opened with expires (refresh it, then open a new stream), or ` + "`" + `server_shutdown` + "`" + ` (let the browser reconnect). If the stream closes without ` + "`" + `end` + "`" + `, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A ref that is not one of the caller's tickets answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `. ` + "`" + `EventSource` + "`" + ` does not retry after a non-200 answer, so handle 401, 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "description": "A server-sent event stream of one of the signed-in user's tickets, for the status page on any device. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; no queue role is needed. Each ` + "`" + `data` + "`" + ` line is one ` + "`" + `JoinerTicketStreamEvent` + "`" + ` in JSON and ` + "`" + `view` + "`" + ` is the same ` + "`" + `JoinerTicket` + "`" + ` that ` + "`" + `GET /me/tickets/{ticketRef}` + "`" + ` answers.\nThe stream starts with ` + "`" + `retry: 3000` + "`" + `, then a ` + "`" + `snapshot` + "`" + ` event with the current view. After every change to the queue it sends a ` + "`" + `view` + "`" + ` event with the whole new view. ` + "`" + `snapshot` + "`" + ` and ` + "`" + `view` + "`" + ` carry ` + "`" + `id:` + "`" + ` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A ` + "`" + `: ping` + "`" + ` comment comes every 15 seconds. ` + "`" + `Last-Event-ID` + "`" + ` is accepted and ignored: every connection starts with a fresh snapshot.\nAn ` + "`" + `end` + "`" + ` event comes before the server closes the stream for good: ` + "`" + `ticket_ended` + "`" + ` after the final view, once the ticket is served, skipped, left, removed or cancelled (also right after the snapshot when it had already ended), ` + "`" + `queue_deleted` + "`" + `, both meaning call ` + "`" + `EventSource.close()` + "`" + `, ` + "`" + `token_expired` + "`" + ` when the access token the stream opened with expires (refresh it, then open a new stream), or ` + "`" + `server_shutdown` + "`" + ` (let the browser reconnect). If the stream closes without ` + "`" + `end` + "`" + `, the browser reconnects by itself after 3 seconds. ` + "`" + `session_ended` + "`" + ` comes within about 15 seconds of the account being disabled by an admin: refreshing then answers 401 ` + "`" + `account_disabled` + "`" + `, so do not reconnect. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A ref that is not one of the caller's tickets answers 404 ` + "`" + `not_found` + "`" + `; a deleted queue answers 410 ` + "`" + `queue_deleted` + "`" + `. ` + "`" + `EventSource` + "`" + ` does not retry after a non-200 answer, so handle 401, 404, 410, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
                 "produces": [
                     "text/event-stream",
                     "application/problem+json"
@@ -5140,7 +5615,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "A server-sent event stream of the member dashboard. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; needs ` + "`" + `queue.view` + "`" + ` (every member), so it never answers 403. Open it with ` + "`" + `EventSource` + "`" + ` (send the cookie; a Bearer token needs a client that sets headers). Each ` + "`" + `data` + "`" + ` line is one ` + "`" + `DashboardStreamEvent` + "`" + ` in JSON and ` + "`" + `view` + "`" + ` is the same ` + "`" + `Dashboard` + "`" + ` that ` + "`" + `GET /queues/{queueId}/dashboard` + "`" + ` answers for the caller, with the caller's ` + "`" + `my_access` + "`" + ` and the full phone numbers every member sees.\nThe stream starts with ` + "`" + `retry: 3000` + "`" + `, then a ` + "`" + `snapshot` + "`" + ` event with the current dashboard. After every change to the queue it sends a ` + "`" + `view` + "`" + ` event with the whole new dashboard. ` + "`" + `snapshot` + "`" + ` and ` + "`" + `view` + "`" + ` carry ` + "`" + `id:` + "`" + ` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A ` + "`" + `: ping` + "`" + ` comment comes every 15 seconds. ` + "`" + `Last-Event-ID` + "`" + ` is accepted and ignored: every connection starts with a fresh snapshot.\nAn ` + "`" + `end` + "`" + ` event comes before the server closes the stream for good: ` + "`" + `token_expired` + "`" + ` when the access token the stream opened with expires (refresh it, then open a new stream), ` + "`" + `access_revoked` + "`" + ` when the caller is no longer a member (removed or left), ` + "`" + `queue_deleted` + "`" + `, both meaning call ` + "`" + `EventSource.close()` + "`" + `, or ` + "`" + `server_shutdown` + "`" + ` (let the browser reconnect). If the stream closes without ` + "`" + `end` + "`" + `, the browser reconnects by itself after 3 seconds. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. ` + "`" + `EventSource` + "`" + ` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
+                "description": "A server-sent event stream of the member dashboard. Authenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; needs ` + "`" + `queue.view` + "`" + ` (every member), so it never answers 403. Open it with ` + "`" + `EventSource` + "`" + ` (send the cookie; a Bearer token needs a client that sets headers). Each ` + "`" + `data` + "`" + ` line is one ` + "`" + `DashboardStreamEvent` + "`" + ` in JSON and ` + "`" + `view` + "`" + ` is the same ` + "`" + `Dashboard` + "`" + ` that ` + "`" + `GET /queues/{queueId}/dashboard` + "`" + ` answers for the caller, with the caller's ` + "`" + `my_access` + "`" + ` and the full phone numbers every member sees.\nThe stream starts with ` + "`" + `retry: 3000` + "`" + `, then a ` + "`" + `snapshot` + "`" + ` event with the current dashboard. After every change to the queue it sends a ` + "`" + `view` + "`" + ` event with the whole new dashboard. ` + "`" + `snapshot` + "`" + ` and ` + "`" + `view` + "`" + ` carry ` + "`" + `id:` + "`" + ` set to the queue version; keep the highest version shown and drop any payload whose version is not higher. A ` + "`" + `: ping` + "`" + ` comment comes every 15 seconds. ` + "`" + `Last-Event-ID` + "`" + ` is accepted and ignored: every connection starts with a fresh snapshot.\nAn ` + "`" + `end` + "`" + ` event comes before the server closes the stream for good: ` + "`" + `token_expired` + "`" + ` when the access token the stream opened with expires (refresh it, then open a new stream), ` + "`" + `access_revoked` + "`" + ` when the caller is no longer a member (removed or left), ` + "`" + `queue_deleted` + "`" + `, both meaning call ` + "`" + `EventSource.close()` + "`" + `, or ` + "`" + `server_shutdown` + "`" + ` (let the browser reconnect). If the stream closes without ` + "`" + `end` + "`" + `, the browser reconnects by itself after 3 seconds. ` + "`" + `session_ended` + "`" + ` comes within about 15 seconds of the account being disabled by an admin: refreshing then answers 401 ` + "`" + `account_disabled` + "`" + `, so do not reconnect. Signing out does not end an open stream; it ends at the token's expiry.\nErrors come before the stream starts, as problem+json. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. ` + "`" + `EventSource` + "`" + ` does not retry after a non-200 answer, so handle 401, 404, 429, 500 and 503 yourself. The stream is limited by the API-wide rate limit like any request.",
                 "produces": [
                     "text/event-stream",
                     "application/problem+json"
@@ -6811,6 +7286,217 @@ const docTemplate = `{
                 }
             }
         },
+        "AdminQueue": {
+            "type": "object",
+            "required": [
+                "active_count",
+                "id",
+                "name",
+                "slug",
+                "state",
+                "version"
+            ],
+            "properties": {
+                "active_count": {
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "id": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "example": 42
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string",
+                    "example": "a1B2c3D4e5F6"
+                },
+                "state": {
+                    "$ref": "#/definitions/QueueState"
+                },
+                "version": {
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "AdminUser": {
+            "type": "object",
+            "required": [
+                "avatar_url",
+                "created_at",
+                "display_name",
+                "email",
+                "id",
+                "last_login_at",
+                "platform_roles",
+                "status"
+            ],
+            "properties": {
+                "avatar_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "display_name": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "last_login_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "platform_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "admin"
+                        ]
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "disabled"
+                    ]
+                }
+            }
+        },
+        "AdminUserDetail": {
+            "type": "object",
+            "required": [
+                "avatar_url",
+                "created_at",
+                "display_name",
+                "email",
+                "hosted_queues",
+                "id",
+                "last_login_at",
+                "platform_roles",
+                "status"
+            ],
+            "properties": {
+                "avatar_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "disabled": {
+                    "$ref": "#/definitions/AdminUserDisabled"
+                },
+                "display_name": {
+                    "type": "string"
+                },
+                "email": {
+                    "type": "string",
+                    "format": "email"
+                },
+                "hosted_queues": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AdminQueue"
+                    }
+                },
+                "id": {
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "last_login_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "platform_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "admin"
+                        ]
+                    }
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "disabled"
+                    ]
+                }
+            }
+        },
+        "AdminUserDisable": {
+            "type": "object",
+            "properties": {
+                "reason": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "x-nullable": true,
+                    "example": "Spam queues"
+                }
+            }
+        },
+        "AdminUserDisabled": {
+            "type": "object",
+            "required": [
+                "at",
+                "by",
+                "reason"
+            ],
+            "properties": {
+                "at": {
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "by": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "reason": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "AdminUserPage": {
+            "type": "object",
+            "required": [
+                "items",
+                "next_cursor"
+            ],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AdminUser"
+                    }
+                },
+                "next_cursor": {
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
         "CallRequest": {
             "type": "object",
             "properties": {
@@ -8410,7 +9096,8 @@ const docTemplate = `{
                 "ticket.view_phone",
                 "counter.manage",
                 "ticket.operate_any_counter",
-                "queue.view_history"
+                "queue.view_history",
+                "instance.manage"
             ],
             "x-enum-varnames": [
                 "QueueView",
@@ -8422,7 +9109,8 @@ const docTemplate = `{
                 "TicketViewPhone",
                 "CounterManage",
                 "TicketAnyCounter",
-                "QueueViewHistory"
+                "QueueViewHistory",
+                "InstanceManage"
             ]
         },
         "PhoneView": {
@@ -8475,6 +9163,7 @@ const docTemplate = `{
                         "member_limit",
                         "invitation_limit",
                         "host_role_locked",
+                        "cannot_disable_self",
                         "queue_paused",
                         "queue_closed",
                         "queue_full",

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/docs"
+	"github.com/Fuwad13/quezen/internal/admin"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/channel"
 	"github.com/Fuwad13/quezen/internal/config"
@@ -61,6 +62,7 @@ type application struct {
 	channels      *channel.Handler
 	counters      *counter.Handler
 	history       *history.Handler
+	admin         *admin.Handler
 	streams       router
 	rateLimiter   ratelimiter.RateLimiter
 }
@@ -145,6 +147,9 @@ func (app *application) mount() {
 				}
 				if app.history != nil {
 					app.history.Routes(r)
+				}
+				if app.admin != nil {
+					app.admin.Routes(r)
 				}
 				if app.tickets != nil {
 					app.tickets.Routes(r)

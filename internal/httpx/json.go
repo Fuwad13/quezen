@@ -47,7 +47,7 @@ type Problem struct {
 	Title              string            `json:"title"`
 	Status             int               `json:"status"`
 	Detail             string            `json:"detail,omitempty"`
-	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,already_in_queue,rate_limited,queue_busy,channel_disabled,subscription_limit,nobody_waiting,already_last,counter_busy,counter_closed,undo_not_allowed,undo_expired,timeout,internal_error"`
+	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,cannot_disable_self,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,already_in_queue,rate_limited,queue_busy,channel_disabled,subscription_limit,nobody_waiting,already_last,counter_busy,counter_closed,undo_not_allowed,undo_expired,timeout,internal_error"`
 	RequestID          string            `json:"request_id"`
 	Errors             []FieldError      `json:"errors,omitempty"`
 	RequiredPermission access.Permission `json:"required_permission,omitempty"`

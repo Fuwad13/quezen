@@ -45,6 +45,10 @@ curl localhost:8080/api/v1/health
 
 Open the Swagger UI at <http://localhost:8080/api/v1/docs>. The spec is at `/api/v1/docs/doc.json`.
 
+### Admins
+
+Admin routes live under `/api/v1/admin` and need the `admin` platform role. To make someone an admin, have them sign in once, then run `make admin-grant email=<email>` (or `bin/api admin grant <email>` on a server). `admin-revoke` takes the role away. Both use the same configuration as the API, and admin actions are recorded in the `admin_action` table.
+
 ### Errors
 
 Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem, sent as `application/problem+json`:
@@ -136,6 +140,11 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `POST`   | `/api/v1/me/tickets/{ticketRef}/leave`                               | access            | Leave with one of the signed-in user's tickets; safe to repeat, no `Idempotency-Key`                                                                                                                                                                                                                              |
 | `POST`   | `/api/v1/me/tickets/{ticketRef}/push-subscriptions`                  | access            | Store a push subscription for one of the signed-in user's tickets                                                                                                                                                                                                                                                 |
 | `DELETE` | `/api/v1/me/tickets/{ticketRef}/push-subscriptions/{subscriptionId}` | access            | Remove a push subscription from one of the signed-in user's tickets                                                                                                                                                                                                                                               |
+| `GET`    | `/api/v1/admin/users`                                                | access            | Admin only. List accounts, newest first; filter by part of the `email` and by `status`                                                                                                                                                                                                                            |
+| `GET`    | `/api/v1/admin/users/{userId}`                                       | access            | Admin only. One account: status, platform roles, hosted queues, and who disabled it and why                                                                                                                                                                                                                       |
+| `POST`   | `/api/v1/admin/users/{userId}/disable`                               | access            | Admin only. Block an account and revoke its sessions; optional `reason`. Not on yourself: `409 cannot_disable_self`                                                                                                                                                                                               |
+| `POST`   | `/api/v1/admin/users/{userId}/enable`                                | access            | Admin only. Let a disabled account sign in again                                                                                                                                                                                                                                                                  |
+| `POST`   | `/api/v1/admin/queues/{queueId}/close`                               | access            | Admin only. Close any queue and cancel its active tickets; needs an `Idempotency-Key`                                                                                                                                                                                                                             |
 
 ### Make targets
 
@@ -145,6 +154,7 @@ Joining a queue also needs an `Idempotency-Key`. A retry with the same key and b
 | `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild                    |
 | `make build`                                          | Build `bin/api`                                                                          |
 | `make test`                                           | Run tests with the race detector; set `TEST_DATABASE_URL` to also run the database tests |
+| `make admin-grant email=x` / `admin-revoke email=x`   | Make an account an admin, or stop it being one                                           |
 | `make tidy`                                           | `go mod tidy`                                                                            |
 | `make gen-sql`                                        | Generate Go code from SQL with sqlc                                                      |
 | `make gen-docs`                                       | Generate Swagger docs with swag                                                          |
@@ -159,6 +169,7 @@ The database tests create a temporary database for each test from `TEST_DATABASE
 ```
 cmd/api/                       entry point: config, wiring, routes, server
 internal/
+  admin/                       admin routes: accounts, closing any queue, granting the admin role
   auth/                        JWT issuing and validation, the signed-in user
   config/                      typed config loaded and validated from the environment
   db/

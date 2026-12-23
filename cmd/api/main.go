@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
 	_ "time/tzdata"
 
+	"github.com/Fuwad13/quezen/internal/admin"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/channel"
 	"github.com/Fuwad13/quezen/internal/config"
@@ -71,6 +73,18 @@ func main() {
 	defer pool.Close()
 	logger.Infow("connected to database")
 
+	planner := notify.NewPlanner(cfg.VAPID.Enabled())
+	adminService := admin.NewService(pool, planner)
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		message, err := runAdmin(ctx, adminService, os.Args[2:])
+		if err != nil {
+			pool.Close()
+			logger.Fatalw("admin command failed", "error", err)
+		}
+		fmt.Println(message)
+		return
+	}
+
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
 	if cfg.Redis.Enabled {
 		cacheClient, err = cache.NewRedisClient(cfg.Redis.DSN)
@@ -107,7 +121,6 @@ func main() {
 	}
 
 	validate := httpx.NewValidator()
-	planner := notify.NewPlanner(cfg.VAPID.Enabled())
 	queueHandler := queue.NewHandler(queue.NewService(pool, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
 	ticketService := ticket.NewService(pool, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled()).WithPlanner(planner)
 	ticketHandler := ticket.NewHandler(
@@ -140,6 +153,7 @@ func main() {
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
 	app.counters = counter.NewHandler(counter.NewService(pool), authHandler.RequireUser, logger)
 	app.history = history.NewHandler(history.NewService(pool), authHandler.RequireUser, logger)
+	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

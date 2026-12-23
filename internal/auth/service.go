@@ -360,7 +360,18 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 		if err != nil {
 			return fmt.Errorf("find refresh token: %w", err)
 		}
-		if row.SessionRevokedAt != nil || !now.Before(row.SessionExpiresAt) || !now.Before(row.ExpiresAt) {
+		if row.SessionRevokedAt != nil {
+			user, err := q.GetUserByID(ctx, row.UserID)
+			if err != nil {
+				return fmt.Errorf("load user: %w", err)
+			}
+			outcome = ErrRefreshInvalid
+			if user.Status != statusActive {
+				outcome = ErrAccountDisabled
+			}
+			return nil
+		}
+		if !now.Before(row.SessionExpiresAt) || !now.Before(row.ExpiresAt) {
 			outcome = ErrRefreshInvalid
 			return nil
 		}

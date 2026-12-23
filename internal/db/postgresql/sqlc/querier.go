@@ -52,6 +52,7 @@ type Querier interface {
 	GetIdempotencyRecord(ctx context.Context, arg GetIdempotencyRecordParams) (GetIdempotencyRecordRow, error)
 	GetIdentityByProviderSubject(ctx context.Context, arg GetIdentityByProviderSubjectParams) (UserIdentity, error)
 	GetJoinedEventID(ctx context.Context, ticketID pgtype.Int8) (int64, error)
+	GetLastUserAdminAction(ctx context.Context, arg GetLastUserAdminActionParams) (GetLastUserAdminActionRow, error)
 	GetMemberCounter(ctx context.Context, arg GetMemberCounterParams) (int64, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
 	GetPlanEvent(ctx context.Context, arg GetPlanEventParams) (GetPlanEventRow, error)
@@ -69,12 +70,15 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, email string) (AppUser, error)
 	GetUserByID(ctx context.Context, id uuid.UUID) (AppUser, error)
 	GetUserTicketByRef(ctx context.Context, arg GetUserTicketByRefParams) (Ticket, error)
+	GrantPlatformRole(ctx context.Context, arg GrantPlatformRoleParams) (int64, error)
+	HasPlatformPermission(ctx context.Context, arg HasPlatformPermissionParams) (bool, error)
 	HasQueuePermission(ctx context.Context, arg HasQueuePermissionParams) (bool, error)
 	HistoryJoins(ctx context.Context, arg HistoryJoinsParams) ([]HistoryJoinsRow, error)
 	HistoryOutcomes(ctx context.Context, arg HistoryOutcomesParams) ([]HistoryOutcomesRow, error)
 	HistoryStepCalls(ctx context.Context, arg HistoryStepCallsParams) ([]HistoryStepCallsRow, error)
 	HistoryStepEnds(ctx context.Context, arg HistoryStepEndsParams) ([]HistoryStepEndsRow, error)
 	HistoryStepJoins(ctx context.Context, arg HistoryStepJoinsParams) ([]HistoryStepJoinsRow, error)
+	InsertAdminAction(ctx context.Context, arg InsertAdminActionParams) error
 	InsertInvitation(ctx context.Context, arg InsertInvitationParams) (InsertInvitationRow, error)
 	InsertNotificationAttempt(ctx context.Context, arg InsertNotificationAttemptParams) error
 	InsertNotificationJobs(ctx context.Context, arg InsertNotificationJobsParams) (int64, error)
@@ -93,6 +97,7 @@ type Querier interface {
 	ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error)
 	ListHistory(ctx context.Context, arg ListHistoryParams) ([]ListHistoryRow, error)
 	ListHistoryCounters(ctx context.Context, queueID int64) ([]ListHistoryCountersRow, error)
+	ListHostedQueuesForAdmin(ctx context.Context, userID uuid.UUID) ([]ListHostedQueuesForAdminRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
@@ -105,6 +110,7 @@ type Querier interface {
 	ListUndoableEvents(ctx context.Context, arg ListUndoableEventsParams) ([]QueueEvent, error)
 	ListUserActiveTickets(ctx context.Context, userID *uuid.UUID) ([]Ticket, error)
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	ListUsersForAdmin(ctx context.Context, arg ListUsersForAdminParams) ([]ListUsersForAdminRow, error)
 	ListWaitingTicketIDs(ctx context.Context, queueID int64) ([]int64, error)
 	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
@@ -114,6 +120,7 @@ type Querier interface {
 	LockQueueByUserTicketRef(ctx context.Context, arg LockQueueByUserTicketRefParams) (Queue, error)
 	LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 	LockQueueWithPermission(ctx context.Context, arg LockQueueWithPermissionParams) (Queue, error)
+	LockQueueWithPlatformPermission(ctx context.Context, arg LockQueueWithPlatformPermissionParams) (Queue, error)
 	LockTicketByTokenHash(ctx context.Context, tokenHash []byte) (Ticket, error)
 	LockTicketInQueue(ctx context.Context, arg LockTicketInQueueParams) (Ticket, error)
 	LockTicketQueue(ctx context.Context, id int64) (LockTicketQueueRow, error)
@@ -137,6 +144,7 @@ type Querier interface {
 	RetryNotificationJob(ctx context.Context, arg RetryNotificationJobParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
+	RevokePlatformRole(ctx context.Context, arg RevokePlatformRoleParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
 	SetCounterState(ctx context.Context, arg SetCounterStateParams) (Counter, error)
 	SetLockTimeout(ctx context.Context) error
@@ -145,6 +153,7 @@ type Querier interface {
 	SetQueueState(ctx context.Context, arg SetQueueStateParams) (Queue, error)
 	SetTicketDeliveryStatus(ctx context.Context, arg SetTicketDeliveryStatusParams) error
 	SetTicketNotifications(ctx context.Context, arg SetTicketNotificationsParams) (Ticket, error)
+	SetUserStatus(ctx context.Context, arg SetUserStatusParams) (int64, error)
 	SoftDeleteQueue(ctx context.Context, id int64) (Queue, error)
 	StartServingTicket(ctx context.Context, id int64) (Ticket, error)
 	TakeTicketNumber(ctx context.Context, id int64) (Queue, error)

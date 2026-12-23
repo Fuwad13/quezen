@@ -519,6 +519,13 @@ func TestRefreshFailures(t *testing.T) {
 			}
 			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
 		}, 401, "account_disabled"},
+		{"disabled account with its session revoked", func(e *testEnv, s session) req {
+			_, _ = e.store.RevokeAuthSession(e.t.Context(), revokeParams(sessionID(e.t, e.signer, s.access.Value)))
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+			return req{method: http.MethodPost, path: "/api/v1/auth/refresh", cookies: []*http.Cookie{s.refresh}, header: sameOriginHeader()}
+		}, 401, "account_disabled"},
 	}
 
 	for _, tt := range tests {
