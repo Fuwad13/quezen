@@ -2889,7 +2889,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).\nAnswers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.\nCounters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{\"pointer\": \"/counter_id\", \"code\": \"required\"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).\nAnswers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.\nCounters: only a member at a counter can call, and only to that counter, whatever their role and also when the queue has one counter; join one first with POST /queues/{queueId}/counters/{counterId}/join. The ticket is called to the caller's counter; the optional body's `counter_id` names the counter the caller expects to be at. A caller on no counter, or on another one, answers 409 `not_at_counter`. A `counter_id` that is not an active counter of the queue gives 422 `{\"pointer\": \"/counter_id\", \"code\": \"not_allowed\"}`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -2959,7 +2959,7 @@
                         }
                     },
                     "409": {
-                        "description": "nobody_waiting, counter_closed",
+                        "description": "nobody_waiting, counter_closed, not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -3392,7 +3392,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Takes the caller off their counter. Tickets called to it or in service there stay. Raises the queue's version by one and writes a `counter_member_assigned` event; a caller on no counter changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role).\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "Takes the caller off their counter. While another member stays on it, its tickets stay too. Raises the queue's version by one and writes a `counter_member_assigned` event; a caller on no counter changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role).\nThe last member on a counter with a `called` or `serving` ticket cannot leave it: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -3446,6 +3446,12 @@
                     },
                     "404": {
                         "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "counter_busy",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -3621,7 +3627,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets the counter's state to `closed`. Calls to it answer 409 `counter_closed`; tickets called to it or in service there stay, and can still be served, skipped or moved back. Raises the queue's version by one and writes a `counter_closed` event. A counter that is not `open` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "Sets the counter's state to `closed`. Calls to it answer 409 `counter_closed`; a counter with a `called` or `serving` ticket cannot close, whoever closes it: 409 `counter_busy`, until those people are served, skipped, removed or moved back. Raises the queue's version by one and writes a `counter_closed` event. A counter that is not `open` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller on that counter, or `ticket.operate_any_counter` (host or manager), which works at any counter without being on it; anyone else gets 403 `forbidden` with that `required_permission`.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -3688,7 +3694,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state)",
+                        "description": "invalid_transition (with current_state), counter_busy",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -3739,7 +3745,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Puts the caller on the counter, moving them off any other counter of the queue. A member is on at most one counter. Raises the queue's version by one and writes a `counter_member_assigned` event. A change that changes nothing answers 200 with the list, without a new version or event. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role). Host and manager put other members on counters with PATCH /queues/{queueId}/members/{userId}.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`. A closed counter can be joined.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "Puts the caller on the counter, moving them off any other counter of the queue. A member is on at most one counter. Raises the queue's version by one and writes a `counter_member_assigned` event. A change that changes nothing answers 200 with the list, without a new version or event. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role). Host and manager put other members on counters with PATCH /queues/{queueId}/members/{userId}.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`. A closed counter can be joined.\nThe last member on a counter with a `called` or `serving` ticket cannot move to another one: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -3805,6 +3811,12 @@
                             "$ref": "#/definitions/Problem"
                         }
                     },
+                    "409": {
+                        "description": "counter_busy",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
                     "422": {
                         "description": "idempotency_key_reused",
                         "schema": {
@@ -3851,7 +3863,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets the counter's state to `open`. It can be called to again. Raises the queue's version by one and writes a `counter_opened` event. A counter that is not `closed` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "Sets the counter's state to `open`. It can be called to again. Raises the queue's version by one and writes a `counter_opened` event. A counter that is not `closed` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller on that counter, or `ticket.operate_any_counter` (host or manager), which works at any counter without being on it; anyone else gets 403 `forbidden` with that `required_permission`.\nA `counterId` that is not an active counter of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -4041,7 +4053,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed since, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5082,7 +5094,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Removes a manager or staff member from the queue. Removing someone else needs `queue.manage_members` (host only); any manager or staff member may remove themselves to leave the queue. The host cannot be removed or leave: 409 `host_role_locked`; the host deletes the queue instead. Raises the queue's version by one and writes a `member_removed` event. The removed user gets 404 on their next request for the queue.\nA `userId` that is not a member of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on the role change; a retry after leaving still replays 204.",
+                "description": "Removes a manager or staff member from the queue. Removing someone else needs `queue.manage_members` (host only); any manager or staff member may remove themselves to leave the queue. The host cannot be removed or leave: 409 `host_role_locked`; the host deletes the queue instead. The last member on a counter with a `called` or `serving` ticket cannot be removed or leave: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins that counter. Raises the queue's version by one and writes a `member_removed` event. The removed user gets 404 on their next request for the queue.\nA `userId` that is not a member of the queue answers 404 `not_found`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on the role change; a retry after leaving still replays 204.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5146,7 +5158,7 @@
                         }
                     },
                     "409": {
-                        "description": "host_role_locked",
+                        "description": "host_role_locked, counter_busy",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -5195,7 +5207,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{\"pointer\": \"\", \"code\": \"no_fields\"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. Tickets at a counter stay when its member leaves it.\nA change raises the queue's version by one and writes one event: `member_role_changed` when the role changes (with the counter change in its payload), else `counter_member_assigned`. Sending values the member already has answers 200 and changes nothing. Answers with the member after the change.\nA `userId` that is not a member of the queue answers 404 `not_found`. Field errors: a `role` other than `manager` or `staff`, or `null`, gives `{\"pointer\": \"/role\", \"code\": \"not_allowed\"}`; a `counter_id` that is not an active counter of the queue gives `{\"pointer\": \"/counter_id\", \"code\": \"not_allowed\"}`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
+                "description": "JSON merge patch with `role`, `counter_id` or both; at least one, else 422 `{\"pointer\": \"\", \"code\": \"no_fields\"}`. `role` switches a member between `manager` and `staff` and needs `queue.manage_members` (host only); the host's role cannot change: 409 `host_role_locked`. `counter_id` puts the member on that counter, moving them off any other, and `null` takes them off their counter; it needs `counter.manage` (host or manager), and works for the host too. The last member on a counter with a `called` or `serving` ticket cannot be moved or taken off it: 409 `counter_busy` and nothing changes, the role included, until those people are served, skipped, removed or moved back, or another member joins.\nA change raises the queue's version by one and writes one event: `member_role_changed` when the role changes (with the counter change in its payload), else `counter_member_assigned`. Sending values the member already has answers 200 and changes nothing. Answers with the member after the change.\nA `userId` that is not a member of the queue answers 404 `not_found`. Field errors: a `role` other than `manager` or `staff`, or `null`, gives `{\"pointer\": \"/role\", \"code\": \"not_allowed\"}`; a `counter_id` that is not an active counter of the queue gives `{\"pointer\": \"/counter_id\", \"code\": \"not_allowed\"}`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.",
                 "consumes": [
                     "application/json",
                     "application/merge-patch+json"
@@ -5275,7 +5287,7 @@
                         }
                     },
                     "409": {
-                        "description": "host_role_locked",
+                        "description": "host_role_locked, counter_busy",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6138,7 +6150,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.\nCounters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{\"pointer\": \"/counter_id\", \"code\": \"required\"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.\nCounters: only a member at a counter can call, and only to that counter, whatever their role and also when the queue has one counter; join one first with POST /queues/{queueId}/counters/{counterId}/join. The ticket is called to the caller's counter; the optional body's `counter_id` names the counter the caller expects to be at. A caller on no counter, or on another one, answers 409 `not_at_counter`. A `counter_id` that is not an active counter of the queue gives 422 `{\"pointer\": \"/counter_id\", \"code\": \"not_allowed\"}`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6216,7 +6228,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state), counter_closed",
+                        "description": "invalid_transition (with current_state), counter_closed, not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6267,7 +6279,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time, its `counter_id` and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.\nA waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the moved ticket.\nCounters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.",
+                "description": "Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time, its `counter_id` and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.\nA waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the moved ticket.\nCounters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`. A waiting ticket needs only `ticket.operate`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6346,7 +6358,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state), already_last",
+                        "description": "invalid_transition (with current_state), already_last, not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6397,7 +6409,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`. A waiting ticket needs only `ticket.operate`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -6464,7 +6476,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state)",
+                        "description": "invalid_transition (with current_state), not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6515,7 +6527,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -6582,7 +6594,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state)",
+                        "description": "invalid_transition (with current_state), not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6633,7 +6645,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version` and the ticket. Send no body.\nCounters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -6700,7 +6712,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state)",
+                        "description": "invalid_transition (with current_state), not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -6751,7 +6763,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per counter can be in service at a time: while another ticket at the same counter is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.\nCounters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per counter can be in service at a time: while another ticket at the same counter is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.\nAnswers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.\nCounters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -6818,7 +6830,7 @@
                         }
                     },
                     "409": {
-                        "description": "invalid_transition (with current_state), counter_busy",
+                        "description": "invalid_transition (with current_state), counter_busy, not_at_counter",
                         "schema": {
                             "$ref": "#/definitions/Problem"
                         }
@@ -9366,6 +9378,7 @@
                         "already_last",
                         "counter_busy",
                         "counter_closed",
+                        "not_at_counter",
                         "undo_not_allowed",
                         "undo_expired",
                         "timeout",

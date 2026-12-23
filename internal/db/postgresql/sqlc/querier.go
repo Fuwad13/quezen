@@ -24,6 +24,7 @@ type Querier interface {
 	ClaimNotificationJobs(ctx context.Context, arg ClaimNotificationJobsParams) ([]ClaimNotificationJobsRow, error)
 	CountActiveTickets(ctx context.Context, queueID int64) (CountActiveTicketsRow, error)
 	CountBusyCountersFrom(ctx context.Context, arg CountBusyCountersFromParams) (int32, error)
+	CountCounterMembers(ctx context.Context, counterID int64) (int32, error)
 	CountCounters(ctx context.Context, queueID int64) (CountCountersRow, error)
 	CountDashboardTickets(ctx context.Context, arg CountDashboardTicketsParams) (CountDashboardTicketsRow, error)
 	CountHostedQueues(ctx context.Context, userID uuid.UUID) (int64, error)
@@ -31,6 +32,7 @@ type Querier interface {
 	CountPendingInvitations(ctx context.Context, queueID int64) (int64, error)
 	CountPushSubscriptions(ctx context.Context, ticketID int64) (int64, error)
 	CountWaitingAhead(ctx context.Context, arg CountWaitingAheadParams) (int32, error)
+	CounterHasUnfinishedTicket(ctx context.Context, counterID pgtype.Int8) (bool, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
 	CreateCounters(ctx context.Context, arg CreateCountersParams) error
 	CreateIdempotencyRecord(ctx context.Context, arg CreateIdempotencyRecordParams) error

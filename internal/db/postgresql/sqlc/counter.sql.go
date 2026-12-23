@@ -67,6 +67,22 @@ func (q *Queries) CountBusyCountersFrom(ctx context.Context, arg CountBusyCounte
 	return column_1, err
 }
 
+const countCounterMembers = `-- name: CountCounterMembers :one
+SELECT
+    count(*)::integer
+FROM
+    counter_member
+WHERE
+    counter_id = $1
+`
+
+func (q *Queries) CountCounterMembers(ctx context.Context, counterID int64) (int32, error) {
+	row := q.db.QueryRow(ctx, countCounterMembers, counterID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countCounters = `-- name: CountCounters :one
 SELECT
     count(*)::integer AS active,
@@ -93,6 +109,26 @@ func (q *Queries) CountCounters(ctx context.Context, queueID int64) (CountCounte
 	var i CountCountersRow
 	err := row.Scan(&i.Active, &i.Open)
 	return i, err
+}
+
+const counterHasUnfinishedTicket = `-- name: CounterHasUnfinishedTicket :one
+SELECT
+    EXISTS (
+        SELECT
+            1
+        FROM
+            ticket
+        WHERE
+            counter_id = $1
+            AND state IN ('called', 'serving')
+    )
+`
+
+func (q *Queries) CounterHasUnfinishedTicket(ctx context.Context, counterID pgtype.Int8) (bool, error) {
+	row := q.db.QueryRow(ctx, counterHasUnfinishedTicket, counterID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const createCounters = `-- name: CreateCounters :exec

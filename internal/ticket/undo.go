@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/counter"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -36,7 +37,7 @@ var errUndoExpired = &queuecmd.Error{Status: http.StatusConflict, Code: "undo_ex
 
 // @Summary		Undo a ticket action
 // @Description	Reverses one of the last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
-// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed since, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
 // @Description	Needs `ticket.operate` (host, manager or staff); any such member may undo any action. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -140,10 +141,22 @@ func undoBlock(ctx context.Context, q repo.Querier, ev repo.QueueEvent, now time
 	if payload.Before.CounterID == nil {
 		return before, undoNotAllowed("the ticket's counter is not known")
 	}
-	if _, err := q.GetCounter(ctx, repo.GetCounterParams{ID: *payload.Before.CounterID, QueueID: ev.QueueID}); errors.Is(err, pgx.ErrNoRows) {
+	at, err := q.GetCounter(ctx, repo.GetCounterParams{ID: *payload.Before.CounterID, QueueID: ev.QueueID})
+	if errors.Is(err, pgx.ErrNoRows) {
 		return before, undoNotAllowed("the ticket's counter was removed")
-	} else if err != nil {
+	}
+	if err != nil {
 		return before, fmt.Errorf("get counter: %w", err)
+	}
+	if at.State == counter.StateClosed {
+		return before, undoNotAllowed("the ticket's counter is closed")
+	}
+	members, err := q.CountCounterMembers(ctx, at.ID)
+	if err != nil {
+		return before, fmt.Errorf("count counter members: %w", err)
+	}
+	if members == 0 {
+		return before, undoNotAllowed("nobody is at the ticket's counter")
 	}
 	if payload.Before.State == stateServing {
 		busy, err := q.OtherServingAtCounter(ctx, repo.OtherServingAtCounterParams{CounterID: pgtype.Int8{Int64: *payload.Before.CounterID, Valid: true}, ID: ev.TicketID.Int64})

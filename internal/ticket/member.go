@@ -134,7 +134,7 @@ func (h *MemberHandler) get(w http.ResponseWriter, r *http.Request) {
 // @Summary		Call the next ticket
 // @Description	Calls the first waiting ticket: whoever is first when the server takes the queue lock, not whoever the member saw. Two presses at once call two different tickets, or the second answers 409 `nobody_waiting`. Several tickets may be called at the same time. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff).
 // @Description	Answers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.
-// @Description	Counters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{"pointer": "/counter_id", "code": "required"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
+// @Description	Counters: only a member at a counter can call, and only to that counter, whatever their role and also when the queue has one counter; join one first with POST /queues/{queueId}/counters/{counterId}/join. The ticket is called to the caller's counter; the optional body's `counter_id` names the counter the caller expects to be at. A caller on no counter, or on another one, answers 409 `not_at_counter`. A `counter_id` that is not an active counter of the queue gives 422 `{"pointer": "/counter_id", "code": "not_allowed"}`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per press and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			tickets
 // @Accept			json
@@ -148,7 +148,7 @@ func (h *MemberHandler) get(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"nobody_waiting, counter_closed"
+// @Failure		409				{object}	httpx.Problem	"nobody_waiting, counter_closed, not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -176,7 +176,7 @@ func (h *MemberHandler) callNext(w http.ResponseWriter, r *http.Request) {
 // @Summary		Call a chosen ticket
 // @Description	Calls one waiting ticket, in or out of line order. A ticket that is not waiting answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the called ticket. Send no body, or a `CallRequest`.
-// @Description	Counters: the ticket is called to the counter in the optional body's `counter_id`, else the caller's counter, else the queue's only counter. Staff call only to their own counter, or to the only counter when they are on none; another counter, or no counter in a queue with 2 or more, answers 403 `forbidden` with `required_permission` `ticket.operate_any_counter`. Host and manager (`ticket.operate_any_counter`) call to any counter, and on no counter in a queue with 2 or more counters must send `counter_id`, else 422 `{"pointer": "/counter_id", "code": "required"}`. A `counter_id` that is not an active counter of the queue gives `not_allowed`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
+// @Description	Counters: only a member at a counter can call, and only to that counter, whatever their role and also when the queue has one counter; join one first with POST /queues/{queueId}/counters/{counterId}/join. The ticket is called to the caller's counter; the optional body's `counter_id` names the counter the caller expects to be at. A caller on no counter, or on another one, answers 409 `not_at_counter`. A `counter_id` that is not an active counter of the queue gives 422 `{"pointer": "/counter_id", "code": "not_allowed"}`. A closed counter answers 409 `counter_closed`. Several tickets can be called to one counter. The ticket's `counter_id` is set, and joiners see the counter's name.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Accept			json
@@ -191,7 +191,7 @@ func (h *MemberHandler) callNext(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_closed"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_closed, not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -236,7 +236,7 @@ func readOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // @Summary		Start serving a called ticket
 // @Description	Marks a called ticket as being served, when the person reaches the counter: its state becomes `serving` and `service_started_at` is set; `called_at` is kept. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Only one ticket per counter can be in service at a time: while another ticket at the same counter is `serving`, this answers 409 `counter_busy`; serve, move back or remove that ticket first. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version`, the ticket, and `undo` (action `ticket_serving_started`): undoing it within 10 seconds puts the ticket back to `called`. People in line see the number in `serving_numbers` on the public queue and the joiner ticket. Send no body.
-// @Description	Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
+// @Description	Counters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -249,7 +249,7 @@ func readOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_busy"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_busy, not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -264,7 +264,7 @@ func (h *MemberHandler) startServing(w http.ResponseWriter, r *http.Request) {
 // @Summary		Serve a ticket
 // @Description	Marks a serving or called ticket as served and ends it; a called ticket can be served without starting service first, and then has no `service_started_at`. A ticket in any other state answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
-// @Description	Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
+// @Description	Counters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -277,7 +277,7 @@ func (h *MemberHandler) startServing(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -292,7 +292,7 @@ func (h *MemberHandler) serve(w http.ResponseWriter, r *http.Request) {
 // @Summary		Skip a called ticket
 // @Description	Ends a called ticket as `no_show`. A ticket in any other state, including `serving`, answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
-// @Description	Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
+// @Description	Counters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -305,7 +305,7 @@ func (h *MemberHandler) serve(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -320,7 +320,7 @@ func (h *MemberHandler) skip(w http.ResponseWriter, r *http.Request) {
 // @Summary		Remove a ticket
 // @Description	Ends a waiting, called or serving ticket as `removed`. A finished ticket answers 409 `invalid_transition` with `current_state`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the ticket. Send no body.
-// @Description	Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
+// @Description	Counters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`. A waiting ticket needs only `ticket.operate`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -333,7 +333,7 @@ func (h *MemberHandler) skip(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -349,7 +349,7 @@ func (h *MemberHandler) remove(w http.ResponseWriter, r *http.Request) {
 // @Description	Moves a waiting, called or serving ticket further down the line; it becomes waiting and loses its call time, its `counter_id` and `service_started_at`. `mode=places` moves it back `places` places (1 to 500), counting a called or serving ticket as having 0 people ahead, so a called ticket moved back 2 waits with 2 ahead at position 3. `mode=end` puts it last. The result is clamped to the end of the line, and a called ticket with nobody else waiting becomes waiting at position 1.
 // @Description	A waiting ticket that is already last answers 409 `already_last` and nothing changes. A finished ticket answers 409 `invalid_transition` with `current_state`. Send `places` only with `mode=places`; anything else answers 422 `validation_failed`. Works while the queue is open, paused or closed. Needs `ticket.operate` (host, manager or staff). A ticket of another queue or an unknown ticket answers 404 `not_found`.
 // @Description	Answers the queue's new `version` and the moved ticket.
-// @Description	Counters: a called or serving ticket can only be acted on at its counter: by a member on it, by anyone on no counter when the queue has one counter, or with `ticket.operate_any_counter` (host or manager). Anyone else gets 403 `forbidden` with that `required_permission`. Waiting tickets need only `ticket.operate`. A closed counter's tickets can still be acted on.
+// @Description	Counters: a called or serving ticket can only be acted on by a member at its counter, whatever their role and also when the queue has one counter; anyone else gets 409 `not_at_counter`. A waiting ticket needs only `ticket.operate`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next; the same key with a different body answers 422 `idempotency_key_reused`.
 // @Tags			tickets
 // @Accept			json
@@ -364,7 +364,7 @@ func (h *MemberHandler) remove(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), already_last"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), already_last, not_at_counter"
 // @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -603,11 +603,11 @@ func callTicket(ctx context.Context, q repo.Querier, t repo.Ticket, outOfOrder b
 }
 
 func (s *Service) ServeTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateServed, "ticket_served", stateCalled, stateServing))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicketAtCounter(ctx, userID, ticketID), endTicket(ctx, userID, stateServed, "ticket_served", stateCalled, stateServing))
 }
 
 func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicketAtCounter(ctx, userID, ticketID),
 		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			if t.State != stateCalled {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
@@ -629,11 +629,11 @@ func (s *Service) StartServing(ctx context.Context, userID uuid.UUID, idem queue
 }
 
 func (s *Service) SkipTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateNoShow, "ticket_skipped", stateCalled))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicketAtCounter(ctx, userID, ticketID), endTicket(ctx, userID, stateNoShow, "ticket_skipped", stateCalled))
 }
 
 func (s *Service) RemoveTicket(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID), endTicket(ctx, userID, stateRemoved, "ticket_removed", stateWaiting, stateCalled, stateServing))
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicketAtCounter(ctx, userID, ticketID), endTicket(ctx, userID, stateRemoved, "ticket_removed", stateWaiting, stateCalled, stateServing))
 }
 
 func endTicket(ctx context.Context, userID uuid.UUID, state, event string, from ...string) changeTicketFunc {
@@ -650,7 +650,7 @@ func endTicket(ctx context.Context, userID uuid.UUID, state, event string, from 
 }
 
 func (s *Service) MoveTicketBack(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, ticketID int64, req moveBackRequest) (queuecmd.Response, error) {
-	return s.ticketCommand(ctx, userID, idem, queueID, lockTicket(ctx, ticketID),
+	return s.ticketCommand(ctx, userID, idem, queueID, lockTicketAtCounter(ctx, userID, ticketID),
 		func(q repo.Querier, row repo.Queue, t repo.Ticket) (ticketChange, error) {
 			if t.State != stateWaiting && t.State != stateCalled && t.State != stateServing {
 				return ticketChange{}, queuecmd.TicketInvalidTransition(t.State)
@@ -754,6 +754,22 @@ func lockTicket(ctx context.Context, ticketID int64) pickTicketFunc {
 	}
 }
 
+func lockTicketAtCounter(ctx context.Context, userID uuid.UUID, ticketID int64) pickTicketFunc {
+	lock := lockTicket(ctx, ticketID)
+	return func(q repo.Querier, row repo.Queue) (repo.Ticket, error) {
+		t, err := lock(q, row)
+		if err != nil {
+			return repo.Ticket{}, err
+		}
+		if (t.State == stateCalled || t.State == stateServing) && t.CounterID.Valid {
+			if err := counter.CheckAt(ctx, q, row.ID, userID, t.CounterID.Int64); err != nil {
+				return repo.Ticket{}, err
+			}
+		}
+		return t, nil
+	}
+}
+
 func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, pick pickTicketFunc, change changeTicketFunc) (queuecmd.Response, error) {
 	return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
 		row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.TicketOperate)
@@ -763,11 +779,6 @@ func (s *Service) ticketCommand(ctx context.Context, userID uuid.UUID, idem queu
 		t, err := pick(q, row)
 		if err != nil {
 			return 0, nil, err
-		}
-		if (t.State == stateCalled || t.State == stateServing) && t.CounterID.Valid {
-			if err := counter.CheckAt(ctx, q, row.ID, userID, t.CounterID.Int64); err != nil {
-				return 0, nil, err
-			}
 		}
 		c, err := change(q, row, t)
 		if err != nil {

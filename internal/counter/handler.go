@@ -107,6 +107,7 @@ func (h *Handler) rename(w http.ResponseWriter, r *http.Request) {
 // @Summary		Work at a counter
 // @Description	Puts the caller on the counter, moving them off any other counter of the queue. A member is on at most one counter. Raises the queue's version by one and writes a `counter_member_assigned` event. A change that changes nothing answers 200 with the list, without a new version or event. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role). Host and manager put other members on counters with PATCH /queues/{queueId}/members/{userId}.
 // @Description	A `counterId` that is not an active counter of the queue answers 404 `not_found`. A closed counter can be joined.
+// @Description	The last member on a counter with a `called` or `serving` ticket cannot move to another one: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			counters
 // @Produce		json,application/problem+json
@@ -119,6 +120,7 @@ func (h *Handler) rename(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"counter_busy"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -140,7 +142,8 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Leave your counter
-// @Description	Takes the caller off their counter. Tickets called to it or in service there stay. Raises the queue's version by one and writes a `counter_member_assigned` event; a caller on no counter changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role).
+// @Description	Takes the caller off their counter. While another member stays on it, its tickets stay too. Raises the queue's version by one and writes a `counter_member_assigned` event; a caller on no counter changes nothing. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` (every role).
+// @Description	The last member on a counter with a `called` or `serving` ticket cannot leave it: 409 `counter_busy`, until those people are served, skipped, removed or moved back, or another member joins.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			counters
 // @Produce		json,application/problem+json
@@ -152,6 +155,7 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"counter_busy"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
@@ -173,7 +177,7 @@ func (h *Handler) leave(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Open a counter
-// @Description	Sets the counter's state to `open`. It can be called to again. Raises the queue's version by one and writes a `counter_opened` event. A counter that is not `closed` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.
+// @Description	Sets the counter's state to `open`. It can be called to again. Raises the queue's version by one and writes a `counter_opened` event. A counter that is not `closed` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller on that counter, or `ticket.operate_any_counter` (host or manager), which works at any counter without being on it; anyone else gets 403 `forbidden` with that `required_permission`.
 // @Description	A `counterId` that is not an active counter of the queue answers 404 `not_found`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			counters
@@ -209,7 +213,7 @@ func (h *Handler) open(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Close a counter
-// @Description	Sets the counter's state to `closed`. Calls to it answer 409 `counter_closed`; tickets called to it or in service there stay, and can still be served, skipped or moved back. Raises the queue's version by one and writes a `counter_closed` event. A counter that is not `open` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller at that counter: on it, or on no counter when the queue has one counter. `ticket.operate_any_counter` (host or manager) works at any counter; anyone else gets 403 `forbidden` with that `required_permission`.
+// @Description	Sets the counter's state to `closed`. Calls to it answer 409 `counter_closed`; a counter with a `called` or `serving` ticket cannot close, whoever closes it: 409 `counter_busy`, until those people are served, skipped, removed or moved back. Raises the queue's version by one and writes a `counter_closed` event. A counter that is not `open` answers 409 `invalid_transition` with `current_state`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change. Needs `ticket.operate` and the caller on that counter, or `ticket.operate_any_counter` (host or manager), which works at any counter without being on it; anyone else gets 403 `forbidden` with that `required_permission`.
 // @Description	A `counterId` that is not an active counter of the queue answers 404 `not_found`.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
 // @Tags			counters
@@ -223,7 +227,7 @@ func (h *Handler) open(w http.ResponseWriter, r *http.Request) {
 // @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
 // @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
 // @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state)"
+// @Failure		409				{object}	httpx.Problem	"invalid_transition (with current_state), counter_busy"
 // @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
 // @Failure		429				{object}	httpx.Problem	"rate_limited"
 // @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
