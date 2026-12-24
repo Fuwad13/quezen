@@ -92,11 +92,12 @@ type SignInResult struct {
 }
 
 type Service struct {
-	store  Store
-	google *GoogleOIDC
-	signer *Signer
-	sealer *sealer
-	now    func() time.Time
+	store      Store
+	google     *GoogleOIDC
+	signer     *Signer
+	sealer     *sealer
+	refreshKey []byte
+	now        func() time.Time
 }
 
 func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey []byte) (*Service, error) {
@@ -104,7 +105,11 @@ func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey
 	if err != nil {
 		return nil, err
 	}
-	return &Service{store: store, google: google, signer: signer, sealer: s, now: time.Now}, nil
+	refreshKey, err := newRefreshKey(signInCookieKey)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{store: store, google: google, signer: signer, sealer: s, refreshKey: refreshKey, now: time.Now}, nil
 }
 
 func (s *Service) HandoffRequest(origin, binding, returnTo string) (string, error) {
@@ -346,7 +351,7 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 		return Tokens{}, ErrRefreshInvalid
 	}
 	now := s.now()
-	next, nextHash := newRefreshToken()
+	next, nextHash := nextRefreshToken(s.refreshKey, raw)
 
 	var row repo.GetRefreshTokenByHashRow
 	var outcome error
@@ -375,17 +380,25 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 			outcome = ErrRefreshInvalid
 			return nil
 		}
-		if row.UsedAt != nil {
-			outcome = ErrRefreshInvalid
-			return revokeSession(ctx, q, row.SessionID, reasonRefreshReuse)
-		}
-		marked, err := q.MarkRefreshTokenUsed(ctx, row.ID)
-		if err != nil {
-			return fmt.Errorf("mark refresh token used: %w", err)
-		}
-		if marked == 0 {
-			outcome = ErrRefreshInvalid
-			return revokeSession(ctx, q, row.SessionID, reasonRefreshReuse)
+		repeat := row.UsedAt != nil
+		if repeat {
+			unused, err := nextTokenUnused(ctx, q, row, nextHash)
+			if err != nil {
+				return err
+			}
+			if !unused {
+				outcome = ErrRefreshInvalid
+				return revokeSession(ctx, q, row.SessionID, reasonRefreshReuse)
+			}
+		} else {
+			marked, err := q.MarkRefreshTokenUsed(ctx, row.ID)
+			if err != nil {
+				return fmt.Errorf("mark refresh token used: %w", err)
+			}
+			if marked == 0 {
+				outcome = ErrRefreshInvalid
+				return revokeSession(ctx, q, row.SessionID, reasonRefreshReuse)
+			}
 		}
 		user, err := q.GetUserByID(ctx, row.UserID)
 		if err != nil {
@@ -394,6 +407,9 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 		if user.Status != statusActive {
 			outcome = ErrAccountDisabled
 			return revokeSession(ctx, q, row.SessionID, reasonAccountDisabled)
+		}
+		if repeat {
+			return nil
 		}
 		if err := q.CreateRefreshToken(ctx, repo.CreateRefreshTokenParams{
 			SessionID: row.SessionID,
@@ -414,6 +430,20 @@ func (s *Service) Refresh(ctx context.Context, raw string) (Tokens, error) {
 		return Tokens{}, outcome
 	}
 	return s.tokens(row.UserID, row.SessionID, next, row.SessionExpiresAt, now)
+}
+
+func nextTokenUnused(ctx context.Context, q Queries, row repo.GetRefreshTokenByHashRow, nextHash []byte) (bool, error) {
+	if !row.UsedRecently {
+		return false, nil
+	}
+	next, err := q.GetRefreshTokenByHash(ctx, nextHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find next refresh token: %w", err)
+	}
+	return next.UsedAt == nil && next.SessionRevokedAt == nil, nil
 }
 
 func (s *Service) Authenticate(ctx context.Context, raw string) (Principal, error) {

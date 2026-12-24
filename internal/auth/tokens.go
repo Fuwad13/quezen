@@ -4,6 +4,8 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ed25519"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -22,6 +24,7 @@ const (
 	SessionTTL         = 30 * 24 * time.Hour
 	refreshTokenBytes  = 32
 	refreshTokenLength = 43
+	refreshKeyInfo     = "quezen refresh token"
 )
 
 type accessClaims struct {
@@ -121,6 +124,22 @@ func newRefreshToken() (string, []byte) {
 	raw := base64.RawURLEncoding.EncodeToString(b)
 	hash := sha256.Sum256([]byte(raw))
 	return raw, hash[:]
+}
+
+func newRefreshKey(secret []byte) ([]byte, error) {
+	key, err := hkdf.Key(sha256.New, secret, nil, refreshKeyInfo, sha256.Size)
+	if err != nil {
+		return nil, fmt.Errorf("derive refresh token key: %w", err)
+	}
+	return key, nil
+}
+
+func nextRefreshToken(key []byte, raw string) (string, []byte) {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(raw))
+	next := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	hash := sha256.Sum256([]byte(next))
+	return next, hash[:]
 }
 
 func hashRefreshToken(raw string) ([]byte, bool) {

@@ -10,6 +10,7 @@ SELECT
     rt.session_id,
     rt.expires_at,
     rt.used_at,
+    COALESCE(rt.used_at > now() - interval '30 seconds', false)::boolean AS used_recently,
     s.user_id,
     s.expires_at AS session_expires_at,
     s.revoked_at AS session_revoked_at

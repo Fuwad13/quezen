@@ -36,6 +36,7 @@ SELECT
     rt.session_id,
     rt.expires_at,
     rt.used_at,
+    COALESCE(rt.used_at > now() - interval '30 seconds', false)::boolean AS used_recently,
     s.user_id,
     s.expires_at AS session_expires_at,
     s.revoked_at AS session_revoked_at
@@ -53,6 +54,7 @@ type GetRefreshTokenByHashRow struct {
 	SessionID        int64      `json:"session_id"`
 	ExpiresAt        time.Time  `json:"expires_at"`
 	UsedAt           *time.Time `json:"used_at"`
+	UsedRecently     bool       `json:"used_recently"`
 	UserID           uuid.UUID  `json:"user_id"`
 	SessionExpiresAt time.Time  `json:"session_expires_at"`
 	SessionRevokedAt *time.Time `json:"session_revoked_at"`
@@ -66,6 +68,7 @@ func (q *Queries) GetRefreshTokenByHash(ctx context.Context, tokenHash []byte) (
 		&i.SessionID,
 		&i.ExpiresAt,
 		&i.UsedAt,
+		&i.UsedRecently,
 		&i.UserID,
 		&i.SessionExpiresAt,
 		&i.SessionRevokedAt,

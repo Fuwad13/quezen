@@ -284,7 +284,7 @@ func (f *fakeStore) GetRefreshTokenByHash(_ context.Context, hash []byte) (repo.
 	for _, t := range f.refresh {
 		if bytes.Equal(t.Hash, hash) {
 			s := f.sessions[t.SessionID]
-			return repo.GetRefreshTokenByHashRow{ID: t.ID, SessionID: t.SessionID, ExpiresAt: t.ExpiresAt, UsedAt: t.UsedAt, UserID: s.UserID, SessionExpiresAt: s.ExpiresAt, SessionRevokedAt: s.RevokedAt}, nil
+			return repo.GetRefreshTokenByHashRow{ID: t.ID, SessionID: t.SessionID, ExpiresAt: t.ExpiresAt, UsedAt: t.UsedAt, UsedRecently: t.UsedAt != nil && f.now().Sub(*t.UsedAt) < 30*time.Second, UserID: s.UserID, SessionExpiresAt: s.ExpiresAt, SessionRevokedAt: s.RevokedAt}, nil
 		}
 	}
 	return repo.GetRefreshTokenByHashRow{}, pgx.ErrNoRows
