@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/admin"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/channel"
+	"github.com/Fuwad13/quezen/internal/cleanup"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/cache"
@@ -149,6 +150,8 @@ func main() {
 		broadcaster = worker.WakeOn(hub)
 		workerWG.Go(func() { worker.Run(ctx) })
 	}
+	cleaner := cleanup.NewJob(store, cfg.Cleanup.DeletedQueueRetentionDays, logger)
+	workerWG.Go(func() { cleaner.Run(ctx) })
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 

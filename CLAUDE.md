@@ -62,7 +62,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 4. Store the answer in `idempotency_record` in the same transaction.
 5. A lock timeout (`55P03`) answers 503 `queue_busy` with `Retry-After: 1`.
 
-`InsertEvent` also sends `pg_notify('queue_changed', '{queue_id}:{version}')`, delivered on commit, which drives the live streams in `internal/live`. Every committed change must go through it. The one exception is `DELETE /me` (`internal/account`), which removes the hosted queues' rows, events included, and calls `NotifyQueueChanged` itself. A new table that holds queue or user data needs a foreign key with the right `ON DELETE`, and an index on it, so that this route clears it.
+`InsertEvent` also sends `pg_notify('queue_changed', '{queue_id}:{version}')`, delivered on commit, which drives the live streams in `internal/live`. Every committed change must go through it. The two exceptions remove a queue's rows, events included: `DELETE /me` (`internal/account`), which calls `NotifyQueueChanged` itself, and the cleanup job (`internal/cleanup`), which purges queues whose streams ended when they were deleted. A new table that holds queue or user data needs a foreign key with the right `ON DELETE`, and an index on it, so that both clear it. A new table whose rows go stale needs a step in the cleanup job.
 
 ## Go style
 

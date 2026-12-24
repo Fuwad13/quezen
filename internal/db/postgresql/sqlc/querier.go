@@ -45,7 +45,10 @@ type Querier interface {
 	DeleteAccount(ctx context.Context, id uuid.UUID) (int64, error)
 	DeleteAccountAnswers(ctx context.Context, userID uuid.UUID) error
 	DeleteAnsweredInvitations(ctx context.Context, email string) error
+	DeleteExpiredAuthSessions(ctx context.Context, batch int32) (int64, error)
 	DeleteGonePushSubscription(ctx context.Context, id int64) error
+	DeleteOldIdempotencyRecords(ctx context.Context, batch int32) (int64, error)
+	DeleteOldPushSubscriptions(ctx context.Context, batch int32) (int64, error)
 	DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) (int64, error)
 	DeleteQueueAnswers(ctx context.Context, queueIds []int64) error
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
@@ -110,6 +113,7 @@ type Querier interface {
 	ListHostedQueuesForAdmin(ctx context.Context, userID uuid.UUID) ([]ListHostedQueuesForAdminRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
+	ListPurgeableQueues(ctx context.Context, retentionDays int32) ([]int64, error)
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRailNumbers(ctx context.Context, arg ListRailNumbersParams) ([]ListRailNumbersRow, error)
@@ -147,6 +151,7 @@ type Querier interface {
 	NextEventBlockingUndo(ctx context.Context, arg NextEventBlockingUndoParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	OtherServingAtCounter(ctx context.Context, arg OtherServingAtCounterParams) (bool, error)
+	PurgeQueue(ctx context.Context, arg PurgeQueueParams) (int64, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
 	ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error)
 	RemoveCounter(ctx context.Context, id int64) error
