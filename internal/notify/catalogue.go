@@ -1,95 +1,133 @@
 package notify
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"text/template"
+	"slices"
+	"strings"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
+)
+
+const (
+	messageJoined        = "joined"
+	messageNearFront     = "near_front"
+	messageCalled        = "called"
+	messageQueuePaused   = "queue_paused"
+	messageQueueResumed  = "queue_resumed"
+	messageTicketSkipped = "ticket_skipped"
+	messageTicketRemoved = "ticket_removed"
+	messageQueueClosed   = "queue_closed"
+	messageQueueDeleted  = "queue_deleted"
 )
 
 //go:embed messages.en.json
 var catalogueJSON []byte
 
-type messageTemplate struct {
-	title *template.Template
-	body  *template.Template
+type Text struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+type MessageSpec struct {
+	Message      string   `json:"message"`
+	Placeholders []string `json:"placeholders"`
+	Text
 }
 
 type messageData struct {
-	Queue       string
-	Number      int32
-	Label       string
-	Counter     string
-	PeopleAhead int32
-	Minutes     int32
+	queue   string
+	ticket  string
+	counter string
+	place   string
 }
 
 var catalogue = mustCatalogue(catalogueJSON)
 
-func mustCatalogue(raw []byte) map[string]messageTemplate {
-	var texts map[string]struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
-	}
-	if err := json.Unmarshal(raw, &texts); err != nil {
+func mustCatalogue(raw []byte) []MessageSpec {
+	var specs []MessageSpec
+	if err := json.Unmarshal(raw, &specs); err != nil {
 		panic(fmt.Errorf("decode message catalogue: %w", err))
 	}
-	out := make(map[string]messageTemplate, len(texts))
-	for key, t := range texts {
-		out[key] = messageTemplate{
-			title: template.Must(template.New(key + ".title").Option("missingkey=error").Parse(t.Title)),
-			body:  template.Must(template.New(key + ".body").Option("missingkey=error").Parse(t.Body)),
-		}
-	}
-	return out
+	return specs
 }
 
-func messageKey(trigger string, p jobParams) string {
-	count := func() string {
-		switch p.PeopleAhead {
-		case 0:
-			return ".next"
-		case 1:
-			return ".one"
+func Catalogue() []MessageSpec {
+	return slices.Clone(catalogue)
+}
+
+func FindMessage(message string) (MessageSpec, bool) {
+	for _, spec := range catalogue {
+		if spec.Message == message {
+			return spec, true
 		}
-		return ".other"
 	}
+	return MessageSpec{}, false
+}
+
+func messageOf(trigger string, p jobParams) string {
 	switch trigger {
-	case TriggerJoined, TriggerNearFront:
-		return trigger + count()
+	case TriggerJoined:
+		return messageJoined
+	case TriggerNearFront:
+		return messageNearFront
+	case TriggerCalled:
+		return messageCalled
 	case TriggerQueueStatus:
-		return trigger + "." + p.QueueState
+		switch access.QueueState(p.QueueState) {
+		case access.QueuePaused:
+			return messageQueuePaused
+		case access.QueueOpen:
+			return messageQueueResumed
+		}
 	case TriggerEnded:
 		if p.QueueDeleted {
-			return trigger + ".queue_deleted"
+			return messageQueueDeleted
 		}
-		return trigger + "." + p.EndState
+		switch p.EndState {
+		case "no_show":
+			return messageTicketSkipped
+		case "removed":
+			return messageTicketRemoved
+		case "cancelled":
+			return messageQueueClosed
+		}
 	}
-	return trigger
+	return ""
 }
 
-func render(trigger string, p jobParams, queueName string, number int32, format ticketfmt.Format, counter string) (Message, error) {
-	key := messageKey(trigger, p)
-	t, ok := catalogue[key]
-	if !ok {
-		return Message{}, fmt.Errorf("no message %q in the catalogue", key)
+func placeOf(p jobParams) string {
+	if p.PeopleAhead == 0 {
+		return "you're next"
 	}
+	place := "1 person ahead of you"
+	if p.PeopleAhead > 1 {
+		place = fmt.Sprintf("%d people ahead of you", p.PeopleAhead)
+	}
+	if p.EWTMinutes != nil && *p.EWTMinutes > 0 {
+		place += fmt.Sprintf(", about %d min", *p.EWTMinutes)
+	}
+	return place
+}
+
+func dataOf(p jobParams, queueName string, number int32, format ticketfmt.Format, counter string) messageData {
 	if counter == "" {
 		counter = "the counter"
 	}
-	data := messageData{Queue: queueName, Number: number, Label: format.Label(number), Counter: counter, PeopleAhead: p.PeopleAhead}
-	if p.EWTMinutes != nil {
-		data.Minutes = *p.EWTMinutes
+	return messageData{queue: queueName, ticket: format.Label(number), counter: counter, place: placeOf(p)}
+}
+
+func render(message string, custom *Text, data messageData) (Message, error) {
+	spec, ok := FindMessage(message)
+	if !ok {
+		return Message{}, fmt.Errorf("no message %q in the catalogue", message)
 	}
-	var title, body bytes.Buffer
-	if err := t.title.Execute(&title, data); err != nil {
-		return Message{}, fmt.Errorf("render %s title: %w", key, err)
+	text := spec.Text
+	if custom != nil {
+		text = *custom
 	}
-	if err := t.body.Execute(&body, data); err != nil {
-		return Message{}, fmt.Errorf("render %s body: %w", key, err)
-	}
-	return Message{Title: title.String(), Body: body.String(), RequireInteraction: trigger == TriggerCalled}, nil
+	fill := strings.NewReplacer("{queue}", data.queue, "{ticket}", data.ticket, "{counter}", data.counter, "{place}", data.place)
+	return Message{Title: fill.Replace(text.Title), Body: fill.Replace(text.Body), RequireInteraction: message == messageCalled}, nil
 }

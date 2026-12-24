@@ -18,59 +18,75 @@ func TestRenderEveryTrigger(t *testing.T) {
 	cases := []struct {
 		trigger string
 		params  jobParams
-		key     string
+		message string
+		title   string
 		body    string
 	}{
-		{TriggerJoined, jobParams{PeopleAhead: 0}, "joined.next", "Ticket #42: you're next."},
-		{TriggerJoined, jobParams{PeopleAhead: 1, EWTMinutes: ptr[int32](5)}, "joined.one", "Ticket #42: 1 person ahead of you, about 5 min."},
-		{TriggerJoined, jobParams{PeopleAhead: 3}, "joined.other", "Ticket #42: 3 people ahead of you."},
-		{TriggerNearFront, jobParams{PeopleAhead: 0, Crossing: 1}, "near_front.next", "Ticket #42: you're next. Please head back."},
-		{TriggerNearFront, jobParams{PeopleAhead: 1, Crossing: 1}, "near_front.one", "Ticket #42: 1 person ahead of you. Please head back."},
-		{TriggerNearFront, jobParams{PeopleAhead: 2, Crossing: 2}, "near_front.other", "Ticket #42: 2 people ahead of you. Please head back."},
-		{TriggerCalled, jobParams{}, "called", "Ticket #42, please come to the counter."},
-		{TriggerQueueStatus, jobParams{QueueState: "paused"}, "queue_status.paused", "Ticket #42 keeps its place."},
-		{TriggerQueueStatus, jobParams{QueueState: "open"}, "queue_status.open", "Ticket #42 is still in line."},
-		{TriggerEnded, jobParams{EndState: "no_show"}, "ended.no_show", "Ticket #42 was skipped"},
-		{TriggerEnded, jobParams{EndState: "removed"}, "ended.removed", "Ticket #42 is no longer in line."},
-		{TriggerEnded, jobParams{EndState: "cancelled"}, "ended.cancelled", "Ticket #42 was cancelled because the queue closed."},
-		{TriggerEnded, jobParams{EndState: "cancelled", QueueDeleted: true}, "ended.queue_deleted", "Ticket #42 was cancelled because the queue was removed."},
+		{TriggerJoined, jobParams{PeopleAhead: 0, EWTMinutes: ptr[int32](5)}, "joined", "You're in line at Rafi's Barber", "Ticket #42: you're next."},
+		{TriggerJoined, jobParams{PeopleAhead: 1, EWTMinutes: ptr[int32](5)}, "joined", "You're in line at Rafi's Barber", "Ticket #42: 1 person ahead of you, about 5 min."},
+		{TriggerJoined, jobParams{PeopleAhead: 3, EWTMinutes: ptr[int32](0)}, "joined", "You're in line at Rafi's Barber", "Ticket #42: 3 people ahead of you."},
+		{TriggerJoined, jobParams{PeopleAhead: 3}, "joined", "You're in line at Rafi's Barber", "Ticket #42: 3 people ahead of you."},
+		{TriggerNearFront, jobParams{PeopleAhead: 0, Crossing: 1}, "near_front", "Almost your turn at Rafi's Barber", "Ticket #42: you're next. Please head back."},
+		{TriggerNearFront, jobParams{PeopleAhead: 1, Crossing: 1}, "near_front", "Almost your turn at Rafi's Barber", "Ticket #42: 1 person ahead of you. Please head back."},
+		{TriggerNearFront, jobParams{PeopleAhead: 2, Crossing: 2}, "near_front", "Almost your turn at Rafi's Barber", "Ticket #42: 2 people ahead of you. Please head back."},
+		{TriggerCalled, jobParams{}, "called", "It's your turn at Rafi's Barber", "Ticket #42, please come to the counter."},
+		{TriggerQueueStatus, jobParams{QueueState: "paused"}, "queue_paused", "Rafi's Barber is paused", "Ticket #42 keeps its place. We'll tell you when the line moves again."},
+		{TriggerQueueStatus, jobParams{QueueState: "open"}, "queue_resumed", "Rafi's Barber is moving again", "Ticket #42 is still in line."},
+		{TriggerEnded, jobParams{EndState: "no_show"}, "ticket_skipped", "You missed your turn at Rafi's Barber", "Ticket #42 was skipped because you weren't there when called."},
+		{TriggerEnded, jobParams{EndState: "removed"}, "ticket_removed", "Your ticket at Rafi's Barber was removed", "Ticket #42 is no longer in line."},
+		{TriggerEnded, jobParams{EndState: "cancelled"}, "queue_closed", "Rafi's Barber has closed", "Ticket #42 was cancelled because the queue closed."},
+		{TriggerEnded, jobParams{EndState: "cancelled", QueueDeleted: true}, "queue_deleted", "Rafi's Barber is no longer available", "Ticket #42 was cancelled because the queue was removed."},
 	}
 	used := map[string]bool{}
 	for _, c := range cases {
-		if k := messageKey(c.trigger, c.params); k != c.key {
-			t.Errorf("%s %+v: key %s, want %s", c.trigger, c.params, k, c.key)
+		message := messageOf(c.trigger, c.params)
+		if message != c.message {
+			t.Errorf("%s %+v: message %s, want %s", c.trigger, c.params, message, c.message)
 		}
-		used[c.key] = true
-		m, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Digits: 1}, "")
+		used[c.message] = true
+		m, err := render(message, nil, dataOf(c.params, "Rafi's Barber", 42, ticketfmt.Format{Digits: 1}, ""))
 		if err != nil {
-			t.Fatalf("%s: %v", c.key, err)
+			t.Fatalf("%s: %v", c.message, err)
 		}
-		if !strings.HasPrefix(m.Body, c.body) || !strings.Contains(m.Title, "Rafi's Barber") {
-			t.Errorf("%s: %+v", c.key, m)
+		if m.Title != c.title || m.Body != c.body {
+			t.Errorf("%s: %+v", c.message, m)
 		}
-		prefixed, err := render(c.trigger, c.params, "Rafi's Barber", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, "")
+		prefixed, err := render(message, nil, dataOf(c.params, "Rafi's Barber", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, ""))
 		if err != nil {
-			t.Fatalf("%s: %v", c.key, err)
+			t.Fatalf("%s: %v", c.message, err)
 		}
-		if want := strings.Replace(c.body, "Ticket #42", "Ticket A042", 1); !strings.HasPrefix(prefixed.Body, want) || strings.Contains(prefixed.Body, "#") {
-			t.Errorf("%s with prefix: %q, want prefix %q", c.key, prefixed.Body, want)
+		if want := strings.Replace(c.body, "Ticket #42", "Ticket A042", 1); prefixed.Body != want {
+			t.Errorf("%s with prefix: %q, want %q", c.message, prefixed.Body, want)
 		}
 		if m.RequireInteraction != (c.trigger == TriggerCalled) {
-			t.Errorf("%s: require_interaction %v", c.key, m.RequireInteraction)
+			t.Errorf("%s: require_interaction %v", c.message, m.RequireInteraction)
 		}
 	}
-	for key := range catalogue {
-		if !used[key] {
-			t.Errorf("catalogue key %s is never used", key)
+	for _, spec := range Catalogue() {
+		if !used[spec.Message] {
+			t.Errorf("message %s is never used", spec.Message)
 		}
 	}
-	if _, err := render(TriggerEnded, jobParams{EndState: "served"}, "Q", 1, ticketfmt.Format{Digits: 1}, ""); err == nil {
-		t.Fatal("a message missing from the catalogue rendered")
+	for _, p := range []jobParams{{EndState: "served"}, {}} {
+		if _, err := render(messageOf(TriggerEnded, p), nil, messageData{}); err == nil {
+			t.Fatalf("%+v rendered a message missing from the catalogue", p)
+		}
+	}
+}
+
+func TestRenderFillsACustomTextOnce(t *testing.T) {
+	custom := &Text{Title: "{ticket}: go to {counter}", Body: "{queue}, {ticket} {{.Queue}} {place}"}
+	m, err := render(messageCalled, custom, messageData{queue: "Say {ticket} {place}", ticket: "A7", counter: "{queue}", place: "you're next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Title != "A7: go to {queue}" || m.Body != "Say {ticket} {place}, A7 {{.Queue}} you're next" || !m.RequireInteraction {
+		t.Fatalf("message = %+v", m)
 	}
 }
 
 func TestCalledNamesTheCounter(t *testing.T) {
-	m, err := render(TriggerCalled, jobParams{}, "Bank", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, "Counter 2")
+	m, err := render(messageCalled, nil, dataOf(jobParams{}, "Bank", 42, ticketfmt.Format{Prefix: "A", Digits: 3}, "Counter 2"))
 	if err != nil || m.Body != "Ticket A042, please come to Counter 2." {
 		t.Fatalf("body = %q, err %v", m.Body, err)
 	}

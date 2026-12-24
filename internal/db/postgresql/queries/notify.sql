@@ -242,6 +242,8 @@ SELECT
     q.number_prefix,
     q.number_digits,
     c.name AS counter_name,
+    nt.title AS custom_title,
+    nt.body AS custom_body,
     (
         SELECT
             count(*)
@@ -267,6 +269,8 @@ FROM
     ticket t
     JOIN queue q ON q.id = t.queue_id
     LEFT JOIN counter c ON c.id = t.counter_id
+    LEFT JOIN notification_text nt ON nt.queue_id = t.queue_id
+    AND nt.message = sqlc.arg (message)::text
 WHERE
     t.id = sqlc.arg (ticket_id);
 

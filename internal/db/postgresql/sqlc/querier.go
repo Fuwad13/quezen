@@ -47,6 +47,7 @@ type Querier interface {
 	DeleteAnsweredInvitations(ctx context.Context, email string) error
 	DeleteExpiredAuthSessions(ctx context.Context, batch int32) (int64, error)
 	DeleteGonePushSubscription(ctx context.Context, id int64) error
+	DeleteNotificationText(ctx context.Context, arg DeleteNotificationTextParams) error
 	DeleteOldIdempotencyRecords(ctx context.Context, batch int32) (int64, error)
 	DeleteOldPushSubscriptions(ctx context.Context, batch int32) (int64, error)
 	DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) (int64, error)
@@ -67,6 +68,7 @@ type Querier interface {
 	GetLastUserAdminAction(ctx context.Context, arg GetLastUserAdminActionParams) (GetLastUserAdminActionRow, error)
 	GetMemberCounter(ctx context.Context, arg GetMemberCounterParams) (int64, error)
 	GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (access.QueueRole, error)
+	GetNotificationText(ctx context.Context, arg GetNotificationTextParams) (GetNotificationTextRow, error)
 	GetPlanEvent(ctx context.Context, arg GetPlanEventParams) (GetPlanEventRow, error)
 	GetPlanTicket(ctx context.Context, id int64) (GetPlanTicketRow, error)
 	GetQueue(ctx context.Context, id int64) (Queue, error)
@@ -113,6 +115,7 @@ type Querier interface {
 	ListHostedQueuesForAdmin(ctx context.Context, userID uuid.UUID) ([]ListHostedQueuesForAdminRow, error)
 	ListMyInvitations(ctx context.Context, userID uuid.UUID) ([]ListMyInvitationsRow, error)
 	ListMyQueues(ctx context.Context, arg ListMyQueuesParams) ([]ListMyQueuesRow, error)
+	ListNotificationTexts(ctx context.Context, queueID int64) ([]ListNotificationTextsRow, error)
 	ListPurgeableQueues(ctx context.Context, retentionDays int32) ([]int64, error)
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
@@ -187,6 +190,7 @@ type Querier interface {
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
+	UpsertNotificationText(ctx context.Context, arg UpsertNotificationTextParams) error
 	UpsertPushSubscription(ctx context.Context, arg UpsertPushSubscriptionParams) (UpsertPushSubscriptionRow, error)
 	UpsertWebPushSetting(ctx context.Context, arg UpsertWebPushSettingParams) (UpsertWebPushSettingRow, error)
 	WaitingKeyAround(ctx context.Context, arg WaitingKeyAroundParams) (WaitingKeyAroundRow, error)
