@@ -179,20 +179,8 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		return queuecmd.Response{}, err
 	}
 	if !changesSettings(req) {
-		return queuecmd.Run(ctx, s.store, queuecmd.UserScope(userID), idem, func(q repo.Querier) (int, any, error) {
-			row, err := queuecmd.LockQueue(ctx, q, queueID, userID, access.QueueUpdate)
-			if err != nil {
-				return 0, nil, err
-			}
-			role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: row.ID, UserID: userID})
-			if err != nil {
-				return 0, nil, fmt.Errorf("get member role: %w", err)
-			}
-			view, err := s.view(ctx, q, row, role)
-			if err != nil {
-				return 0, nil, err
-			}
-			return http.StatusOK, view, nil
+		return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(_ repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
+			return row, unchanged, nil, nil
 		})
 	}
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
@@ -264,6 +252,26 @@ func (s *Service) Reopen(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 	return s.transition(ctx, userID, idem, queueID, []access.QueueState{access.QueueClosed}, access.QueueOpen, "queue_reopened")
 }
 
+func (s *Service) ResetNumbering(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64) (queuecmd.Response, error) {
+	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
+		counts, err := q.CountActiveTickets(ctx, row.ID)
+		if err != nil {
+			return repo.Queue{}, "", nil, fmt.Errorf("count tickets: %w", err)
+		}
+		if counts.Active > 0 {
+			return repo.Queue{}, "", nil, errNumberingResetBlocked
+		}
+		if row.NextNumber == 1 {
+			return row, unchanged, nil, nil
+		}
+		updated, err := q.ResetQueueNumbering(ctx, row.ID)
+		if err != nil {
+			return repo.Queue{}, "", nil, fmt.Errorf("reset numbering: %w", err)
+		}
+		return updated, "numbering_reset", map[string]any{"numbering_epoch": updated.NumberEpoch, "last_number": row.NextNumber - 1}, nil
+	})
+}
+
 func (s *Service) Close(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, mode string) (queuecmd.Response, error) {
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
 		if row.State != access.QueueOpen && row.State != access.QueuePaused {
@@ -326,6 +334,8 @@ func (s *Service) transition(ctx context.Context, userID uuid.UUID, idem queuecm
 	})
 }
 
+const unchanged = ""
+
 type commandFunc func(q repo.Querier, row repo.Queue) (updated repo.Queue, event string, payload any, err error)
 
 func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, permission access.Permission, fn commandFunc) (queuecmd.Response, error) {
@@ -338,11 +348,13 @@ func (s *Service) command(ctx context.Context, userID uuid.UUID, idem queuecmd.I
 		if err != nil {
 			return 0, nil, err
 		}
-		if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{Type: event, Actor: queuecmd.UserActor(userID), Payload: payload}); err != nil {
-			return 0, nil, err
-		}
-		if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
-			return 0, nil, err
+		if event != unchanged {
+			if err := queuecmd.InsertEvent(ctx, q, updated.ID, updated.Version, queuecmd.Event{Type: event, Actor: queuecmd.UserActor(userID), Payload: payload}); err != nil {
+				return 0, nil, err
+			}
+			if err := s.planner.Plan(ctx, q, updated.ID, updated.Version); err != nil {
+				return 0, nil, err
+			}
 		}
 		role, err := q.GetMemberRole(ctx, repo.GetMemberRoleParams{QueueID: updated.ID, UserID: userID})
 		if err != nil {

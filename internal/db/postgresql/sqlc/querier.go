@@ -135,7 +135,7 @@ type Querier interface {
 	MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64, error)
 	MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) (Ticket, error)
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
-	NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error)
+	NextEventBlockingUndo(ctx context.Context, arg NextEventBlockingUndoParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
 	OtherServingAtCounter(ctx context.Context, arg OtherServingAtCounterParams) (bool, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
@@ -144,6 +144,7 @@ type Querier interface {
 	RenameCounter(ctx context.Context, arg RenameCounterParams) (Counter, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
 	RenumberWaitingNegative(ctx context.Context, queueID int64) error
+	ResetQueueNumbering(ctx context.Context, id int64) (Queue, error)
 	RestoreTicket(ctx context.Context, arg RestoreTicketParams) (Ticket, error)
 	RetryNotificationJob(ctx context.Context, arg RetryNotificationJobParams) (int64, error)
 	RevokeAuthSession(ctx context.Context, arg RevokeAuthSessionParams) (int64, error)

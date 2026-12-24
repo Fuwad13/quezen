@@ -22,6 +22,7 @@ import (
 const (
 	undoWindow        = 10 * time.Second
 	eventActionUndone = "action_undone"
+	eventNumbersReset = "numbering_reset"
 	userActiveKey     = "ticket_user_active_key"
 )
 
@@ -37,7 +38,7 @@ var errUndoExpired = &queuecmd.Error{Status: http.StatusConflict, Code: "undo_ex
 
 // @Summary		Undo a ticket action
 // @Description	Reverses one of the caller's own last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.
-// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when someone else did the action, whatever the caller's role, the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
+// @Description	Allowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when someone else did the action, whatever the caller's role, the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), the queue's ticket numbers were restarted after it, a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.
 // @Description	Needs `ticket.operate` (host, manager or staff), and only the member who did an action may undo it. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.
 // @Tags			tickets
@@ -119,15 +120,18 @@ func undoBlock(ctx context.Context, q repo.Querier, ev repo.QueueEvent, now time
 	if now.After(ev.At.Add(undoWindow)) {
 		return before, errUndoExpired
 	}
-	next, err := q.NextTicketEventType(ctx, repo.NextTicketEventTypeParams{QueueID: ev.QueueID, TicketID: ev.TicketID, Version: ev.Version})
+	next, err := q.NextEventBlockingUndo(ctx, repo.NextEventBlockingUndoParams{QueueID: ev.QueueID, TicketID: ev.TicketID, Version: ev.Version})
 	if err == nil {
 		if next == eventActionUndone {
 			return before, undoNotAllowed("already undone")
 		}
+		if next == eventNumbersReset {
+			return before, undoNotAllowed("ticket numbers restarted after this event")
+		}
 		return before, undoNotAllowed("the ticket changed after this event")
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return before, fmt.Errorf("read later ticket event: %w", err)
+		return before, fmt.Errorf("read later event: %w", err)
 	}
 	var payload struct {
 		Before     ticketBefore `json:"before"`

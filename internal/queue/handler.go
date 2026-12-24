@@ -45,6 +45,7 @@ func (h *Handler) Routes(r chi.Router) {
 			r.Post("/resume", h.resume)
 			r.Post("/close", h.close)
 			r.Post("/reopen", h.reopen)
+			r.Post("/numbering-reset", h.resetNumbering)
 		})
 	})
 }
@@ -300,7 +301,7 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Reopen a queue
-// @Description	Closed to open. Ticket numbering carries on from where it stopped. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
+// @Description	Closed to open. Ticket numbering carries on from where it stopped; POST /queues/{queueId}/numbering-reset starts it again at 1. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
 // @Tags			queues
 // @Produce		json,application/problem+json
@@ -322,6 +323,32 @@ func (h *Handler) close(w http.ResponseWriter, r *http.Request) {
 // @Router			/queues/{queueId}/reopen [post]
 func (h *Handler) reopen(w http.ResponseWriter, r *http.Request) {
 	h.simpleCommand(w, r, h.svc.Reopen)
+}
+
+// @Summary		Restart ticket numbers at 1
+// @Description	Starts a new numbering period: the next ticket is number 1, `next_number` becomes 1 and `numbering_epoch` rises by 1. The queue keeps its state, slug, join link, settings, counters and members. Finished tickets keep their numbers in history and their links keep working, so one day's history can hold the same number twice. It cannot be undone, and an undo still open for an earlier ticket action ends with it (409 `undo_not_allowed`).
+// @Description	Works while the queue is open, paused or closed, but only with nobody in line: while any ticket is waiting, called or being served it answers 409 `numbering_reset_blocked` and nothing changes. When `next_number` is already 1 it answers 200 with the queue as it is, leaving `version` and `numbering_epoch` alone. Needs `queue.update` (host or manager). Send no body.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
+// @Tags			queues
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	View
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"numbering_reset_blocked"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/numbering-reset [post]
+func (h *Handler) resetNumbering(w http.ResponseWriter, r *http.Request) {
+	h.simpleCommand(w, r, h.svc.ResetNumbering)
 }
 
 // @Summary		Delete a queue
