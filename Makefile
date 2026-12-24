@@ -16,9 +16,11 @@ run:
 dev:
 	air
 
+schema_version = $(firstword $(subst _, ,$(notdir $(lastword $(sort $(wildcard internal/db/postgresql/migrations/*.sql))))))
+
 .PHONY: build
 build:
-	go build -trimpath -ldflags="-s -w" -o bin/api ./cmd/api
+	go build -trimpath -ldflags="-s -w -X main.schemaVersion=$(schema_version)" -o bin/api ./cmd/api
 
 .PHONY: test
 test:
