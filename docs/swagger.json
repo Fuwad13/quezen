@@ -4053,7 +4053,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Reverses one of the caller's own last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when someone else did the action, whatever the caller's role, the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff), and only the member who did an action may undo it. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
+                "description": "Reverses one of the caller's own last ticket actions: `ticket_serving_started`, `ticket_served`, `ticket_skipped`, `ticket_removed` or `ticket_moved_back`, identified by the queue `version` its event produced (the `version` of the action's answer, or `undo.version` from the dashboard). The ticket goes back to the state, line position, call time and `service_started_at` it had before, so undoing a start of service gives `called` and undoing a serve, move-back or removal of a serving ticket gives `serving`; the queue version rises by 1 and one `action_undone` event is written.\nAllowed within 10 seconds of the action (`undo.expires_at`): later answers 409 `undo_expired`. Answers 409 `undo_not_allowed` when someone else did the action, whatever the caller's role, the event is of another type, the ticket was acted on after it (including an earlier undo of the same event), the queue's ticket numbers were restarted after it, a move-back had to renumber the line, the queue is full, the ticket would go back to `called` or `serving` at a counter that was removed, is closed or has no members on it, it would go back to `serving` while another ticket is being served at its counter, or the ticket's user already holds another active ticket in the queue. If another waiting ticket now holds the old line position, the ticket is placed just ahead of it; when there is no room for that, 409 `undo_not_allowed`. An unknown version answers 404 `not_found`.\nNeeds `ticket.operate` (host, manager or staff), and only the member who did an action may undo it. Works while the queue is open, paused or closed. A ticket going back to `called` or `serving` returns to the counter it was at. Answers the queue's new `version` and the restored ticket. Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on call-next.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -5331,6 +5331,116 @@
                 }
             }
         },
+        "/queues/{queueId}/numbering-reset": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Starts a new numbering period: the next ticket is number 1, `next_number` becomes 1 and `numbering_epoch` rises by 1. The queue keeps its state, slug, join link, settings, counters and members. Finished tickets keep their numbers in history and their links keep working, so one day's history can hold the same number twice. It cannot be undone, and an undo still open for an earlier ticket action ends with it (409 `undo_not_allowed`).\nWorks while the queue is open, paused or closed, but only with nobody in line: while any ticket is waiting, called or being served it answers 409 `numbering_reset_blocked` and nothing changes. When `next_number` is already 1 it answers 200 with the queue as it is, leaving `version` and `numbering_epoch` alone. Needs `queue.update` (host or manager). Send no body.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "queues"
+                ],
+                "summary": "Restart ticket numbers at 1",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/Queue"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "numbering_reset_blocked",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/pause": {
             "post": {
                 "security": [
@@ -5548,7 +5658,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Closed to open. Ticket numbering carries on from where it stopped. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.",
+                "description": "Closed to open. Ticket numbering carries on from where it stopped; POST /queues/{queueId}/numbering-reset starts it again at 1. Any other state answers 409 `invalid_transition` with `current_state`. Needs `queue.update` (host or manager).\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -9473,6 +9583,7 @@
                         "not_at_counter",
                         "undo_not_allowed",
                         "undo_expired",
+                        "numbering_reset_blocked",
                         "link_unavailable",
                         "timeout",
                         "internal_error"

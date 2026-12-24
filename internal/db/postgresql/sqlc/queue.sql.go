@@ -572,6 +572,47 @@ func (q *Queries) LockUserForUpdate(ctx context.Context, id uuid.UUID) (uuid.UUI
 	return id_2, err
 }
 
+const resetQueueNumbering = `-- name: ResetQueueNumbering :one
+UPDATE queue
+SET
+    number_epoch = number_epoch + 1,
+    next_number = 1,
+    version = version + 1,
+    updated_at = now()
+WHERE
+    id = $1
+RETURNING
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country
+`
+
+func (q *Queries) ResetQueueNumbering(ctx context.Context, id int64) (Queue, error) {
+	row := q.db.QueryRow(ctx, resetQueueNumbering, id)
+	var i Queue
+	err := row.Scan(
+		&i.ID,
+		&i.Slug,
+		&i.Name,
+		&i.Description,
+		&i.State,
+		&i.Cap,
+		&i.NearFrontThreshold,
+		&i.DefaultServiceMin,
+		&i.TimeZone,
+		&i.NumberEpoch,
+		&i.NextNumber,
+		&i.Version,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DeletedAt,
+		&i.NumberPrefix,
+		&i.NumberDigits,
+		&i.PublicNames,
+		&i.PhoneCountry,
+	)
+	return i, err
+}
+
 const setLockTimeout = `-- name: SetLockTimeout :exec
 SET
     LOCAL lock_timeout = '2s'

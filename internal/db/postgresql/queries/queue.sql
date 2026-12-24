@@ -177,6 +177,18 @@ WHERE
 RETURNING
     *;
 
+-- name: ResetQueueNumbering :one
+UPDATE queue
+SET
+    number_epoch = number_epoch + 1,
+    next_number = 1,
+    version = version + 1,
+    updated_at = now()
+WHERE
+    id = $1
+RETURNING
+    *;
+
 -- name: SoftDeleteQueue :one
 UPDATE queue
 SET

@@ -98,14 +98,17 @@ func (q *Queries) ListUndoableEvents(ctx context.Context, arg ListUndoableEvents
 	return items, nil
 }
 
-const nextTicketEventType = `-- name: NextTicketEventType :one
+const nextEventBlockingUndo = `-- name: NextEventBlockingUndo :one
 SELECT
     type
 FROM
     queue_event
 WHERE
     queue_id = $1
-    AND ticket_id = $2
+    AND (
+        ticket_id = $2
+        OR type = 'numbering_reset'
+    )
     AND version > $3
     AND type <> 'delivery_status_changed'
 ORDER BY
@@ -114,14 +117,14 @@ LIMIT
     1
 `
 
-type NextTicketEventTypeParams struct {
+type NextEventBlockingUndoParams struct {
 	QueueID  int64       `json:"queue_id"`
 	TicketID pgtype.Int8 `json:"ticket_id"`
 	Version  int64       `json:"version"`
 }
 
-func (q *Queries) NextTicketEventType(ctx context.Context, arg NextTicketEventTypeParams) (string, error) {
-	row := q.db.QueryRow(ctx, nextTicketEventType, arg.QueueID, arg.TicketID, arg.Version)
+func (q *Queries) NextEventBlockingUndo(ctx context.Context, arg NextEventBlockingUndoParams) (string, error) {
+	row := q.db.QueryRow(ctx, nextEventBlockingUndo, arg.QueueID, arg.TicketID, arg.Version)
 	var type_ string
 	err := row.Scan(&type_)
 	return type_, err

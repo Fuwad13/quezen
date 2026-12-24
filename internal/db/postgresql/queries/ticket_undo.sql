@@ -25,14 +25,17 @@ WHERE
 ORDER BY
     version DESC;
 
--- name: NextTicketEventType :one
+-- name: NextEventBlockingUndo :one
 SELECT
     type
 FROM
     queue_event
 WHERE
     queue_id = $1
-    AND ticket_id = $2
+    AND (
+        ticket_id = $2
+        OR type = 'numbering_reset'
+    )
     AND version > $3
     AND type <> 'delivery_status_changed'
 ORDER BY
