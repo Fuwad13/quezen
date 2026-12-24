@@ -134,17 +134,22 @@ func TestHubResyncAsksForAFreshView(t *testing.T) {
 }
 
 func TestHubResyncAndPublishInOneWindow(t *testing.T) {
-	for name, signal := range map[string]func(h *Hub){
-		"resync first":  func(h *Hub) { h.Resync(); h.Publish(1, 6) },
-		"publish first": func(h *Hub) { h.Publish(1, 6); h.Resync() },
-	} {
-		t.Run(name, func(t *testing.T) {
+	tests := []struct {
+		name   string
+		signal func(h *Hub)
+		want   int64
+	}{
+		{"resync first", func(h *Hub) { h.Resync(); h.Publish(1, 6) }, 6},
+		{"publish first", func(h *Hub) { h.Publish(1, 6); h.Resync() }, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			h := NewHub(t.Context())
 			s := h.Subscribe(1)
 			defer s.Close()
-			signal(h)
-			if v, ok := receive(t, s, time.Second); !ok || v != 0 {
-				t.Fatalf("signal = %d, %v; want 0", v, ok)
+			tt.signal(h)
+			if v, ok := receive(t, s, time.Second); !ok || v != tt.want {
+				t.Fatalf("signal = %d, %v; want %d", v, ok, tt.want)
 			}
 			if v, ok := receive(t, s, 200*time.Millisecond); ok {
 				t.Fatalf("second signal = %d, want one", v)

@@ -69,6 +69,7 @@ func (h *Hub) Publish(queueID, version int64) {
 	if t == nil {
 		return
 	}
+	t.resync = false
 	h.schedule(queueID, t, version)
 }
 
@@ -100,7 +101,7 @@ func (h *Hub) flush(queueID int64, t *topic) {
 	if t.resync {
 		version = 0
 	}
-	t.timer, t.resync = nil, false
+	t.timer = nil
 	for s := range t.subs {
 		s.signal(version)
 	}
