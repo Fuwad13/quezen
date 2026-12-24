@@ -269,6 +269,53 @@ func TestStreamPings(t *testing.T) {
 	}
 }
 
+type flushRecorder struct {
+	*httptest.ResponseRecorder
+	chunks chan string
+}
+
+func (f *flushRecorder) SetWriteDeadline(time.Time) error { return nil }
+
+func (f *flushRecorder) FlushError() error {
+	f.chunks <- f.Body.String()
+	f.Body.Reset()
+	return nil
+}
+
+func TestStreamSendsTheSnapshotInItsFirstWrite(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	w := &flushRecorder{httptest.NewRecorder(), make(chan string, 8)}
+	st := Streamer{Ping: time.Hour, WriteWindow: DefaultWriteWindow, Logger: zap.NewNop().Sugar()}
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		st.Serve(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/stream", nil), &fakeSub{c: make(chan int64)}, nil,
+			Frame{Version: 3, View: testView{N: 3}}, nil, func(m Message) any { return m.View })
+	}()
+	first := <-w.chunks
+	cancel()
+	<-served
+	if want := "retry: 3000\n\nid: 3\nevent: snapshot\ndata: {\"n\":3}\n\n"; first != want {
+		t.Errorf("first write = %q, want %q", first, want)
+	}
+}
+
+func TestStreamFollowsEveryEventWithAPing(t *testing.T) {
+	h := newHarness(t, 0)
+	h.st.FollowUp = 20 * time.Millisecond
+	s := h.start()
+	if e, err := s.next(time.Second); err != nil || e.Comment != "ping" {
+		t.Fatalf("after the snapshot = %+v, %v; want a ping", e, err)
+	}
+	h.sub.c <- 4
+	if e, err := s.next(time.Second); err != nil || e.Event != TypeView {
+		t.Fatalf("event = %+v, %v; want a view", e, err)
+	}
+	if e, err := s.next(time.Second); err != nil || e.Comment != "ping" {
+		t.Fatalf("after the view = %+v, %v; want a ping", e, err)
+	}
+}
+
 func TestStreamEndsWhenTheTokenExpires(t *testing.T) {
 	h := newHarness(t, 0)
 	h.until = time.Now().Add(300 * time.Millisecond)
