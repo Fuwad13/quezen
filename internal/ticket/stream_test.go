@@ -473,31 +473,48 @@ func TestStreamsWhenAMemberDeletesTheirAccount(t *testing.T) {
 	}
 }
 
-func TestJoinWaitingOnAQueueThatIsRemoved(t *testing.T) {
-	s := newStreamEnv(t, nil)
-	row := s.queue(0)
-	tx, err := s.pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
+func TestCommandsWaitingOnAQueueThatIsRemoved(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       func(slug, token string) string
+		body       any
+		wantStatus int
+		wantCode   string
+	}{
+		{"join", http.MethodPost, func(slug, _ string) string { return "/public/queues/" + slug + "/tickets" }, map[string]any{"display_name": "Late"}, http.StatusGone, "queue_deleted"},
+		{"leave", http.MethodPost, func(_, token string) string { return "/tickets/" + token + "/leave" }, nil, http.StatusNotFound, "not_found"},
+		{"notifications", http.MethodPatch, func(_, token string) string { return "/tickets/" + token }, map[string]any{"notifications_on": false}, http.StatusNotFound, "not_found"},
 	}
-	defer func() { _ = tx.Rollback(context.Background()) }()
-	if _, err := tx.Exec(t.Context(), "DELETE FROM queue WHERE id = $1", row.ID); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan result, 1)
-	go func() {
-		done <- s.doAs(caller{}, http.MethodPost, "/public/queues/"+row.Slug+"/tickets", uuid.NewString(), map[string]any{"display_name": "Late"})
-	}()
-	for n := 0; n == 0; time.Sleep(time.Millisecond) {
-		if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if res := <-done; res.status != http.StatusGone || res.problem(t).Code != "queue_deleted" {
-		t.Fatalf("join = %d %s, want 410 queue_deleted", res.status, res.body)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newStreamEnv(t, nil)
+			row := s.queue(0)
+			path := tt.path(row.Slug, s.joined(row.Slug, "Early").Token)
+			tx, err := s.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, err := tx.Exec(t.Context(), "DELETE FROM queue WHERE id = $1", row.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan result, 1)
+			go func() {
+				done <- s.doAs(caller{}, tt.method, path, uuid.NewString(), tt.body)
+			}()
+			for n := 0; n == 0; time.Sleep(time.Millisecond) {
+				if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if res := <-done; res.status != tt.wantStatus || res.problem(t).Code != tt.wantCode {
+				t.Fatalf("%s = %d %s, want %d %s", tt.name, res.status, res.body, tt.wantStatus, tt.wantCode)
+			}
+		})
 	}
 }
 
