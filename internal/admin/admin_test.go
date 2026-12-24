@@ -266,7 +266,7 @@ func TestDisableRefusals(t *testing.T) {
 	other := "/users/" + e.user("other@example.test").String() + "/disable"
 	wantProblem(t, e.do(http.MethodPost, "/users/"+e.admin.String()+"/disable", e.admin, "", ""), http.StatusConflict, "cannot_disable_self")
 	wantProblem(t, e.do(http.MethodPost, other, e.admin, "", `{`), http.StatusBadRequest, "malformed_request")
-	wantProblem(t, e.do(http.MethodPost, other, e.admin, "", strings.Repeat(" ", maxBodyBytes+1)), http.StatusBadRequest, "malformed_request")
+	wantProblem(t, e.do(http.MethodPost, other, e.admin, "", strings.Repeat(" ", 1<<20+1)), http.StatusBadRequest, "malformed_request")
 	for _, body := range []string{`{"why": "x"}`, `{"reason": "a\u0000b"}`, `{"reason": "` + strings.Repeat("a", 501) + `"}`} {
 		wantProblem(t, e.do(http.MethodPost, other, e.admin, "", body), http.StatusUnprocessableEntity, "validation_failed")
 	}

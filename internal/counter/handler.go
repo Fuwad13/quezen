@@ -26,8 +26,10 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Group(func(r chi.Router) {
 		r.Use(h.requireUser)
 		r.Get("/queues/{queueId}/counters", h.list)
+		r.Post("/queues/{queueId}/counters", h.add)
 		r.Post("/queues/{queueId}/counters/leave", h.leave)
 		r.Patch("/queues/{queueId}/counters/{counterId}", h.rename)
+		r.Delete("/queues/{queueId}/counters/{counterId}", h.delete)
 		r.Post("/queues/{queueId}/counters/{counterId}/join", h.join)
 		r.Post("/queues/{queueId}/counters/{counterId}/open", h.open)
 		r.Post("/queues/{queueId}/counters/{counterId}/close", h.close)
@@ -61,6 +63,84 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = httpx.Write(w, http.StatusOK, out)
+}
+
+// @Summary		Add a counter
+// @Description	Adds one open counter in the last position. `name` is optional, trimmed, 1 to 24 characters; without it, or with no body, the counter is called "Counter N", where N is its position or the next number whose name no counter of the queue uses. A queue has at most 5 counters: 409 `counter_limit`. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change; the new one is last. Needs `counter.manage` (host or manager).
+// @Description	Raises the queue's version by one and writes a `counters_changed` event with `{from, to, added: {id, name}}`, where `from` and `to` are the number of counters. Field errors: `/name` gives `required` or `too_long`.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+// @Tags			counters
+// @Accept			json
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int			true	"Queue id"									minimum(1)
+// @Param			Idempotency-Key	header		string		true	"UUID made by the client for this action"	format(uuid)
+// @Param			body			body		addRequest	false	"The counter's name"
+// @Success		200				{object}	list
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"counter_limit"
+// @Failure		422				{object}	httpx.Problem	"validation_failed, idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/counters [post]
+func (h *Handler) add(w http.ResponseWriter, r *http.Request) {
+	queueID, ok := h.queueID(w, r)
+	if !ok {
+		return
+	}
+	idem, ok := queuecmd.ReadIdempotency(w, r)
+	if !ok {
+		return
+	}
+	var req addRequest
+	if !httpx.ReadOptionalBody(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.Add(r.Context(), userID(r), idem, queueID, req)
+	queuecmd.Respond(w, r, h.logger, resp, err)
+}
+
+// @Summary		Delete a counter
+// @Description	Deletes that counter. Counters after it move up one position, so positions stay 1 to n; they keep their id, name, state, members and tickets. Members on the deleted counter are left on no counter. History keeps its name on past tickets. Answers with the remaining counters as GET /queues/{queueId}/counters does, at the version after the change. Needs `counter.manage` (host or manager). Send no body.
+// @Description	The queue's only counter answers 409 `last_counter`. A counter with a `called` or `serving` ticket answers 409 `counter_busy`, until those people are served, skipped, removed or moved back. A `counterId` that is not an active counter of the queue, also one already deleted, answers 404 `not_found`.
+// @Description	Raises the queue's version by one and writes a `counters_changed` event with `{from, to, removed: {id, name}}`, where `from` and `to` are the number of counters.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+// @Tags			counters
+// @Produce		json,application/problem+json
+// @Security		BearerAuth
+// @Param			queueId			path		int		true	"Queue id"									minimum(1)
+// @Param			counterId		path		int		true	"Counter id"								minimum(1)
+// @Param			Idempotency-Key	header		string	true	"UUID made by the client for this action"	format(uuid)
+// @Success		200				{object}	list
+// @Failure		400				{object}	httpx.Problem	"malformed_request, idempotency_key_required"
+// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired, account_disabled"
+// @Failure		403				{object}	httpx.Problem	"forbidden (with required_permission), origin_mismatch"
+// @Failure		404				{object}	httpx.Problem	"not_found"
+// @Failure		409				{object}	httpx.Problem	"last_counter, counter_busy"
+// @Failure		422				{object}	httpx.Problem	"idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem	"rate_limited"
+// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem	"internal_error"
+// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Router			/queues/{queueId}/counters/{counterId} [delete]
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
+	queueID, counterID, ok := h.ids(w, r)
+	if !ok {
+		return
+	}
+	idem, ok := queuecmd.ReadIdempotency(w, r)
+	if !ok {
+		return
+	}
+	resp, err := h.svc.Delete(r.Context(), userID(r), idem, queueID, counterID)
+	queuecmd.Respond(w, r, h.logger, resp, err)
 }
 
 // @Summary		Rename a counter

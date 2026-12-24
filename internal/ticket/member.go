@@ -1,11 +1,9 @@
 package ticket
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -167,7 +165,7 @@ func (h *MemberHandler) callNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req callRequest
-	if !readOptionalBody(w, r, &req) {
+	if !httpx.ReadOptionalBody(w, r, &req) {
 		return
 	}
 	resp, err := h.svc.CallNext(r.Context(), memberID(r), idem, queueID, req)
@@ -214,24 +212,11 @@ func (h *MemberHandler) call(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req callRequest
-	if !readOptionalBody(w, r, &req) {
+	if !httpx.ReadOptionalBody(w, r, &req) {
 		return
 	}
 	resp, err := h.svc.CallTicket(r.Context(), memberID(r), idem, queueID, ticketID, req)
 	queuecmd.Respond(w, r, h.logger, resp, err)
-}
-
-func readOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		_ = httpx.WriteProblem(w, r, http.StatusBadRequest, "malformed_request", "Malformed request body")
-		return false
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
-		return true
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	return httpx.ReadBody(w, r, dst)
 }
 
 // @Summary		Start serving a called ticket

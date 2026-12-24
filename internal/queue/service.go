@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Fuwad13/quezen/internal/access"
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -35,7 +36,6 @@ const (
 	slugAlphabet         = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 	slugAttempts         = 3
 	slugUniqueConstraint = "queue_slug_key"
-	MaxCounters          = 5
 	PublicNamesNone      = "none"
 	PublicNamesFirst     = "first_name"
 )
@@ -219,8 +219,10 @@ func (s *Service) setCounterCount(ctx context.Context, q repo.Querier, userID uu
 	from := counts.Active
 	switch {
 	case to > from:
-		if err := q.CreateCounters(ctx, repo.CreateCountersParams{QueueID: queueID, FromPosition: from + 1, ToPosition: to}); err != nil {
-			return 0, fmt.Errorf("add counters: %w", err)
+		for range to - from {
+			if _, err := counter.Add(ctx, q, queueID, ""); err != nil {
+				return 0, err
+			}
 		}
 	case to < from:
 		busy, err := q.CountBusyCountersFrom(ctx, repo.CountBusyCountersFromParams{QueueID: queueID, Keep: to})
@@ -544,7 +546,7 @@ func checkPatch(req updateQueueRequest) error {
 	}
 	rangeCheck("/near_front_threshold", req.NearFrontThreshold, 1, 20)
 	rangeCheck("/default_service_min", req.DefaultServiceMin, 1, 240)
-	rangeCheck("/counter_count", req.CounterCount, 1, MaxCounters)
+	rangeCheck("/counter_count", req.CounterCount, 1, counter.MaxCounters)
 	if req.PublicNames.Set && !req.PublicNames.Null && req.PublicNames.Value != PublicNamesNone && req.PublicNames.Value != PublicNamesFirst {
 		fields = append(fields, httpx.FieldError{Pointer: "/public_names", Code: "not_allowed", Message: "must be none or first_name"})
 	}

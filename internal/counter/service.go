@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -41,13 +42,54 @@ func (s *Service) List(ctx context.Context, userID uuid.UUID, queueID int64) (li
 	return out, err
 }
 
+func (s *Service) Add(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID int64, req addRequest) (queuecmd.Response, error) {
+	var name string
+	if req.Name != nil {
+		var err error
+		if name, err = cleanName(*req.Name); err != nil {
+			return queuecmd.Response{}, err
+		}
+	}
+	return s.command(ctx, userID, idem, queueID, 0, access.CounterManage, func(q repo.Querier, _ repo.Counter) (string, any, error) {
+		added, err := Add(ctx, q, queueID, name)
+		if err != nil {
+			return "", nil, err
+		}
+		return "counters_changed", map[string]any{"from": added.Position - 1, "to": added.Position, "added": map[string]any{"id": added.ID, "name": added.Name}}, nil
+	})
+}
+
+func (s *Service) Delete(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64) (queuecmd.Response, error) {
+	return s.command(ctx, userID, idem, queueID, counterID, access.CounterManage, func(q repo.Querier, c repo.Counter) (string, any, error) {
+		counters, err := q.ListCounters(ctx, queueID)
+		if err != nil {
+			return "", nil, fmt.Errorf("list counters: %w", err)
+		}
+		if len(counters) == 1 {
+			return "", nil, errLastCounter
+		}
+		if err := checkFinished(ctx, q, c.ID, errDeleteBusy); err != nil {
+			return "", nil, err
+		}
+		if err := q.UnassignCounterMembers(ctx, c.ID); err != nil {
+			return "", nil, fmt.Errorf("unassign counter members: %w", err)
+		}
+		if err := q.RemoveCounter(ctx, c.ID); err != nil {
+			return "", nil, fmt.Errorf("remove counter: %w", err)
+		}
+		for _, later := range counters[c.Position:] {
+			if err := q.SetCounterPosition(ctx, repo.SetCounterPositionParams{ID: later.ID, Position: later.Position - 1}); err != nil {
+				return "", nil, fmt.Errorf("move counter up: %w", err)
+			}
+		}
+		return "counters_changed", map[string]any{"from": len(counters), "to": len(counters) - 1, "removed": map[string]any{"id": c.ID, "name": c.Name}}, nil
+	})
+}
+
 func (s *Service) Rename(ctx context.Context, userID uuid.UUID, idem queuecmd.Idempotency, queueID, counterID int64, req renameRequest) (queuecmd.Response, error) {
-	name := strings.TrimSpace(req.Name)
-	switch n := utf8.RuneCountInString(name); {
-	case n == 0:
-		return queuecmd.Response{}, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/name", Code: "required", Message: "is required"})
-	case n > maxNameLen:
-		return queuecmd.Response{}, queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/name", Code: "too_long", Message: fmt.Sprintf("must be at most %d characters", maxNameLen)})
+	name, err := cleanName(req.Name)
+	if err != nil {
+		return queuecmd.Response{}, err
 	}
 	return s.command(ctx, userID, idem, queueID, counterID, access.CounterManage, func(q repo.Querier, c repo.Counter) (string, any, error) {
 		if c.Name == name {
@@ -121,6 +163,45 @@ func Assign(ctx context.Context, q repo.Querier, queueID int64, actor, target uu
 		}
 	}
 	return "counter_member_assigned", map[string]any{"user_id": target, "from": from, "to": counterID}, nil
+}
+
+func Add(ctx context.Context, q repo.Querier, queueID int64, name string) (repo.Counter, error) {
+	counters, err := q.ListCounters(ctx, queueID)
+	if err != nil {
+		return repo.Counter{}, fmt.Errorf("list counters: %w", err)
+	}
+	if len(counters) >= MaxCounters {
+		return repo.Counter{}, errLimit
+	}
+	position := len(counters) + 1
+	if name == "" {
+		name = defaultName(counters, position)
+	}
+	added, err := q.AddCounter(ctx, repo.AddCounterParams{QueueID: queueID, Position: int32(position), Name: name})
+	if err != nil {
+		return repo.Counter{}, fmt.Errorf("add counter: %w", err)
+	}
+	return added, nil
+}
+
+func defaultName(counters []repo.Counter, from int) string {
+	for n := from; ; n++ {
+		name := fmt.Sprintf("Counter %d", n)
+		if !slices.ContainsFunc(counters, func(c repo.Counter) bool { return strings.EqualFold(c.Name, name) }) {
+			return name
+		}
+	}
+}
+
+func cleanName(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	switch n := utf8.RuneCountInString(name); {
+	case n == 0:
+		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/name", Code: "required", Message: "is required"})
+	case n > maxNameLen:
+		return "", queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/name", Code: "too_long", Message: fmt.Sprintf("must be at most %d characters", maxNameLen)})
+	}
+	return name, nil
 }
 
 func Find(ctx context.Context, q repo.Querier, queueID, counterID int64) (repo.Counter, error) {

@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,7 +48,7 @@ type Problem struct {
 	Title              string            `json:"title"`
 	Status             int               `json:"status"`
 	Detail             string            `json:"detail,omitempty"`
-	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,cannot_disable_self,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,already_in_queue,rate_limited,queue_busy,channel_disabled,subscription_limit,nobody_waiting,already_last,counter_busy,counter_closed,not_at_counter,undo_not_allowed,undo_expired,numbering_reset_blocked,link_unavailable,timeout,internal_error"`
+	Code               string            `json:"code" enums:"malformed_request,validation_failed,idempotency_key_required,idempotency_key_reused,unauthenticated,token_expired,refresh_invalid,account_disabled,origin_mismatch,forbidden,not_found,invalid_transition,host_queue_limit,already_member,invitation_pending,invitation_not_pending,member_limit,invitation_limit,host_role_locked,cannot_disable_self,queue_paused,queue_closed,queue_full,queue_deleted,sms_not_enabled,already_in_queue,rate_limited,queue_busy,channel_disabled,subscription_limit,nobody_waiting,already_last,counter_busy,counter_limit,last_counter,counter_closed,not_at_counter,undo_not_allowed,undo_expired,numbering_reset_blocked,link_unavailable,timeout,internal_error"`
 	RequestID          string            `json:"request_id"`
 	Errors             []FieldError      `json:"errors,omitempty"`
 	RequiredPermission access.Permission `json:"required_permission,omitempty"`
@@ -190,6 +191,24 @@ func ReadBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 		return false
 	}
 	return true
+}
+
+func ReadOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	if err != nil {
+		detail := "the body could not be read"
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			detail = "request body must not exceed 1MB"
+		}
+		_ = writeMalformed(w, r, detail)
+		return false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	return ReadBody(w, r, dst)
 }
 
 func formatValidationError(e validator.FieldError) string {

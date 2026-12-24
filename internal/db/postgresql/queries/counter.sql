@@ -11,6 +11,14 @@ FROM
         sqlc.arg (to_position)::integer
     ) AS p;
 
+-- name: AddCounter :one
+INSERT INTO
+    counter (queue_id, position, name)
+VALUES
+    ($1, $2, $3)
+RETURNING
+    *;
+
 -- name: ListCounters :many
 SELECT
     *
@@ -66,6 +74,27 @@ WHERE
     id = $1
 RETURNING
     *;
+
+-- name: RemoveCounter :exec
+UPDATE counter
+SET
+    removed_at = now(),
+    updated_at = now()
+WHERE
+    id = $1;
+
+-- name: SetCounterPosition :exec
+UPDATE counter
+SET
+    position = $2,
+    updated_at = now()
+WHERE
+    id = $1;
+
+-- name: UnassignCounterMembers :exec
+DELETE FROM counter_member
+WHERE
+    counter_id = $1;
 
 -- name: CountBusyCountersFrom :one
 SELECT
