@@ -26,6 +26,7 @@ const (
 	ReasonSessionEnded   = "session_ended"
 
 	DefaultPing        = 15 * time.Second
+	DefaultFollowUp    = time.Second
 	DefaultWriteWindow = 30 * time.Second
 	retryMillis        = 3000
 )
@@ -58,12 +59,13 @@ type Session struct {
 
 type Streamer struct {
 	Ping        time.Duration
+	FollowUp    time.Duration
 	WriteWindow time.Duration
 	Logger      *zap.SugaredLogger
 }
 
 func NewStreamer(logger *zap.SugaredLogger) Streamer {
-	return Streamer{Ping: DefaultPing, WriteWindow: DefaultWriteWindow, Logger: logger}
+	return Streamer{Ping: DefaultPing, FollowUp: DefaultFollowUp, WriteWindow: DefaultWriteWindow, Logger: logger}
 }
 
 type writer struct {
@@ -90,10 +92,8 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 	h.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	if out.raw("retry: "+strconv.Itoa(retryMillis)+"\n\n") != nil {
-		return
-	}
-	if out.event(Message{Type: TypeSnapshot, Version: first.Version, View: first.View}) != nil {
+	retry := "retry: " + strconv.Itoa(retryMillis) + "\n\n"
+	if out.prefixed(retry, Message{Type: TypeSnapshot, Version: first.Version, View: first.View}) != nil {
 		return
 	}
 	last := first.Version
@@ -104,6 +104,10 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 
 	ping := time.NewTicker(st.Ping)
 	defer ping.Stop()
+	var followUp <-chan time.Time
+	if st.FollowUp > 0 {
+		followUp = time.After(st.FollowUp)
+	}
 	var expired <-chan time.Time
 	if !session.Until.IsZero() {
 		expiry := time.NewTimer(time.Until(session.Until))
@@ -131,6 +135,11 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 			if out.raw(": ping\n\n") != nil {
 				return
 			}
+		case <-followUp:
+			followUp = nil
+			if out.raw(": ping\n\n") != nil {
+				return
+			}
 		case notified := <-sub.C():
 			f, err := reload(notified)
 			if err != nil {
@@ -144,6 +153,9 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 					return
 				}
 				last = f.Version
+				if st.FollowUp > 0 {
+					followUp = time.After(st.FollowUp)
+				}
 			}
 			if f.End != "" {
 				_ = out.end(max(last, f.Version, notified), f.End)
@@ -185,11 +197,16 @@ func (o *writer) raw(s string) error {
 }
 
 func (o *writer) event(m Message) error {
+	return o.prefixed("", m)
+}
+
+func (o *writer) prefixed(prefix string, m Message) error {
 	body, err := json.Marshal(o.encode(m))
 	if err != nil {
 		return fmt.Errorf("encode stream event: %w", err)
 	}
 	var b bytes.Buffer
+	b.WriteString(prefix)
 	if m.Type != TypeEnd {
 		b.WriteString("id: " + strconv.FormatInt(m.Version, 10) + "\n")
 	}
