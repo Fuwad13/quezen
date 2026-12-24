@@ -167,3 +167,31 @@ func TestWriteProblem(t *testing.T) {
 		t.Fatalf("problem = %+v, want %+v", p, want)
 	}
 }
+
+func TestReadOptionalBody(t *testing.T) {
+	type payload struct {
+		Name string `json:"name"`
+	}
+	for name, c := range map[string]struct {
+		body, want, detail string
+	}{
+		"no body":        {"", "", ""},
+		"blank body":     {" \n", "", ""},
+		"object":         {`{"name":"A"}`, "A", ""},
+		"oversized body": {`{"name":"` + strings.Repeat("a", maxBodyBytes) + `"}`, "", "request body must not exceed 1MB"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			var dst payload
+			ok := ReadOptionalBody(rec, newRequest(c.body), &dst)
+			if ok != (c.detail == "") || dst.Name != c.want {
+				t.Fatalf("ok = %t, name = %q", ok, dst.Name)
+			}
+			if c.detail != "" {
+				if p := decodeProblem(t, rec); rec.Code != http.StatusBadRequest || p.Code != "malformed_request" || p.Detail != c.detail {
+					t.Fatalf("status %d, problem %+v", rec.Code, p)
+				}
+			}
+		})
+	}
+}

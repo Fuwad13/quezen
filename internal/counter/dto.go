@@ -8,12 +8,17 @@ const (
 	StateOpen   = "open"
 	StateClosed = "closed"
 
-	maxNameLen = 24
+	MaxCounters = 5
+	maxNameLen  = 24
 )
 
 type renameRequest struct {
 	Name string `json:"name" minLength:"1" maxLength:"24" example:"Window 2"`
 } //@name CounterUpdate
+
+type addRequest struct {
+	Name *string `json:"name,omitempty" minLength:"1" maxLength:"24" example:"Pharmacy"`
+} //@name CounterCreate
 
 type Member struct {
 	UserID      uuid.UUID `json:"user_id" format:"uuid"`

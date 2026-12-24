@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
@@ -75,6 +76,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	}
 	mh := NewMemberHandler(svc, fakeAuth(pool, true), logger)
 	members := member.NewHandler(member.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), httpx.NewValidator(), logger)
+	counters := counter.NewHandler(counter.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), logger)
 
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))
@@ -84,6 +86,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 			qh.Routes(r)
 			mh.Routes(r)
 			members.Routes(r)
+			counters.Routes(r)
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.RateLimiterMiddleware(limiter, logger))

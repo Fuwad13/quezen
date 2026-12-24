@@ -1,6 +1,7 @@
 package counter
 
 import (
+	"fmt"
 	"net/http"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
@@ -31,6 +32,24 @@ var (
 		Code:   "counter_busy",
 		Title:  "People are still at this counter",
 		Detail: "Serve, skip or move back the people called to it or being served there before closing it.",
+	}
+	errDeleteBusy = &queuecmd.Error{
+		Status: http.StatusConflict,
+		Code:   "counter_busy",
+		Title:  "People are still at this counter",
+		Detail: "Serve, skip or move back the people called to it or being served there before deleting it.",
+	}
+	errLimit = &queuecmd.Error{
+		Status: http.StatusConflict,
+		Code:   "counter_limit",
+		Title:  "This queue has the maximum number of counters",
+		Detail: fmt.Sprintf("A queue can have at most %d counters.", MaxCounters),
+	}
+	errLastCounter = &queuecmd.Error{
+		Status: http.StatusConflict,
+		Code:   "last_counter",
+		Title:  "This is the queue's only counter",
+		Detail: "A queue needs at least one counter. Add another one before deleting it.",
 	}
 	errNotFound = &queuecmd.Error{Status: http.StatusNotFound, Code: "not_found", Title: "Counter not found"}
 )

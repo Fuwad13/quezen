@@ -1,9 +1,6 @@
 package admin
 
 import (
-	"bytes"
-	"errors"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -15,8 +12,6 @@ import (
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
-
-const maxBodyBytes = 1 << 20
 
 type Handler struct {
 	svc         *Service
@@ -149,7 +144,7 @@ func (h *Handler) disableUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req disableRequest
-	if !readOptionalBody(w, r, &req) {
+	if !httpx.ReadOptionalBody(w, r, &req) {
 		return
 	}
 	out, err := h.svc.DisableUser(r.Context(), userID(r), id, req)
@@ -285,29 +280,6 @@ func (h *Handler) targetUser(w http.ResponseWriter, r *http.Request) (uuid.UUID,
 		return uuid.Nil, false
 	}
 	return id, true
-}
-
-func readOptionalBody(w http.ResponseWriter, r *http.Request, dst any) bool {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	if err != nil {
-		detail := "the body could not be read"
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			detail = "request body must not exceed 1MB"
-		}
-		_ = httpx.WriteProblemDetails(w, r, httpx.Problem{
-			Status: http.StatusBadRequest,
-			Code:   "malformed_request",
-			Title:  "Malformed request body",
-			Detail: detail,
-		})
-		return false
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
-		return true
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	return httpx.ReadBody(w, r, dst)
 }
 
 func userID(r *http.Request) uuid.UUID {

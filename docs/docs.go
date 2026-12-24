@@ -2774,7 +2774,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + `, ` + "`" + `cap` + "`" + ` or ` + "`" + `phone_country` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. A new ` + "`" + `cap` + "`" + ` is at most ` + "`" + `limits.active_tickets_per_queue` + "`" + ` (GET /meta), else 422 with ` + "`" + `/cap` + "`" + ` ` + "`" + `out_of_range` + "`" + `; a cap the queue already has stays valid when the limit is lowered. The last write wins. Answers with the updated queue. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\n` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers. A patch with only ` + "`" + `show_full_phone` + "`" + ` answers 200 with the queue as it is, without a new version or event; with other fields it is left out of the change. It will be removed.\nField errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `, which belongs to the whole form; ` + "`" + `null` + "`" + ` for a field that cannot be cleared gives ` + "`" + `not_allowed` + "`" + `; an unknown ` + "`" + `time_zone` + "`" + ` (it must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `) gives ` + "`" + `invalid_format` + "`" + `.\n` + "`" + `number_format` + "`" + ` replaces the whole format, so send both ` + "`" + `prefix` + "`" + ` and ` + "`" + `digits` + "`" + `; ` + "`" + `null` + "`" + ` gives ` + "`" + `{\"pointer\": \"/number_format\", \"code\": \"not_allowed\"}` + "`" + ` and an unknown field inside it gives ` + "`" + `unknown_field` + "`" + `. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5) also needs ` + "`" + `counter.manage` + "`" + ` (host or manager), else 403 ` + "`" + `forbidden` + "`" + ` with that ` + "`" + `required_permission` + "`" + `. Raising it adds counters named \"Counter N\". Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 ` + "`" + `counter_busy` + "`" + ` and nothing changes, and members on removed counters are left on no counter. ` + "`" + `public_names` + "`" + ` is ` + "`" + `none` + "`" + ` or ` + "`" + `first_name` + "`" + `, else ` + "`" + `not_allowed` + "`" + `. A patch that only sets ` + "`" + `counter_count` + "`" + ` writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to}` + "`" + `; with other fields it writes ` + "`" + `queue_updated` + "`" + ` with ` + "`" + `counter_count` + "`" + ` in ` + "`" + `fields` + "`" + `.\n` + "`" + `phone_country` + "`" + ` is the default country for phone numbers staff type in, as an ISO 3166-1 alpha-2 code such as ` + "`" + `BD` + "`" + `, sent in any case and stored upper case; Kosovo's ` + "`" + `XK` + "`" + ` is accepted too. ` + "`" + `null` + "`" + ` clears it, and clients then fall back to ` + "`" + `time_zone` + "`" + `; anything else, an empty string included, answers 422 with the field error ` + "`" + `{\"pointer\": \"/phone_country\", \"code\": \"invalid_format\"}` + "`" + `. It is only a hint for clients: ` + "`" + `POST /queues/{queueId}/tickets` + "`" + ` still takes phones in E.164 form from any country. Changing it does not touch saved numbers.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
+                "description": "JSON merge patch: send only the fields to change, at least one. ` + "`" + `null` + "`" + ` clears ` + "`" + `description` + "`" + `, ` + "`" + `cap` + "`" + ` or ` + "`" + `phone_country` + "`" + `; the other fields cannot be null. Ticket order never changes, and lowering ` + "`" + `cap` + "`" + ` below the active count keeps every ticket. A new ` + "`" + `cap` + "`" + ` is at most ` + "`" + `limits.active_tickets_per_queue` + "`" + ` (GET /meta), else 422 with ` + "`" + `/cap` + "`" + ` ` + "`" + `out_of_range` + "`" + `; a cap the queue already has stays valid when the limit is lowered. The last write wins. Answers with the updated queue. Needs ` + "`" + `queue.update` + "`" + ` (host or manager).\n` + "`" + `show_full_phone` + "`" + ` is deprecated and ignored: every member now sees full phone numbers. A patch with only ` + "`" + `show_full_phone` + "`" + ` answers 200 with the queue as it is, without a new version or event; with other fields it is left out of the change. It will be removed.\nField errors in the 422 ` + "`" + `validation_failed` + "`" + ` answer: an empty body gives ` + "`" + `{\"pointer\": \"\", \"code\": \"no_fields\"}` + "`" + `, which belongs to the whole form; ` + "`" + `null` + "`" + ` for a field that cannot be cleared gives ` + "`" + `not_allowed` + "`" + `; an unknown ` + "`" + `time_zone` + "`" + ` (it must be an IANA zone name such as ` + "`" + `Asia/Dhaka` + "`" + `) gives ` + "`" + `invalid_format` + "`" + `.\n` + "`" + `number_format` + "`" + ` replaces the whole format, so send both ` + "`" + `prefix` + "`" + ` and ` + "`" + `digits` + "`" + `; ` + "`" + `null` + "`" + ` gives ` + "`" + `{\"pointer\": \"/number_format\", \"code\": \"not_allowed\"}` + "`" + ` and an unknown field inside it gives ` + "`" + `unknown_field` + "`" + `. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.\n` + "`" + `number_format` + "`" + ` sets how ticket numbers are shown: ` + "`" + `prefix` + "`" + ` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and ` + "`" + `digits` + "`" + ` (1 to 5) is the least number of digits, padded with zeros. With prefix ` + "`" + `A` + "`" + ` and 3 digits ticket 42 shows as ` + "`" + `A042` + "`" + `; with no prefix it shows as ` + "`" + `#42` + "`" + `. Numbers stay integers everywhere in the API; only their display changes. Field errors: ` + "`" + `/number_format/prefix` + "`" + ` gives ` + "`" + `required` + "`" + `, ` + "`" + `too_long` + "`" + ` or ` + "`" + `invalid_format` + "`" + `, and ` + "`" + `/number_format/digits` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `out_of_range` + "`" + `.\n` + "`" + `counter_count` + "`" + ` (1 to 5) also needs ` + "`" + `counter.manage` + "`" + ` (host or manager), else 403 ` + "`" + `forbidden` + "`" + ` with that ` + "`" + `required_permission` + "`" + `. Raising it adds counters named \"Counter N\", skipping names in use. To add one counter or delete a chosen one, use POST /queues/{queueId}/counters and DELETE /queues/{queueId}/counters/{counterId}. Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 ` + "`" + `counter_busy` + "`" + ` and nothing changes, and members on removed counters are left on no counter. ` + "`" + `public_names` + "`" + ` is ` + "`" + `none` + "`" + ` or ` + "`" + `first_name` + "`" + `, else ` + "`" + `not_allowed` + "`" + `. A patch that only sets ` + "`" + `counter_count` + "`" + ` writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to}` + "`" + `; with other fields it writes ` + "`" + `queue_updated` + "`" + ` with ` + "`" + `counter_count` + "`" + ` in ` + "`" + `fields` + "`" + `.\n` + "`" + `phone_country` + "`" + ` is the default country for phone numbers staff type in, as an ISO 3166-1 alpha-2 code such as ` + "`" + `BD` + "`" + `, sent in any case and stored upper case; Kosovo's ` + "`" + `XK` + "`" + ` is accepted too. ` + "`" + `null` + "`" + ` clears it, and clients then fall back to ` + "`" + `time_zone` + "`" + `; anything else, an empty string included, answers 422 with the field error ` + "`" + `{\"pointer\": \"/phone_country\", \"code\": \"invalid_format\"}` + "`" + `. It is only a hint for clients: ` + "`" + `POST /queues/{queueId}/tickets` + "`" + ` still takes phones in E.164 form from any country. Changing it does not touch saved numbers.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on create.",
                 "consumes": [
                     "application/json",
                     "application/merge-patch+json"
@@ -3391,6 +3391,125 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Adds one open counter in the last position. ` + "`" + `name` + "`" + ` is optional, trimmed, 1 to 24 characters; without it, or with no body, the counter is called \"Counter N\", where N is its position or the next number whose name no counter of the queue uses. A queue has at most 5 counters: 409 ` + "`" + `counter_limit` + "`" + `. Answers with every counter of the queue as GET /queues/{queueId}/counters does, at the version after the change; the new one is last. Needs ` + "`" + `counter.manage` + "`" + ` (host or manager).\nRaises the queue's version by one and writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to, added: {id, name}}` + "`" + `, where ` + "`" + `from` + "`" + ` and ` + "`" + `to` + "`" + ` are the number of counters. Field errors: ` + "`" + `/name` + "`" + ` gives ` + "`" + `required` + "`" + ` or ` + "`" + `too_long` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "counters"
+                ],
+                "summary": "Add a counter",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The counter's name",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/CounterCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CounterList"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "counter_limit",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
             }
         },
         "/queues/{queueId}/counters/leave": {
@@ -3504,6 +3623,122 @@ const docTemplate = `{
             }
         },
         "/queues/{queueId}/counters/{counterId}": {
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes that counter. Counters after it move up one position, so positions stay 1 to n; they keep their id, name, state, members and tickets. Members on the deleted counter are left on no counter. History keeps its name on past tickets. Answers with the remaining counters as GET /queues/{queueId}/counters does, at the version after the change. Needs ` + "`" + `counter.manage` + "`" + ` (host or manager). Send no body.\nThe queue's only counter answers 409 ` + "`" + `last_counter` + "`" + `. A counter with a ` + "`" + `called` + "`" + ` or ` + "`" + `serving` + "`" + ` ticket answers 409 ` + "`" + `counter_busy` + "`" + `, until those people are served, skipped, removed or moved back. A ` + "`" + `counterId` + "`" + ` that is not an active counter of the queue, also one already deleted, answers 404 ` + "`" + `not_found` + "`" + `.\nRaises the queue's version by one and writes a ` + "`" + `counters_changed` + "`" + ` event with ` + "`" + `{from, to, removed: {id, name}}` + "`" + `, where ` + "`" + `from` + "`" + ` and ` + "`" + `to` + "`" + ` are the number of counters.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "counters"
+                ],
+                "summary": "Delete a counter",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Counter id",
+                        "name": "counterId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/CounterList"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "last_counter, counter_busy",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            },
             "patch": {
                 "security": [
                     {
@@ -8033,6 +8268,17 @@ const docTemplate = `{
                 }
             }
         },
+        "CounterCreate": {
+            "type": "object",
+            "properties": {
+                "name": {
+                    "type": "string",
+                    "maxLength": 24,
+                    "minLength": 1,
+                    "example": "Pharmacy"
+                }
+            }
+        },
         "CounterList": {
             "type": "object",
             "required": [
@@ -9587,6 +9833,8 @@ const docTemplate = `{
                         "nobody_waiting",
                         "already_last",
                         "counter_busy",
+                        "counter_limit",
+                        "last_counter",
                         "counter_closed",
                         "not_at_counter",
                         "undo_not_allowed",

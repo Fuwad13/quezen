@@ -13,6 +13,37 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addCounter = `-- name: AddCounter :one
+INSERT INTO
+    counter (queue_id, position, name)
+VALUES
+    ($1, $2, $3)
+RETURNING
+    id, queue_id, position, name, state, created_at, updated_at, removed_at
+`
+
+type AddCounterParams struct {
+	QueueID  int64  `json:"queue_id"`
+	Position int32  `json:"position"`
+	Name     string `json:"name"`
+}
+
+func (q *Queries) AddCounter(ctx context.Context, arg AddCounterParams) (Counter, error) {
+	row := q.db.QueryRow(ctx, addCounter, arg.QueueID, arg.Position, arg.Name)
+	var i Counter
+	err := row.Scan(
+		&i.ID,
+		&i.QueueID,
+		&i.Position,
+		&i.Name,
+		&i.State,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RemovedAt,
+	)
+	return i, err
+}
+
 const assignCounterMember = `-- name: AssignCounterMember :exec
 INSERT INTO
     counter_member (queue_id, user_id, counter_id, assigned_by)
@@ -375,6 +406,20 @@ func (q *Queries) OtherServingAtCounter(ctx context.Context, arg OtherServingAtC
 	return exists, err
 }
 
+const removeCounter = `-- name: RemoveCounter :exec
+UPDATE counter
+SET
+    removed_at = now(),
+    updated_at = now()
+WHERE
+    id = $1
+`
+
+func (q *Queries) RemoveCounter(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, removeCounter, id)
+	return err
+}
+
 const removeCountersFrom = `-- name: RemoveCountersFrom :exec
 UPDATE counter
 SET
@@ -428,6 +473,25 @@ func (q *Queries) RenameCounter(ctx context.Context, arg RenameCounterParams) (C
 	return i, err
 }
 
+const setCounterPosition = `-- name: SetCounterPosition :exec
+UPDATE counter
+SET
+    position = $2,
+    updated_at = now()
+WHERE
+    id = $1
+`
+
+type SetCounterPositionParams struct {
+	ID       int64 `json:"id"`
+	Position int32 `json:"position"`
+}
+
+func (q *Queries) SetCounterPosition(ctx context.Context, arg SetCounterPositionParams) error {
+	_, err := q.db.Exec(ctx, setCounterPosition, arg.ID, arg.Position)
+	return err
+}
+
 const setCounterState = `-- name: SetCounterState :one
 UPDATE counter
 SET
@@ -478,6 +542,17 @@ func (q *Queries) UnassignCounterMember(ctx context.Context, arg UnassignCounter
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const unassignCounterMembers = `-- name: UnassignCounterMembers :exec
+DELETE FROM counter_member
+WHERE
+    counter_id = $1
+`
+
+func (q *Queries) UnassignCounterMembers(ctx context.Context, counterID int64) error {
+	_, err := q.db.Exec(ctx, unassignCounterMembers, counterID)
+	return err
 }
 
 const unassignCountersFrom = `-- name: UnassignCountersFrom :exec

@@ -14,6 +14,7 @@ import (
 
 type Querier interface {
 	AcceptInvitation(ctx context.Context, arg AcceptInvitationParams) error
+	AddCounter(ctx context.Context, arg AddCounterParams) (Counter, error)
 	AddQueueMember(ctx context.Context, arg AddQueueMemberParams) error
 	ArmNearFront(ctx context.Context, queueID int64) ([]ArmNearFrontRow, error)
 	AssignCounterMember(ctx context.Context, arg AssignCounterMemberParams) error
@@ -140,6 +141,7 @@ type Querier interface {
 	OtherServingAtCounter(ctx context.Context, arg OtherServingAtCounterParams) (bool, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
 	ReleaseExpiredNotificationJobs(ctx context.Context) (int64, error)
+	RemoveCounter(ctx context.Context, id int64) error
 	RemoveCountersFrom(ctx context.Context, arg RemoveCountersFromParams) error
 	RenameCounter(ctx context.Context, arg RenameCounterParams) (Counter, error)
 	RenumberWaiting(ctx context.Context, queueID int64) error
@@ -151,6 +153,7 @@ type Querier interface {
 	RevokeInvitation(ctx context.Context, arg RevokeInvitationParams) (int64, error)
 	RevokePlatformRole(ctx context.Context, arg RevokePlatformRoleParams) (int64, error)
 	RevokeUserAuthSessions(ctx context.Context, arg RevokeUserAuthSessionsParams) (int64, error)
+	SetCounterPosition(ctx context.Context, arg SetCounterPositionParams) error
 	SetCounterState(ctx context.Context, arg SetCounterStateParams) (Counter, error)
 	SetInstanceLimits(ctx context.Context, arg SetInstanceLimitsParams) (SetInstanceLimitsRow, error)
 	SetLockTimeout(ctx context.Context) error
@@ -166,6 +169,7 @@ type Querier interface {
 	TouchAuthSession(ctx context.Context, id int64) error
 	TouchIdentity(ctx context.Context, arg TouchIdentityParams) error
 	UnassignCounterMember(ctx context.Context, arg UnassignCounterMemberParams) (int64, error)
+	UnassignCounterMembers(ctx context.Context, counterID int64) error
 	UnassignCountersFrom(ctx context.Context, arg UnassignCountersFromParams) error
 	UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error)
 	UpdateUserDisplayName(ctx context.Context, arg UpdateUserDisplayNameParams) (AppUser, error)
