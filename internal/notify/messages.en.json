@@ -1,54 +1,56 @@
-{
-  "joined.next": {
-    "title": "You're in line at {{.Queue}}",
-    "body": "Ticket {{.Label}}: you're next."
+[
+  {
+    "message": "joined",
+    "placeholders": ["queue", "ticket", "place"],
+    "title": "You're in line at {queue}",
+    "body": "Ticket {ticket}: {place}."
   },
-  "joined.one": {
-    "title": "You're in line at {{.Queue}}",
-    "body": "Ticket {{.Label}}: 1 person ahead of you{{if .Minutes}}, about {{.Minutes}} min{{end}}."
+  {
+    "message": "near_front",
+    "placeholders": ["queue", "ticket", "place"],
+    "title": "Almost your turn at {queue}",
+    "body": "Ticket {ticket}: {place}. Please head back."
   },
-  "joined.other": {
-    "title": "You're in line at {{.Queue}}",
-    "body": "Ticket {{.Label}}: {{.PeopleAhead}} people ahead of you{{if .Minutes}}, about {{.Minutes}} min{{end}}."
+  {
+    "message": "called",
+    "placeholders": ["queue", "ticket", "counter"],
+    "title": "It's your turn at {queue}",
+    "body": "Ticket {ticket}, please come to {counter}."
   },
-  "near_front.next": {
-    "title": "Almost your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}}: you're next. Please head back."
+  {
+    "message": "queue_paused",
+    "placeholders": ["queue", "ticket"],
+    "title": "{queue} is paused",
+    "body": "Ticket {ticket} keeps its place. We'll tell you when the line moves again."
   },
-  "near_front.one": {
-    "title": "Almost your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}}: 1 person ahead of you. Please head back."
+  {
+    "message": "queue_resumed",
+    "placeholders": ["queue", "ticket"],
+    "title": "{queue} is moving again",
+    "body": "Ticket {ticket} is still in line."
   },
-  "near_front.other": {
-    "title": "Almost your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}}: {{.PeopleAhead}} people ahead of you. Please head back."
+  {
+    "message": "ticket_skipped",
+    "placeholders": ["queue", "ticket"],
+    "title": "You missed your turn at {queue}",
+    "body": "Ticket {ticket} was skipped because you weren't there when called."
   },
-  "called": {
-    "title": "It's your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}}, please come to {{.Counter}}."
+  {
+    "message": "ticket_removed",
+    "placeholders": ["queue", "ticket"],
+    "title": "Your ticket at {queue} was removed",
+    "body": "Ticket {ticket} is no longer in line."
   },
-  "queue_status.paused": {
-    "title": "{{.Queue}} is paused",
-    "body": "Ticket {{.Label}} keeps its place. We'll tell you when the line moves again."
+  {
+    "message": "queue_closed",
+    "placeholders": ["queue", "ticket"],
+    "title": "{queue} has closed",
+    "body": "Ticket {ticket} was cancelled because the queue closed."
   },
-  "queue_status.open": {
-    "title": "{{.Queue}} is moving again",
-    "body": "Ticket {{.Label}} is still in line."
-  },
-  "ended.no_show": {
-    "title": "You missed your turn at {{.Queue}}",
-    "body": "Ticket {{.Label}} was skipped because you weren't there when called."
-  },
-  "ended.removed": {
-    "title": "Your ticket at {{.Queue}} was removed",
-    "body": "Ticket {{.Label}} is no longer in line."
-  },
-  "ended.cancelled": {
-    "title": "{{.Queue}} has closed",
-    "body": "Ticket {{.Label}} was cancelled because the queue closed."
-  },
-  "ended.queue_deleted": {
-    "title": "{{.Queue}} is no longer available",
-    "body": "Ticket {{.Label}} was cancelled because the queue was removed."
+  {
+    "message": "queue_deleted",
+    "placeholders": ["queue", "ticket"],
+    "title": "{queue} is no longer available",
+    "body": "Ticket {ticket} was cancelled because the queue was removed."
   }
-}
+]

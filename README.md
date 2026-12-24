@@ -113,7 +113,7 @@ internal/
   health/                      liveness and readiness routes
   httpx/                       middleware, JSON responses, request decoding and validation errors
   member/                      queue members: list, change role, remove, leave
-  notify/                      notifications: the planner adds jobs inside queue commands; the worker sends them by Web Push
+  notify/                      notifications: the planner adds jobs inside queue commands; the worker sends them by Web Push; `messages.en.json` holds the default texts
   queue/                       queues: create, list, settings, pause, close, reopen, delete
   queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
   live/                        live updates: queue change listener, broadcaster, server-sent event writer

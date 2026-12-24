@@ -152,8 +152,9 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	if err := json.Unmarshal(j.Params, &p); err != nil {
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "invalid_params"})
 	}
+	message := messageOf(j.Trigger, p)
 	dctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
-	t, err := q.GetSendTarget(dctx, repo.GetSendTargetParams{Channel: j.Channel, TicketID: j.TicketID})
+	t, err := q.GetSendTarget(dctx, repo.GetSendTargetParams{Channel: j.Channel, Message: message, TicketID: j.TicketID})
 	cancel()
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w.stale(ctx, q, j)
@@ -164,7 +165,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	if !current(j.Trigger, p, t) {
 		return w.stale(ctx, q, j)
 	}
-	msg, err := render(j.Trigger, p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits), counterName(t))
+	msg, err := render(message, customText(t), dataOf(p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits), counterName(t)))
 	if err != nil {
 		w.logger.Errorw("render notification", "job_id", j.ID, "trigger", j.Trigger, "error", err)
 		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"})
@@ -294,6 +295,13 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 			Payload:  map[string]string{"status": status, "trigger": j.Trigger, "channel": j.Channel},
 		})
 	})
+}
+
+func customText(t repo.GetSendTargetRow) *Text {
+	if !t.CustomTitle.Valid || !t.CustomBody.Valid {
+		return nil
+	}
+	return &Text{Title: t.CustomTitle.String, Body: t.CustomBody.String}
 }
 
 func counterName(t repo.GetSendTargetRow) string {

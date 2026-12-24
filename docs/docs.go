@@ -5649,6 +5649,332 @@ const docTemplate = `{
                 }
             }
         },
+        "/queues/{queueId}/notification-texts": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every message the queue can send to people in line, in a fixed order, with the text in use and the default one. ` + "`" + `customized` + "`" + ` says whether the queue has its own text. Needs ` + "`" + `queue.view` + "`" + ` (every member).\nWhen each message is sent: ` + "`" + `joined` + "`" + ` once push is on for a new ticket; ` + "`" + `near_front` + "`" + ` when the ticket gets close to the front; ` + "`" + `called` + "`" + ` when it is called; ` + "`" + `queue_paused` + "`" + ` and ` + "`" + `queue_resumed` + "`" + ` to everyone waiting; ` + "`" + `ticket_skipped` + "`" + ` and ` + "`" + `ticket_removed` + "`" + ` when staff skip or remove the ticket; ` + "`" + `queue_closed` + "`" + ` when closing the queue cancels the ticket; ` + "`" + `queue_deleted` + "`" + ` when the queue is deleted.\nTexts hold placeholders in braces, filled in when a message is sent. ` + "`" + `placeholders` + "`" + ` lists the ones the message allows: ` + "`" + `{queue}` + "`" + ` is the queue's name; ` + "`" + `{ticket}` + "`" + ` the ticket number as people see it, such as ` + "`" + `#42` + "`" + ` or ` + "`" + `A042` + "`" + `; ` + "`" + `{counter}` + "`" + ` the name of the counter to go to, or ` + "`" + `the counter` + "`" + ` when the queue has only one; ` + "`" + `{place}` + "`" + ` the place in line, such as ` + "`" + `you're next` + "`" + `, ` + "`" + `1 person ahead of you` + "`" + ` or ` + "`" + `3 people ahead of you, about 10 min` + "`" + ` (only ` + "`" + `joined` + "`" + ` adds the time, and only when there is an estimate).\nA queue that does not exist, is deleted, or that the caller is not a member of answers 404 ` + "`" + `not_found` + "`" + `. Every role can view a queue, so this route never answers 403.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "channels"
+                ],
+                "summary": "List a queue's notification texts",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/NotificationTextList"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/notification-texts/{message}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the title and body of one message for this queue. Send both. Messages not sent yet use the new text, including ones already waiting to go out. A change raises the queue's version by one and writes a ` + "`" + `notification_text_changed` + "`" + ` event; sending the text in use answers 200 and changes nothing, and sending the default text is the same as resetting. Allowed in every queue state. Needs ` + "`" + `queue.manage_channels` + "`" + ` (host and manager).\n` + "`" + `title` + "`" + ` is 1 to 80 and ` + "`" + `body` + "`" + ` 1 to 200 characters after trimming, on one line. Placeholders are written in braces; ` + "`" + `GET /queues/{queueId}/notification-texts` + "`" + ` lists the ones each message allows and what they become. Each may appear once in the title and once in the body. An unknown placeholder, a repeated one or any other brace answers 422 with the field error code ` + "`" + `invalid_format` + "`" + `.\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Send a new ` + "`" + `Idempotency-Key` + "`" + ` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 ` + "`" + `idempotency_key_reused` + "`" + `.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "channels"
+                ],
+                "summary": "Set the text of a notification",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "joined",
+                            "near_front",
+                            "called",
+                            "queue_paused",
+                            "queue_resumed",
+                            "ticket_skipped",
+                            "ticket_removed",
+                            "queue_closed",
+                            "queue_deleted"
+                        ],
+                        "type": "string",
+                        "description": "The message to change",
+                        "name": "message",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    },
+                    {
+                        "description": "The new title and body",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/NotificationTextUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/NotificationText"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found (the queue or the message)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed, idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Goes back to the default title and body of one message, and answers with it. A change raises the queue's version by one and writes a ` + "`" + `notification_text_changed` + "`" + ` event; resetting a message that already uses the default answers 200 and changes nothing. Allowed in every queue state. Needs ` + "`" + `queue.manage_channels` + "`" + ` (host and manager).\nAuthenticates with the ` + "`" + `__Host-qa_at` + "`" + ` cookie or a Bearer access token; cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `. Needs an ` + "`" + `Idempotency-Key` + "`" + ` as on ` + "`" + `PUT` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "channels"
+                ],
+                "summary": "Reset the text of a notification",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "joined",
+                            "near_front",
+                            "called",
+                            "queue_paused",
+                            "queue_resumed",
+                            "ticket_skipped",
+                            "ticket_removed",
+                            "queue_closed",
+                            "queue_deleted"
+                        ],
+                        "type": "string",
+                        "description": "The message to reset",
+                        "name": "message",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "format": "uuid",
+                        "description": "UUID made by the client for this action",
+                        "name": "Idempotency-Key",
+                        "in": "header",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/NotificationText"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request, idempotency_key_required",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found (the queue or the message)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "idempotency_key_reused",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (retry with the same Idempotency-Key), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/queues/{queueId}/numbering-reset": {
             "post": {
                 "security": [
@@ -9772,6 +10098,108 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/JoinerTicket"
                     }
+                }
+            }
+        },
+        "NotificationText": {
+            "type": "object",
+            "required": [
+                "body",
+                "customized",
+                "default_body",
+                "default_title",
+                "message",
+                "placeholders",
+                "title"
+            ],
+            "properties": {
+                "body": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "example": "Ticket {ticket}, your table is ready."
+                },
+                "customized": {
+                    "type": "boolean"
+                },
+                "default_body": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "example": "Ticket {ticket}, please come to {counter}."
+                },
+                "default_title": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "example": "It's your turn at {queue}"
+                },
+                "message": {
+                    "type": "string",
+                    "enum": [
+                        "joined",
+                        "near_front",
+                        "called",
+                        "queue_paused",
+                        "queue_resumed",
+                        "ticket_skipped",
+                        "ticket_removed",
+                        "queue_closed",
+                        "queue_deleted"
+                    ],
+                    "example": "called"
+                },
+                "placeholders": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "queue",
+                            "ticket",
+                            "counter",
+                            "place"
+                        ]
+                    },
+                    "example": [
+                        "queue",
+                        "ticket",
+                        "counter"
+                    ]
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "example": "It's your turn at {queue}"
+                }
+            }
+        },
+        "NotificationTextList": {
+            "type": "object",
+            "required": [
+                "texts"
+            ],
+            "properties": {
+                "texts": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/NotificationText"
+                    }
+                }
+            }
+        },
+        "NotificationTextUpdate": {
+            "type": "object",
+            "required": [
+                "body",
+                "title"
+            ],
+            "properties": {
+                "body": {
+                    "type": "string",
+                    "maxLength": 200,
+                    "example": "Ticket {ticket}, your table is ready."
+                },
+                "title": {
+                    "type": "string",
+                    "maxLength": 80,
+                    "example": "It's your turn at {queue}"
                 }
             }
         },

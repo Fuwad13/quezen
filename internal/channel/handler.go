@@ -29,6 +29,9 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Use(h.requireUser)
 		r.Get("/queues/{queueId}/channels", h.list)
 		r.Put("/queues/{queueId}/channels/web-push", h.setWebPush)
+		r.Get("/queues/{queueId}/notification-texts", h.listTexts)
+		r.Put("/queues/{queueId}/notification-texts/{message}", h.setText)
+		r.Delete("/queues/{queueId}/notification-texts/{message}", h.resetText)
 	})
 }
 

@@ -338,6 +338,8 @@ SELECT
     q.number_prefix,
     q.number_digits,
     c.name AS counter_name,
+    nt.title AS custom_title,
+    nt.body AS custom_body,
     (
         SELECT
             count(*)
@@ -363,12 +365,15 @@ FROM
     ticket t
     JOIN queue q ON q.id = t.queue_id
     LEFT JOIN counter c ON c.id = t.counter_id
+    LEFT JOIN notification_text nt ON nt.queue_id = t.queue_id
+    AND nt.message = $2::text
 WHERE
-    t.id = $2
+    t.id = $3
 `
 
 type GetSendTargetParams struct {
 	Channel  string `json:"channel"`
+	Message  string `json:"message"`
 	TicketID int64  `json:"ticket_id"`
 }
 
@@ -384,6 +389,8 @@ type GetSendTargetRow struct {
 	NumberPrefix       string            `json:"number_prefix"`
 	NumberDigits       int16             `json:"number_digits"`
 	CounterName        pgtype.Text       `json:"counter_name"`
+	CustomTitle        pgtype.Text       `json:"custom_title"`
+	CustomBody         pgtype.Text       `json:"custom_body"`
 	CounterCount       int32             `json:"counter_count"`
 	QueueState         access.QueueState `json:"queue_state"`
 	QueueDeleted       bool              `json:"queue_deleted"`
@@ -391,7 +398,7 @@ type GetSendTargetRow struct {
 }
 
 func (q *Queries) GetSendTarget(ctx context.Context, arg GetSendTargetParams) (GetSendTargetRow, error) {
-	row := q.db.QueryRow(ctx, getSendTarget, arg.Channel, arg.TicketID)
+	row := q.db.QueryRow(ctx, getSendTarget, arg.Channel, arg.Message, arg.TicketID)
 	var i GetSendTargetRow
 	err := row.Scan(
 		&i.QueueID,
@@ -405,6 +412,8 @@ func (q *Queries) GetSendTarget(ctx context.Context, arg GetSendTargetParams) (G
 		&i.NumberPrefix,
 		&i.NumberDigits,
 		&i.CounterName,
+		&i.CustomTitle,
+		&i.CustomBody,
 		&i.CounterCount,
 		&i.QueueState,
 		&i.QueueDeleted,

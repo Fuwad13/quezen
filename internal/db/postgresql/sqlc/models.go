@@ -125,6 +125,15 @@ type NotificationJob struct {
 	FinishedAt    *time.Time  `json:"finished_at"`
 }
 
+type NotificationText struct {
+	ID        int64     `json:"id"`
+	QueueID   int64     `json:"queue_id"`
+	Message   string    `json:"message"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type Permission struct {
 	Key         string `json:"key"`
 	Scope       string `json:"scope"`
