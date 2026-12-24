@@ -93,7 +93,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 // @Description	`number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
 // @Description	`counter_count` (1 to 5, default 1) is how many service counters the queue has; they are created as "Counter 1" to "Counter N" in the same transaction. `public_names` (`none`, the default, or `first_name`) decides whether the public queue page and joiners see the first name of each ticket in service.
 // @Description	`phone_country` is the default country for phone numbers staff type in, as an ISO 3166-1 alpha-2 code such as `BD`, sent in any case and stored upper case; Kosovo's `XK` is accepted too. Left out or null means the host has not chosen, and clients fall back to `time_zone`; anything else, an empty string included, answers 422 with the field error `{"pointer": "/phone_country", "code": "invalid_format"}`. It is only a hint for clients: `POST /queues/{queueId}/tickets` still takes phones in E.164 form from any country.
-// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`.
+// @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry within 24 hours replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`. After 24 hours the answer is gone, so don't retry with an old key.
 // @Tags			queues
 // @Accept			json
 // @Produce		json,application/problem+json
@@ -352,7 +352,7 @@ func (h *Handler) resetNumbering(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Delete a queue
-// @Description	Closes the queue, ends its active tickets as cancelled and removes it from every member's list at once. Needs `queue.delete` (host only).
+// @Description	Closes the queue, ends its active tickets as cancelled and removes it from every member's list at once. Its public and ticket links answer 410 `queue_deleted` for a while (7 days unless the instance sets another period); then the server removes the queue with its tickets, names, phone numbers and history for good, and the links answer 404 `not_found`. Needs `queue.delete` (host only).
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
 // @Tags			queues
 // @Produce		json,application/problem+json

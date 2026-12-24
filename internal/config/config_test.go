@@ -21,6 +21,7 @@ func validConfig() *Config {
 		JWT:         JWTConfig{Issuer: "quezen", Audience: "quezen", KeyID: "k1", PrivateKey: pk, SignInCookieKey: make([]byte, 32)},
 		Ticket:      TicketConfig{TokenSecret: make([]byte, 32)},
 		RateLimiter: RateLimiterConfig{Enabled: true, RequestPerTimeFrame: 100, TimeFrame: time.Minute},
+		Cleanup:     CleanupConfig{DeletedQueueRetentionDays: 7},
 	}
 }
 
@@ -58,6 +59,9 @@ func TestValidate(t *testing.T) {
 		{"min over max conns", func(c *Config) { c.DB.MinConns = 30 }, "DB_MIN_CONNS"},
 		{"trusted proxies", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.0/8", "::1/128"} }, ""},
 		{"zero shutdown timeout", func(c *Config) { c.App.ShutdownTimeout = 0 }, "SHUTDOWN_TIMEOUT"},
+		{"zero retention days", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 0 }, "DELETED_QUEUE_RETENTION_DAYS"},
+		{"too many retention days", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 3651 }, "DELETED_QUEUE_RETENTION_DAYS"},
+		{"longest retention", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 3650 }, ""},
 		{"bad trusted proxy", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.1"} }, "TRUSTED_PROXIES"},
 	}
 
@@ -111,7 +115,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute || cfg.App.ShutdownTimeout != 10*time.Second {
+	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute || cfg.App.ShutdownTimeout != 10*time.Second || cfg.Cleanup.DeletedQueueRetentionDays != 7 {
 		t.Fatalf("Load() = %+v", cfg)
 	}
 	if len(cfg.JWT.PrivateKey) != ed25519.PrivateKeySize || cfg.App.AppURL != "http://localhost:3000" {

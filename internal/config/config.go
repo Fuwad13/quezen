@@ -22,6 +22,7 @@ const (
 	minProxySecretLen  = 32
 	vapidPublicKeyLen  = 65
 	vapidPrivateKeyLen = 32
+	maxRetentionDays   = 3650
 )
 
 type Config struct {
@@ -33,6 +34,7 @@ type Config struct {
 	RateLimiter RateLimiterConfig
 	Redis       RedisConfig
 	VAPID       VAPIDConfig
+	Cleanup     CleanupConfig
 }
 
 type AppConfig struct {
@@ -87,6 +89,10 @@ type VAPIDConfig struct {
 	PublicKey  string
 	PrivateKey *ecdsa.PrivateKey
 	Subject    string
+}
+
+type CleanupConfig struct {
+	DeletedQueueRetentionDays int
 }
 
 func (c VAPIDConfig) Enabled() bool {
@@ -145,6 +151,9 @@ func Load() (*Config, error) {
 		Redis: RedisConfig{
 			Enabled: read(&errs, "REDIS_ENABLED", false, GetBool),
 			DSN:     GetString("REDIS_DSN", "redis://default:pass@localhost:6379/0?protocol=3"),
+		},
+		Cleanup: CleanupConfig{
+			DeletedQueueRetentionDays: read(&errs, "DELETED_QUEUE_RETENTION_DAYS", 7, GetInt),
 		},
 	}
 
@@ -226,6 +235,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Redis.Enabled && c.Redis.DSN == "" {
 		errs = append(errs, errors.New("REDIS_DSN is required when REDIS_ENABLED is true"))
+	}
+	if c.Cleanup.DeletedQueueRetentionDays < 1 || c.Cleanup.DeletedQueueRetentionDays > maxRetentionDays {
+		errs = append(errs, fmt.Errorf("DELETED_QUEUE_RETENTION_DAYS must be between 1 and %d", maxRetentionDays))
 	}
 
 	return errors.Join(errs...)
