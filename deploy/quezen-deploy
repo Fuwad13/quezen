@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 root=/opt/quezen
 releases=$root/releases
@@ -14,12 +14,7 @@ fail() {
 }
 
 commit=${1:-}
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "usage: quezen-deploy <40-character commit>"
-
-# shellcheck source=/dev/null
-source /etc/quezen/deploy.conf
-: "${RELEASES_BUCKET:?}" "${AWS_REGION:?}"
-export AWS_REGION
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || fail "usage: quezen-deploy <40-character commit> < api.gz"
 
 exec 9>/run/lock/quezen-deploy.lock
 flock -w 120 9 || fail "another deploy is running"
@@ -28,10 +23,10 @@ target=$releases/$commit
 previous=$(readlink -e "$current" || true)
 
 if [[ ! -x $target/api ]]; then
+    [[ ! -t 0 ]] || fail "release $commit is not on this server"
     incoming=$(mktemp -d "$releases/.incoming.XXXXXX")
     trap 'rm -rf "$incoming"' EXIT
-    aws s3 cp --only-show-errors "s3://$RELEASES_BUCKET/releases/$commit/api" "$incoming/api" ||
-        fail "could not download release $commit"
+    gzip -dc > "$incoming/api" || fail "release $commit did not arrive whole"
     chmod 0755 "$incoming" "$incoming/api"
     rm -rf "$target"
     mv "$incoming" "$target"
@@ -44,7 +39,7 @@ point_to() {
 
 restart_until_ready() {
     systemctl reset-failed quezen 2>/dev/null || true
-    systemctl restart quezen || return 1
+    systemctl restart quezen 2>/dev/null || return 1
     local deadline=$((SECONDS + 30))
     while ((SECONDS < deadline)); do
         if curl -fsS --max-time 3 -o /dev/null "$ready_url" 2>/dev/null; then
@@ -59,18 +54,21 @@ restart_until_ready() {
 started=$(date '+%Y-%m-%d %H:%M:%S')
 point_to "$target"
 if ! restart_until_ready; then
-    echo "release $commit is not ready, its last logs:" >&2
-    journalctl -u quezen --since "$started" -n 50 --no-pager -o cat >&2 || true
-    [[ $previous != "$target" ]] || fail "$commit was already live, so there is nothing to roll back"
+    logs=$(journalctl -u quezen --since "$started" -n 50 --no-pager -o cat 2>&1 || true)
     if [[ -z $previous ]]; then
-        systemctl stop quezen || true
+        systemctl stop quezen 2>/dev/null || true
         rm -rf "$current" "$target"
-        fail "no earlier release to go back to, quezen is stopped"
+        outcome="there is no earlier release to go back to, so quezen is stopped"
+    elif [[ $previous == "$target" ]]; then
+        outcome="it was already live, so there is nothing to go back to"
+    else
+        point_to "$previous"
+        rm -rf "$target"
+        outcome="rolled back to ${previous##*/}"
+        restart_until_ready || outcome+=", but it is not ready either"
     fi
-    point_to "$previous"
-    rm -rf "$target"
-    restart_until_ready || fail "rolled back to ${previous##*/}, but it is not ready either"
-    fail "rolled back to ${previous##*/}"
+    printf '%s\n' "$logs" >&2
+    fail "release $commit did not become ready: $outcome"
 fi
 
 touch "$target"

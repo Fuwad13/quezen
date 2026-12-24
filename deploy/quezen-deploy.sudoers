@@ -1,0 +1,1 @@
+quezen-deploy ALL=(root) NOPASSWD: /usr/local/sbin/quezen-deploy
