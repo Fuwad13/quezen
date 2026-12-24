@@ -115,6 +115,44 @@ func TestHubResyncSignalsEveryQueue(t *testing.T) {
 	}
 }
 
+func TestHubResyncAsksForAFreshView(t *testing.T) {
+	h := NewHub(t.Context())
+	s := h.Subscribe(1)
+	defer s.Close()
+	h.Publish(1, 5)
+	if v, ok := receive(t, s, time.Second); !ok || v != 5 {
+		t.Fatalf("signal = %d, %v; want 5", v, ok)
+	}
+	h.Resync()
+	if v, ok := receive(t, s, time.Second); !ok || v != 0 {
+		t.Fatalf("signal after a resync = %d, %v; want 0", v, ok)
+	}
+	h.Publish(1, 6)
+	if v, ok := receive(t, s, time.Second); !ok || v != 6 {
+		t.Fatalf("signal after the next change = %d, %v; want 6", v, ok)
+	}
+}
+
+func TestHubResyncAndPublishInOneWindow(t *testing.T) {
+	for name, signal := range map[string]func(h *Hub){
+		"resync first":  func(h *Hub) { h.Resync(); h.Publish(1, 6) },
+		"publish first": func(h *Hub) { h.Publish(1, 6); h.Resync() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := NewHub(t.Context())
+			s := h.Subscribe(1)
+			defer s.Close()
+			signal(h)
+			if v, ok := receive(t, s, time.Second); !ok || v != 0 {
+				t.Fatalf("signal = %d, %v; want 0", v, ok)
+			}
+			if v, ok := receive(t, s, 200*time.Millisecond); ok {
+				t.Fatalf("second signal = %d, want one", v)
+			}
+		})
+	}
+}
+
 func TestHubDoneFollowsItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := NewHub(ctx)

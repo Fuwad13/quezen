@@ -558,6 +558,88 @@ func TestStreamRebuildsAreSharedPerQueue(t *testing.T) {
 	}
 }
 
+func TestStreamOpenedDuringARebuildSeesTheNextChange(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.queue(0)
+	started, release := make(chan struct{}), make(chan struct{})
+	finish := sync.OnceFunc(func() { close(release) })
+	defer finish()
+	var once sync.Once
+	snapshot := s.sh.snapshot
+	s.sh.snapshot = func(ctx context.Context, queueID int64) (joinerSnapshot, error) {
+		snap, err := snapshot(ctx, queueID)
+		once.Do(func() {
+			close(started)
+			<-release
+		})
+		return snap, err
+	}
+	ana, ben := s.joined(row.Slug, "Ana").Token, s.joined(row.Slug, "Ben").Token
+	time.Sleep(200 * time.Millisecond)
+
+	first := s.open("/tickets/" + ana + "/stream")
+	first.expect(live.TypeSnapshot)
+	before := s.joined(row.Slug, "Cy").Version
+	<-started
+
+	second := s.open("/tickets/" + ben + "/stream")
+	if v := joinerOf(t, second.expect(live.TypeSnapshot)).Version; v != before {
+		t.Fatalf("snapshot version = %d, want %d", v, before)
+	}
+	latest := s.joined(row.Slug, "Dee").Version
+	time.Sleep(300 * time.Millisecond)
+	finish()
+
+	if v := joinerOf(t, second.expect(live.TypeView)).Version; v != latest {
+		t.Fatalf("second stream version = %d, want %d", v, latest)
+	}
+	for {
+		if v := joinerOf(t, first.expect(live.TypeView)).Version; v == latest {
+			break
+		}
+	}
+}
+
+func TestStreamResyncShowsMissedChanges(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.hostedQueue()
+	token := s.joined(row.Slug, "Ana").Token
+	time.Sleep(200 * time.Millisecond)
+
+	streams := map[string]*stream{
+		"public":    s.open("/public/queues/" + row.Slug + "/stream"),
+		"ticket":    s.open("/tickets/" + token + "/stream"),
+		"dashboard": s.openDashboard(s.host, row.ID),
+	}
+	version := func(e sse) int64 {
+		t.Helper()
+		v, err := strconv.ParseInt(e.id, 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, st := range streams {
+		st.expect(live.TypeSnapshot)
+	}
+	seen := s.joined(row.Slug, "Ben").Version
+	for name, st := range streams {
+		if v := version(st.expect(live.TypeView)); v != seen {
+			t.Fatalf("%s version = %d, want %d", name, v, seen)
+		}
+	}
+
+	if _, err := s.pool.Exec(t.Context(), "UPDATE queue SET version = version + 1 WHERE id = $1", row.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.sh.b.Resync()
+	for name, st := range streams {
+		if v := version(st.expect(live.TypeView)); v != seen+1 {
+			t.Fatalf("%s version after a resync = %d, want %d", name, v, seen+1)
+		}
+	}
+}
+
 func TestStreamsEndOnShutdown(t *testing.T) {
 	s := newStreamEnv(t, nil)
 	row := s.queue(0)
