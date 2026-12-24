@@ -114,6 +114,9 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 	snap := joinerSnapshot{tickets: map[int64]repo.Ticket{}, ahead: map[int64]int32{}}
 	err := s.store.InSnapshot(ctx, func(q repo.Querier) error {
 		row, err := q.GetQueue(ctx, queueID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errQueueDeleted
+		}
 		if err != nil {
 			return fmt.Errorf("get queue: %w", err)
 		}
@@ -249,7 +252,7 @@ func (h *StreamHandler) publicStream(w http.ResponseWriter, r *http.Request) {
 			v, err := h.publicView(ctx, slug)
 			return v, v.Version, err
 		})
-		if errors.Is(err, errQueueDeleted) {
+		if errors.Is(err, errQueueDeleted) || errors.Is(err, queuecmd.ErrNotFound) {
 			return live.Frame{Version: notified, End: live.ReasonQueueDeleted}, nil
 		}
 		if err != nil {
@@ -311,6 +314,9 @@ func (h *StreamHandler) serveJoiner(w http.ResponseWriter, r *http.Request, sub 
 			snap, err := h.snapshot(ctx, t.QueueID)
 			return snap, snap.row.Version, err
 		})
+		if errors.Is(err, errQueueDeleted) {
+			return live.Frame{Version: notified, End: live.ReasonQueueDeleted}, nil
+		}
 		if err != nil {
 			return live.Frame{}, err
 		}

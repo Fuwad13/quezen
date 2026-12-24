@@ -42,9 +42,14 @@ type Querier interface {
 	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) error
 	CreateUser(ctx context.Context, arg CreateUserParams) (AppUser, error)
 	DeclineInvitation(ctx context.Context, id int64) error
+	DeleteAccount(ctx context.Context, id uuid.UUID) (int64, error)
+	DeleteAccountAnswers(ctx context.Context, userID uuid.UUID) error
+	DeleteAnsweredInvitations(ctx context.Context, email string) error
 	DeleteGonePushSubscription(ctx context.Context, id int64) error
 	DeletePushSubscription(ctx context.Context, arg DeletePushSubscriptionParams) (int64, error)
+	DeleteQueueAnswers(ctx context.Context, queueIds []int64) error
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
+	DeleteQueues(ctx context.Context, queueIds []int64) error
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
 	FinishNotificationJob(ctx context.Context, arg FinishNotificationJobParams) (int64, error)
@@ -91,6 +96,7 @@ type Querier interface {
 	InvitationEmailIsMember(ctx context.Context, arg InvitationEmailIsMemberParams) (bool, error)
 	InvitationEmailIsPending(ctx context.Context, arg InvitationEmailIsPendingParams) (bool, error)
 	InvitationExistsInQueue(ctx context.Context, arg InvitationExistsInQueueParams) (bool, error)
+	ListAccountQueues(ctx context.Context, userID uuid.UUID) ([]ListAccountQueuesRow, error)
 	ListActiveTickets(ctx context.Context, arg ListActiveTicketsParams) ([]Ticket, error)
 	ListCancelledNowTicketIDs(ctx context.Context, queueID int64) ([]int64, error)
 	ListChannelSettings(ctx context.Context, queueID int64) ([]ListChannelSettingsRow, error)
@@ -116,6 +122,8 @@ type Querier interface {
 	ListUserPlatformRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	ListUsersForAdmin(ctx context.Context, arg ListUsersForAdminParams) ([]ListUsersForAdminRow, error)
 	ListWaitingTicketIDs(ctx context.Context, queueID int64) ([]int64, error)
+	LockAccount(ctx context.Context, id uuid.UUID) (LockAccountRow, error)
+	LockAccountQueues(ctx context.Context, userID uuid.UUID) ([]int64, error)
 	LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, error)
 	LockIdempotencyKey(ctx context.Context, lockKey string) error
 	LockInstanceLimits(ctx context.Context) (LockInstanceLimitsRow, error)

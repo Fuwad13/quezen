@@ -9,6 +9,7 @@ import (
 	"syscall"
 	_ "time/tzdata"
 
+	"github.com/Fuwad13/quezen/internal/account"
 	"github.com/Fuwad13/quezen/internal/admin"
 	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/channel"
@@ -155,6 +156,7 @@ func main() {
 	app.counters = counter.NewHandler(counter.NewService(store), authHandler.RequireUser, logger)
 	app.history = history.NewHandler(history.NewService(store), authHandler.RequireUser, logger)
 	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
+	app.account = account.NewHandler(account.NewService(store), authHandler.RequireUser, authHandler.ClearTokenCookies, logger)
 	app.mount()
 
 	if err := app.run(ctx); err != nil {

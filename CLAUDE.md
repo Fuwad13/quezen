@@ -49,7 +49,7 @@ For every new or changed handler:
 - Commands are POST sub-resources (`/queues/{queueId}/pause`), not field updates. Settings edits are `PATCH` merge patches: absent means unchanged, `null` clears a nullable field.
 - Lists use opaque cursors: `limit` 1 to 200 (default 50) and `next_cursor`, null on the last page.
 - Permissions, not role names, decide access. A caller who is not a member gets 404 `not_found`, never 403, so ids reveal nothing. A member without the permission gets 403 `forbidden` with `required_permission`. A command in the wrong state gets 409 `invalid_transition` with `current_state`.
-- Every state-changing queue route needs an `Idempotency-Key` UUID header. A retry with the same key replays the first stored answer; the same key on a different request is 422 `idempotency_key_reused`. The exceptions are `POST /tickets/{ticketToken}/leave`, `POST /me/tickets/{ticketRef}/leave`, `PATCH /tickets/{ticketToken}` and `PATCH /me/tickets/{ticketRef}`: leaving and setting the notification toggle are safe to repeat, so they run in `queuecmd.RunLocked` (lock timeout and `queue_busy`, no stored answer).
+- Every state-changing queue route needs an `Idempotency-Key` UUID header. A retry with the same key replays the first stored answer; the same key on a different request is 422 `idempotency_key_reused`. The exceptions are `POST /tickets/{ticketToken}/leave`, `POST /me/tickets/{ticketRef}/leave`, `PATCH /tickets/{ticketToken}` and `PATCH /me/tickets/{ticketRef}`: leaving and setting the notification toggle are safe to repeat, so they run in `queuecmd.RunLocked` (lock timeout and `queue_busy`, no stored answer). `DELETE /me` runs there too: once the account is gone, a retry answers 401.
 - Ticket tokens are credentials. They never reach logs, queue events or `idempotency_record`, and neither the token nor `ticket.token_key`, the key it is derived from, is ever in a list, dashboard, stream or history; only the join and walk-in answers and `GET /queues/{queueId}/tickets/{ticketId}/link` return the link. The request logger logs routes under `/api/v1/tickets/` by their route pattern.
 
 ## Commands that change a queue
@@ -62,7 +62,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 4. Store the answer in `idempotency_record` in the same transaction.
 5. A lock timeout (`55P03`) answers 503 `queue_busy` with `Retry-After: 1`.
 
-`InsertEvent` also sends `pg_notify('queue_changed', '{queue_id}:{version}')`, delivered on commit, which drives the live streams in `internal/live`. Every committed change must go through it.
+`InsertEvent` also sends `pg_notify('queue_changed', '{queue_id}:{version}')`, delivered on commit, which drives the live streams in `internal/live`. Every committed change must go through it. The one exception is `DELETE /me` (`internal/account`), which removes the hosted queues' rows, events included, and calls `NotifyQueueChanged` itself. A new table that holds queue or user data needs a foreign key with the right `ON DELETE`, and an index on it, so that this route clears it.
 
 ## Go style
 
