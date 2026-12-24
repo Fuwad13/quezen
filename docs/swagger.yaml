@@ -2815,8 +2815,11 @@ paths:
     post:
       description: 'Swaps the `__Secure-qa_rt` refresh cookie for new access and refresh
         cookies. Send it with credentials from the app''s origin: the Origin header
-        must be APP_URL or match APP_EXTRA_ORIGINS. Each refresh token works once;
-        reusing an old one ends the session.'
+        must be APP_URL or match APP_EXTRA_ORIGINS. Each refresh replaces the refresh
+        token. Sending the replaced token again within 30 seconds, for example after
+        a lost response, returns the same new refresh token with a fresh access token,
+        as long as the new one is unused. Any other use of a replaced token ends the
+        session.'
       produces:
       - application/json
       - application/problem+json

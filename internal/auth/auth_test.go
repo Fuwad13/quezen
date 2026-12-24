@@ -63,6 +63,14 @@ type testEnv struct {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	c := &clock{t: time.Now()}
+	store := newFakeStore(c.now)
+	e := newTestEnvWithStore(t, c, store)
+	e.store = store
+	return e
+}
+
+func newTestEnvWithStore(t *testing.T, c *clock, store Store) *testEnv {
+	t.Helper()
 	idp := newFakeIDP(t)
 	google, err := NewGoogleOIDC(t.Context(), GoogleOIDCConfig{
 		Issuer:       idp.srv.URL,
@@ -79,7 +87,6 @@ func newTestEnv(t *testing.T) *testEnv {
 		t.Fatal(err)
 	}
 	signer := NewSigner(key, testKeyID, testIssuer, testAudience)
-	store := newFakeStore(c.now)
 	svc, err := NewService(store, google, signer, make([]byte, 32))
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +100,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
 	r.With(h.OptionalUser).HandleFunc("/optional", optionalProbe)
-	return &testEnv{t: t, clock: c, store: store, idp: idp, svc: svc, signer: signer, router: r}
+	return &testEnv{t: t, clock: c, idp: idp, svc: svc, signer: signer, router: r}
 }
 
 type req struct {
@@ -443,6 +450,7 @@ func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
 		t.Fatal("rotated access token names another session")
 	}
 
+	e.clock.advance(31 * time.Second)
 	reuse := e.refresh(s.refresh)
 	if reuse.Code != http.StatusUnauthorized || problemCode(t, reuse) != "refresh_invalid" {
 		t.Fatalf("reuse = %d", reuse.Code)
@@ -460,26 +468,83 @@ func TestRefreshRotatesAndDetectsReuse(t *testing.T) {
 	}
 }
 
-func TestParallelRefreshesWithOneTokenCannotBothSucceed(t *testing.T) {
-	e := newTestEnv(t)
-	s := e.signIn()
-
-	codes := make(chan int, 2)
-	var wg sync.WaitGroup
-	for range 2 {
-		wg.Go(func() { codes <- e.refresh(s.refresh).Code })
-	}
-	wg.Wait()
-	close(codes)
-
-	var ok int
-	for c := range codes {
-		if c == http.StatusOK {
-			ok++
+func TestRepeatedRefreshWithinGrace(t *testing.T) {
+	t.Run("answers with the same refresh token", func(t *testing.T) {
+		e := newTestEnv(t)
+		s := e.signIn()
+		first := e.refresh(s.refresh)
+		if first.Code != http.StatusOK {
+			t.Fatalf("refresh = %d %s", first.Code, first.Body)
 		}
+		e.clock.advance(29 * time.Second)
+
+		repeat := e.refresh(s.refresh)
+		if repeat.Code != http.StatusOK {
+			t.Fatalf("repeat = %d %s", repeat.Code, repeat.Body)
+		}
+		rt := cookie(repeat, refreshCookie)
+		if rt == nil || rt.Value != cookie(first, refreshCookie).Value {
+			t.Fatal("repeat did not return the token from the first refresh")
+		}
+		at := cookie(repeat, accessCookie)
+		if at == nil || sessionID(t, e.signer, at.Value) != sessionID(t, e.signer, s.access.Value) {
+			t.Fatal("repeat did not set an access token for the same session")
+		}
+		if me := e.do(req{method: http.MethodGet, path: "/api/v1/me", cookies: []*http.Cookie{at}}); me.Code != http.StatusOK {
+			t.Fatalf("access token from the repeat = %d", me.Code)
+		}
+		e.clock.advance(time.Hour)
+		if next := e.refresh(rt); next.Code != http.StatusOK {
+			t.Fatalf("refresh with the repeated token = %d %s", next.Code, next.Body)
+		}
+	})
+
+	tests := []struct {
+		name       string
+		prepare    func(e *testEnv, next *http.Cookie)
+		wantCode   string
+		wantReason string
+	}{
+		{"next token already used", func(e *testEnv, next *http.Cookie) {
+			if rec := e.refresh(next); rec.Code != http.StatusOK {
+				e.t.Fatalf("refresh = %d", rec.Code)
+			}
+		}, "refresh_invalid", reasonRefreshReuse},
+		{"after 30 seconds", func(e *testEnv, _ *http.Cookie) {
+			e.clock.advance(30 * time.Second)
+		}, "refresh_invalid", reasonRefreshReuse},
+		{"next token issued under another key", func(e *testEnv, _ *http.Cookie) {
+			e.svc.refreshKey = make([]byte, 32)
+		}, "refresh_invalid", reasonRefreshReuse},
+		{"signed out", func(e *testEnv, next *http.Cookie) {
+			if rec := e.do(req{method: http.MethodPost, path: "/api/v1/auth/logout", cookies: []*http.Cookie{next}, header: sameOriginHeader()}); rec.Code != http.StatusNoContent {
+				e.t.Fatalf("logout = %d", rec.Code)
+			}
+		}, "refresh_invalid", reasonSignOut},
+		{"disabled account", func(e *testEnv, _ *http.Cookie) {
+			for id := range e.store.users {
+				e.store.setStatus(id, "disabled")
+			}
+		}, "account_disabled", reasonAccountDisabled},
 	}
-	if ok != 1 {
-		t.Fatalf("%d refreshes succeeded, want exactly 1", ok)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			sid := sessionID(t, e.signer, s.access.Value)
+			tt.prepare(e, cookie(e.refresh(s.refresh), refreshCookie))
+
+			rec := e.refresh(s.refresh)
+			if rec.Code != http.StatusUnauthorized || problemCode(t, rec) != tt.wantCode {
+				t.Fatalf("repeat = %d, want 401 %s", rec.Code, tt.wantCode)
+			}
+			if c := cookie(rec, refreshCookie); c == nil || c.MaxAge >= 0 {
+				t.Fatal("repeat did not clear the refresh cookie")
+			}
+			if got := e.store.session(t, sid); got.RevokedAt == nil || got.RevokeReason.String != tt.wantReason {
+				t.Fatalf("session = %+v, want reason %s", got, tt.wantReason)
+			}
+		})
 	}
 }
 
