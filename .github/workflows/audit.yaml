@@ -69,3 +69,57 @@ jobs:
 
       - name: Run Tests
         run: go test -race ./...
+
+  deploy:
+    needs: audit
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.27
+
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          make build
+          gzip bin/api
+
+      - name: Check this is still the newest commit
+        id: newest
+        run: |
+          newest=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$newest" = "$GITHUB_SHA" ]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main has moved on to $newest, which deploys instead"
+          fi
+
+      - name: Deploy
+        if: steps.newest.outputs.deploy == 'true'
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077 && printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy)
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy -o BatchMode=yes -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 \
+            "quezen-deploy@$DEPLOY_HOST" "$GITHUB_SHA" < bin/api.gz
+
+      - name: Check the public address
+        if: steps.newest.outputs.deploy == 'true'
+        run: curl -fsS --retry 5 --retry-delay 3 --retry-all-errors "${{ vars.PUBLIC_URL }}/api/v1/ready"

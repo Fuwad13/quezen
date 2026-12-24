@@ -119,7 +119,7 @@ internal/
   live/                        live updates: queue change listener, broadcaster, server-sent event writer
   ticket/                      tickets: public queue page, guest and signed-in join, ticket view and leave, my tickets, ticket token, wait estimate
   ratelimiter/                 rate limiter interface and in-memory fixed window
-deploy/                        AWS template, server deploy script, systemd service, Caddy site
+deploy/                        server deploy script and its access, systemd service, Caddy site
 docs/                          generated Swagger docs (do not edit)
 ```
 
@@ -303,23 +303,32 @@ A binary from `make build` carries the version of its newest migration. At start
 
 ## Deployment
 
-The production API runs as a systemd service on one EC2 server behind Caddy, with an external Postgres. A deploy uploads a static binary to S3, then runs `quezen-deploy <commit>` on the server through SSM. The script downloads the release, points `/opt/quezen/current` at it, restarts the service and waits for `/api/v1/ready`. If the release does not become ready, it goes back to the previous one and exits with an error. The last three releases stay on the server and 30 days of them in S3; to go back by hand, run the script with an older commit.
+The production API runs as a systemd service on one server behind Caddy, with an external Postgres. After a merge to `main` passes the audit job, the `deploy` job builds a static binary and sends it to the server over SSH. It skips the deploy if `main` already has a newer commit.
 
-The files are in `deploy/`:
+On the server, `quezen-deploy` unpacks the release, points `/opt/quezen/current` at it, restarts the service and waits for `/api/v1/ready`. If the release does not become ready, it goes back to the previous one and fails the job. To go back by hand, run `sudo quezen-deploy <commit>` with one of the last three commits, which stay in `/opt/quezen/releases`.
 
-| File                | What it is                                                                                                           |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `aws.yaml`          | CloudFormation template: release bucket, GitHub Actions role (OIDC, no stored keys), SSM command, server read access |
-| `quezen-deploy`     | Deploy script. Installed by hand as `/usr/local/sbin/quezen-deploy`, so a release cannot change it                   |
-| `quezen.service`    | systemd service. Goes in `/etc/systemd/system/`                                                                      |
-| `Caddyfile.example` | Caddy site for the API                                                                                               |
+GitHub's SSH key can only run that script: it cannot open a shell, copy files or forward ports. Anyone holding it can still release a binary that runs as the `quezen` user, so treat it as a production secret.
 
-Without `ExistingInstanceRole`, the template creates an instance profile that you attach to the server by hand. A role the server already has must include the `AmazonSSMManagedInstanceCore` policy, or SSM cannot reach the server.
+The files are in `deploy/`, and are installed by hand so that a release cannot change them:
 
-The server also needs the AWS CLI, a `quezen` system user, `/opt/quezen/releases`, and two files only root can read:
+| File                      | Where it goes                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `quezen-deploy`           | `/usr/local/sbin/quezen-deploy`, mode 755                                                      |
+| `quezen-deploy.sudoers`   | `/etc/sudoers.d/quezen-deploy`, mode 440. Lets the `quezen-deploy` user run the script as root |
+| `authorized_keys.example` | `~quezen-deploy/.ssh/authorized_keys`, owned by root, with the public key filled in            |
+| `quezen.service`          | `/etc/systemd/system/quezen.service`                                                           |
+| `Caddyfile.example`       | Added to `/etc/caddy/Caddyfile`                                                                |
 
-- `/etc/quezen/deploy.conf`: `RELEASES_BUCKET` and `AWS_REGION`.
-- `/etc/quezen/quezen.env`: the API's configuration, with keys made for production. Set `ENV=prod`, `ADDR=127.0.0.1:8081` and a `DB_MAX_CONNS` below the database's connection limit. `DATABASE_URL` must be a direct or session-mode connection, such as port 5432 on Supabase: a transaction pooler breaks `LISTEN/NOTIFY` and with it the live updates.
+The server also needs two system users, `quezen` to run the API and `quezen-deploy` to receive releases, the folder `/opt/quezen/releases`, and the API's configuration in `/etc/quezen/quezen.env`, readable only by root. Make new keys for production. Set `ENV=prod`, `ADDR=127.0.0.1:8081` and a `DB_MAX_CONNS` below the database's connection limit. `DATABASE_URL` must be a direct or session-mode connection, such as port 5432 on Supabase: a transaction pooler breaks `LISTEN/NOTIFY` and with it the live updates.
+
+The `deploy` job reads these from the GitHub repository:
+
+| Name                 | Kind     | Value                                                                      |
+| -------------------- | -------- | -------------------------------------------------------------------------- |
+| `DEPLOY_SSH_KEY`     | secret   | Private key for the `quezen-deploy` user                                   |
+| `DEPLOY_KNOWN_HOSTS` | secret   | The server's address, a space, and its `/etc/ssh/ssh_host_ed25519_key.pub` |
+| `DEPLOY_HOST`        | variable | The server's address, as it appears in `DEPLOY_KNOWN_HOSTS`                |
+| `PUBLIC_URL`         | variable | The API's public address, such as `https://quezen-api.fuwad.com`           |
 
 The Caddy site passes on the `X-Forwarded-*` headers it receives, which the web app needs. That is safe only while `TRUSTED_PROXIES` is empty: the API then ignores `X-Forwarded-For` on requests without a secret from `PROXY_SECRETS`. `X-Forwarded-Host` can only select an origin already in `APP_URL` or `APP_EXTRA_ORIGINS`.
 

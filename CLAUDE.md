@@ -19,7 +19,7 @@ internal/httpx/          middleware, JSON and problem responses, request decodin
 internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
 internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
-deploy/                  AWS template, server deploy script, systemd service, Caddy site
+deploy/                  server deploy script and its access, systemd service, Caddy site
 docs/                    generated Swagger spec
 ```
 
