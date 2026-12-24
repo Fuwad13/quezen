@@ -39,6 +39,7 @@ func (h *MemberHandler) Routes(r chi.Router) {
 		r.Get("/queues/{queueId}/tickets", h.list)
 		r.Post("/queues/{queueId}/tickets", h.walkIn)
 		r.Get("/queues/{queueId}/tickets/{ticketId}", h.get)
+		r.Get("/queues/{queueId}/tickets/{ticketId}/link", h.link)
 		r.Post("/queues/{queueId}/call-next", h.callNext)
 		r.Post("/queues/{queueId}/tickets/{ticketId}/call", h.call)
 		r.Get("/queues/{queueId}/dashboard", h.dashboard)

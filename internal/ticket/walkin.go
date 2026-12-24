@@ -35,7 +35,7 @@ type walkInResponse struct {
 // @Description	Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.
 // @Description	Send a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. `phone` is optional, so staff can phone someone who stepped away: left out, null, empty or only spaces means no phone. Spaces, dashes and brackets in it are dropped, and the rest must be in E.164 form: `+`, the country code, then the number, 7 to 15 digits in all, without a leading 0 after the `+`. Anything else answers 422 `validation_failed` with pointer `/phone` and code `invalid_format`. No text messages are sent to it. The answer's `ticket` is shaped as in the ticket list, with the stored number in `phone.full` for every member; it also shows on the dashboard and in the history, and never to other people in line or on the public queue. The ticket counts against the queue's cap and the instance's active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.
-// @Description	`status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.
+// @Description	`status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, so treat it as a credential. If they lose it, `GET /queues/{queueId}/tickets/{ticketId}/link` answers the same link again; the server does not store the token itself. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.
 // @Tags			tickets
 // @Accept			json
 // @Produce		json,application/problem+json
@@ -99,6 +99,7 @@ func (s *Service) WalkIn(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 				Name:    name,
 				Phone:   phone,
 				Hash:    hash,
+				Key:     idem.Key,
 				AddedBy: &userID,
 				Actor:   queuecmd.UserActor(userID),
 				Payload: map[string]any{"added_by_member": true},

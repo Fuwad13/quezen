@@ -140,7 +140,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 `
 
 type RestoreTicketParams struct {
@@ -188,6 +188,7 @@ func (q *Queries) RestoreTicket(ctx context.Context, arg RestoreTicketParams) (T
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }

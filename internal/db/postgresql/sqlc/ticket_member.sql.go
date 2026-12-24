@@ -24,7 +24,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 `
 
 type CallTicketParams struct {
@@ -61,13 +61,14 @@ func (q *Queries) CallTicket(ctx context.Context, arg CallTicketParams) (Ticket,
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
 
 const getTicketInQueue = `-- name: GetTicketInQueue :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 FROM
     ticket
 WHERE
@@ -109,6 +110,7 @@ func (q *Queries) GetTicketInQueue(ctx context.Context, arg GetTicketInQueuePara
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
@@ -143,7 +145,7 @@ func (q *Queries) HasQueuePermission(ctx context.Context, arg HasQueuePermission
 
 const listActiveTickets = `-- name: ListActiveTickets :many
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 FROM
     ticket
 WHERE
@@ -239,6 +241,7 @@ func (q *Queries) ListActiveTickets(ctx context.Context, arg ListActiveTicketsPa
 			&i.CounterID,
 			&i.FirstCalledAt,
 			&i.EndedBy,
+			&i.TokenKey,
 		); err != nil {
 			return nil, err
 		}
@@ -252,7 +255,7 @@ func (q *Queries) ListActiveTickets(ctx context.Context, arg ListActiveTicketsPa
 
 const listEndedTickets = `-- name: ListEndedTickets :many
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 FROM
     ticket
 WHERE
@@ -321,6 +324,7 @@ func (q *Queries) ListEndedTickets(ctx context.Context, arg ListEndedTicketsPara
 			&i.CounterID,
 			&i.FirstCalledAt,
 			&i.EndedBy,
+			&i.TokenKey,
 		); err != nil {
 			return nil, err
 		}
@@ -334,7 +338,7 @@ func (q *Queries) ListEndedTickets(ctx context.Context, arg ListEndedTicketsPara
 
 const lockFirstWaiting = `-- name: LockFirstWaiting :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 FROM
     ticket
 WHERE
@@ -376,13 +380,14 @@ func (q *Queries) LockFirstWaiting(ctx context.Context, queueID int64) (Ticket, 
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
 
 const lockTicketInQueue = `-- name: LockTicketInQueue :one
 SELECT
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 FROM
     ticket
 WHERE
@@ -425,6 +430,7 @@ func (q *Queries) LockTicketInQueue(ctx context.Context, arg LockTicketInQueuePa
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
@@ -440,7 +446,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 `
 
 type MoveTicketBackParams struct {
@@ -477,6 +483,7 @@ func (q *Queries) MoveTicketBack(ctx context.Context, arg MoveTicketBackParams) 
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
@@ -573,7 +580,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by
+    id, queue_id, number_epoch, number, display_name, phone, token_hash, link_token_hash, state, order_key, near_front_armed, near_front_crossings, notifications_on, sms_sent, last_delivery_status, last_delivery_at, added_by, user_id, joined_at, called_at, ended_at, service_started_at, counter_id, first_called_at, ended_by, token_key
 `
 
 func (q *Queries) StartServingTicket(ctx context.Context, id int64) (Ticket, error) {
@@ -605,6 +612,7 @@ func (q *Queries) StartServingTicket(ctx context.Context, id int64) (Ticket, err
 		&i.CounterID,
 		&i.FirstCalledAt,
 		&i.EndedBy,
+		&i.TokenKey,
 	)
 	return i, err
 }
