@@ -1070,6 +1070,81 @@ const docTemplate = `{
                     }
                 }
             },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Deletes the signed-in user's account for good, in one step that either happens completely or not at all. There is no undo and no confirmation here, so ask the user to confirm first.\n**Queues they host** are deleted with everything in them: tickets, names, phone numbers, history, members and invitations. Open pages of those queues get a stream ` + "`" + `end` + "`" + ` with reason ` + "`" + `queue_deleted` + "`" + `; afterwards their links answer 404 ` + "`" + `not_found` + "`" + `, not 410. People in line get no push notification, because their tickets and subscriptions are gone. **Queues they help run** stay, and the user leaves them (a ` + "`" + `member_removed` + "`" + ` event). **Tickets they hold** in other queues keep their place and carry on as guest tickets with the name they joined with; only the ticket's private link opens them. Past actions in other queues' history stay without the user's name.\nAnswers 409 ` + "`" + `counter_busy` + "`" + ` and deletes nothing while the user is the last member at a counter, in a queue someone else hosts, with a ` + "`" + `called` + "`" + ` or ` + "`" + `serving` + "`" + ` ticket; ` + "`" + `detail` + "`" + ` names the queue. Serve, skip or move back those people first.\nEvery session of the user ends and both token cookies are cleared. No ` + "`" + `Idempotency-Key` + "`" + ` is needed: a retry after the account is gone answers 401 ` + "`" + `unauthenticated` + "`" + `, so treat that as deleted. Signing in again with the same Google account makes a new, empty account.\nNeeds an access token (Authorization header or ` + "`" + `__Host-qa_at` + "`" + ` cookie); cookie requests must send an ` + "`" + `Origin` + "`" + ` the API allows, else 403 ` + "`" + `origin_mismatch` + "`" + `.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "account"
+                ],
+                "summary": "Delete the account",
+                "responses": {
+                    "204": {
+                        "description": "Deleted",
+                        "headers": {
+                            "Set-Cookie": {
+                                "type": "string",
+                                "description": "Clears __Host-qa_at and __Secure-qa_rt"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "counter_busy",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "queue_busy (nothing was deleted, send it again), timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying, sent with queue_busy"
+                            }
+                        }
+                    }
+                }
+            },
             "patch": {
                 "security": [
                     {

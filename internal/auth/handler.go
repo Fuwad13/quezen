@@ -233,7 +233,7 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := r.Cookie(refreshCookie)
 	if err != nil {
-		h.clearTokenCookies(w)
+		h.ClearTokenCookies(w)
 		writeProblem(w, r, http.StatusUnauthorized, "refresh_invalid", "Sign in again")
 		return
 	}
@@ -241,11 +241,11 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	tokens, err := h.svc.Refresh(r.Context(), c.Value)
 	switch {
 	case errors.Is(err, ErrRefreshInvalid):
-		h.clearTokenCookies(w)
+		h.ClearTokenCookies(w)
 		writeProblem(w, r, http.StatusUnauthorized, "refresh_invalid", "Sign in again")
 		return
 	case errors.Is(err, ErrAccountDisabled):
-		h.clearTokenCookies(w)
+		h.ClearTokenCookies(w)
 		writeProblem(w, r, http.StatusUnauthorized, "account_disabled", "Account disabled")
 		return
 	case err != nil:
@@ -292,7 +292,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 
 	err := h.svc.Logout(r.Context(), access, refresh)
 	if errors.Is(err, ErrUnauthenticated) {
-		h.clearTokenCookies(w)
+		h.ClearTokenCookies(w)
 		writeProblem(w, r, http.StatusUnauthorized, "unauthenticated", "Sign-in required")
 		return
 	}
@@ -300,7 +300,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, "sign out", err)
 		return
 	}
-	h.clearTokenCookies(w)
+	h.ClearTokenCookies(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -324,7 +324,7 @@ func (h *Handler) logoutAll(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, r, "sign out everywhere", err)
 		return
 	}
-	h.clearTokenCookies(w)
+	h.ClearTokenCookies(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -528,7 +528,7 @@ func (h *Handler) setTokenCookies(w http.ResponseWriter, t Tokens) {
 	setCookie(w, refreshCookie, t.Refresh, refreshCookiePath, http.SameSiteStrictMode, maxAge(t.SessionExpiresAt.Sub(now)))
 }
 
-func (h *Handler) clearTokenCookies(w http.ResponseWriter) {
+func (h *Handler) ClearTokenCookies(w http.ResponseWriter) {
 	clearCookie(w, accessCookie, "/", http.SameSiteLaxMode)
 	clearCookie(w, refreshCookie, refreshCookiePath, http.SameSiteStrictMode)
 }

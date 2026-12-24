@@ -127,6 +127,9 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 
 func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name string, key uuid.UUID, token string, hash []byte, acct *account) (int, any, error) {
 	row, err := q.LockQueueForJoin(ctx, queueID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil, errQueueDeleted
+	}
 	if err != nil {
 		return 0, nil, fmt.Errorf("lock queue: %w", err)
 	}

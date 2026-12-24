@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	deletion "github.com/Fuwad13/quezen/internal/account"
 	"github.com/Fuwad13/quezen/internal/counter"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
@@ -78,6 +79,8 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	members := member.NewHandler(member.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), httpx.NewValidator(), logger)
 	counters := counter.NewHandler(counter.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), logger)
 
+	accounts := deletion.NewHandler(deletion.NewService(postgresql.NewStore(pool)), fakeAuth(pool, true), func(http.ResponseWriter) {}, logger)
+
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))
 	r.Route("/api/v1", func(r chi.Router) {
@@ -87,6 +90,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 			mh.Routes(r)
 			members.Routes(r)
 			counters.Routes(r)
+			accounts.Routes(r)
 		})
 		r.Group(func(r chi.Router) {
 			r.Use(httpx.RateLimiterMiddleware(limiter, logger))
@@ -401,6 +405,117 @@ func TestStreamsEndWhenTheQueueIsDeleted(t *testing.T) {
 		t.Fatalf("ticket end = %+v, want queue_deleted at %d", e, version)
 	}
 	tick.expectClosed()
+}
+
+func (s *streamEnv) deleteAccount(u *repo.AppUser) {
+	s.t.Helper()
+	res := s.doAs(caller{user: u}, http.MethodDelete, "/me", "", nil)
+	if res.status != http.StatusNoContent {
+		s.t.Fatalf("delete account status = %d, body %s", res.status, res.body)
+	}
+}
+
+func TestStreamsEndWhenTheHostDeletesTheirAccount(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.hostedQueue()
+	staff, joiner := s.user("Staff"), s.user("Joiner")
+	s.addMember(row.ID, staff, "staff")
+	var joined joinResponse
+	res := s.doAs(caller{user: joiner}, http.MethodPost, "/public/queues/"+row.Slug+"/tickets", uuid.NewString(), map[string]any{"display_name": "Joiner"})
+	res.json(t, &joined)
+	streams := map[string]*stream{
+		"public":          s.open("/public/queues/" + row.Slug + "/stream"),
+		"my ticket":       s.openWith("/me/tickets/"+joined.Ticket.Ref+"/stream", signedIn(joiner, time.Time{})),
+		"staff dashboard": s.openDashboard(staff, row.ID),
+		"host dashboard":  s.openDashboard(s.host, row.ID),
+	}
+	for i := range 20 {
+		streams[fmt.Sprintf("ticket %d", i)] = s.open("/tickets/" + s.joined(row.Slug, "Guest").Token + "/stream")
+	}
+	time.Sleep(300 * time.Millisecond)
+	s.snapshot.Store(0)
+
+	s.deleteAccount(s.host)
+	for name, st := range streams {
+		for {
+			e := st.next()
+			if e.event != live.TypeEnd {
+				continue
+			}
+			if got := dashboardOf(t, e).End.Reason; got != live.ReasonQueueDeleted {
+				t.Fatalf("%s ended with %s, want queue_deleted", name, got)
+			}
+			break
+		}
+		st.expectClosed()
+	}
+	if n := s.logs.FilterMessage("stream rebuild failed").Len(); n != 0 {
+		t.Fatalf("failed rebuilds logged = %d", n)
+	}
+	if n := s.snapshot.Load(); n > 5 {
+		t.Fatalf("joiner rebuilds = %d for 21 ticket streams, want them shared", n)
+	}
+}
+
+func TestStreamsWhenAMemberDeletesTheirAccount(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row := s.hostedQueue()
+	staff := s.user("Staff")
+	s.addMember(row.ID, staff, "staff")
+	theirs, hosts := s.openDashboard(staff, row.ID), s.openDashboard(s.host, row.ID)
+	theirs.expect(live.TypeSnapshot)
+	before := dashboardOf(t, hosts.expect(live.TypeSnapshot)).Version
+
+	s.deleteAccount(staff)
+	theirs.expectEnd(live.ReasonAccessRevoked)
+	if v := dashboardOf(t, hosts.expect(live.TypeView)).Version; v != before+1 {
+		t.Fatalf("host's dashboard version = %d, want %d", v, before+1)
+	}
+}
+
+func TestCommandsWaitingOnAQueueThatIsRemoved(t *testing.T) {
+	tests := []struct {
+		name       string
+		method     string
+		path       func(slug, token string) string
+		body       any
+		wantStatus int
+		wantCode   string
+	}{
+		{"join", http.MethodPost, func(slug, _ string) string { return "/public/queues/" + slug + "/tickets" }, map[string]any{"display_name": "Late"}, http.StatusGone, "queue_deleted"},
+		{"leave", http.MethodPost, func(_, token string) string { return "/tickets/" + token + "/leave" }, nil, http.StatusNotFound, "not_found"},
+		{"notifications", http.MethodPatch, func(_, token string) string { return "/tickets/" + token }, map[string]any{"notifications_on": false}, http.StatusNotFound, "not_found"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := newStreamEnv(t, nil)
+			row := s.queue(0)
+			path := tt.path(row.Slug, s.joined(row.Slug, "Early").Token)
+			tx, err := s.pool.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.Background()) }()
+			if _, err := tx.Exec(t.Context(), "DELETE FROM queue WHERE id = $1", row.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan result, 1)
+			go func() {
+				done <- s.doAs(caller{}, tt.method, path, uuid.NewString(), tt.body)
+			}()
+			for n := 0; n == 0; time.Sleep(time.Millisecond) {
+				if err := s.pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'").Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Commit(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if res := <-done; res.status != tt.wantStatus || res.problem(t).Code != tt.wantCode {
+				t.Fatalf("%s = %d %s, want %d %s", tt.name, res.status, res.body, tt.wantStatus, tt.wantCode)
+			}
+		})
+	}
 }
 
 func TestTicketStreamMatchesGetAndEnds(t *testing.T) {

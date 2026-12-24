@@ -160,22 +160,30 @@ func (s *Service) Remove(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		if m.Role == access.RoleHost {
 			return 0, nil, errHostLocked
 		}
-		if err := counter.CheckMayLeave(ctx, q, row.ID, target); err != nil {
-			return 0, nil, err
-		}
-		n, err := q.DeleteQueueMember(ctx, repo.DeleteQueueMemberParams{QueueID: row.ID, UserID: target})
-		if err != nil {
-			return 0, nil, fmt.Errorf("delete member: %w", err)
-		}
-		if n != 1 {
-			return 0, nil, fmt.Errorf("delete member: %d rows", n)
-		}
-		payload := map[string]any{"user_id": target, "left": leaving}
-		if err := bumpAndRecord(ctx, q, row.ID, userID, "member_removed", payload); err != nil {
+		if err := remove(ctx, q, row.ID, userID, target); err != nil {
 			return 0, nil, err
 		}
 		return http.StatusNoContent, nil, nil
 	})
+}
+
+func Leave(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) error {
+	return remove(ctx, q, queueID, userID, userID)
+}
+
+func remove(ctx context.Context, q repo.Querier, queueID int64, actor, target uuid.UUID) error {
+	if err := counter.CheckMayLeave(ctx, q, queueID, target); err != nil {
+		return err
+	}
+	n, err := q.DeleteQueueMember(ctx, repo.DeleteQueueMemberParams{QueueID: queueID, UserID: target})
+	if err != nil {
+		return fmt.Errorf("delete member: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("delete member: %d rows", n)
+	}
+	payload := map[string]any{"user_id": target, "left": actor == target}
+	return bumpAndRecord(ctx, q, queueID, actor, "member_removed", payload)
 }
 
 func getMember(ctx context.Context, q repo.Querier, queueID int64, userID uuid.UUID) (repo.GetQueueMemberRow, error) {
