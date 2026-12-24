@@ -1,8 +1,14 @@
 # Requires a POSIX shell. On Windows use Git Bash or WSL.
 
 # Load .env for the goose targets. Values in .env are quoted for godotenv, so
-# strip the quotes before exporting them to goose.
--include .env
+# strip the quotes before exporting them to goose. ENV_FILE picks another file.
+ENV_FILE ?= .env
+ifneq ($(ENV_FILE),.env)
+ifeq ($(wildcard $(ENV_FILE)),)
+$(error ENV_FILE $(ENV_FILE) does not exist)
+endif
+endif
+-include $(ENV_FILE)
 unquote = $(strip $(subst ",,$(1)))
 export GOOSE_DRIVER := $(call unquote,$(GOOSE_DRIVER))
 export GOOSE_DBSTRING := $(call unquote,$(DATABASE_URL))
