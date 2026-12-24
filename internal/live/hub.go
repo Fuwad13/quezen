@@ -30,6 +30,7 @@ type Hub struct {
 type topic struct {
 	subs   map[*subscription]struct{}
 	latest int64
+	resync bool
 	timer  *time.Timer
 }
 
@@ -68,6 +69,7 @@ func (h *Hub) Publish(queueID, version int64) {
 	if t == nil {
 		return
 	}
+	t.resync = false
 	h.schedule(queueID, t, version)
 }
 
@@ -75,6 +77,7 @@ func (h *Hub) Resync() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for id, t := range h.topics {
+		t.resync = true
 		h.schedule(id, t, 0)
 	}
 }
@@ -94,9 +97,13 @@ func (h *Hub) flush(queueID int64, t *topic) {
 	if h.topics[queueID] != t {
 		return
 	}
+	version := t.latest
+	if t.resync {
+		version = 0
+	}
 	t.timer = nil
 	for s := range t.subs {
-		s.signal(t.latest)
+		s.signal(version)
 	}
 }
 
