@@ -113,7 +113,7 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	scope := fmt.Sprintf("join:%d", row.ID)
 	resp, err := queuecmd.RunUnstored(ctx, s.store, scope, idem,
 		func(q repo.Querier) (int, any, error) {
-			return s.join(ctx, q, row.ID, name, token, hash, acct)
+			return s.join(ctx, q, row.ID, name, idem.Key, token, hash, acct)
 		},
 		func(q repo.Querier) (int, any, error) {
 			return s.replayJoin(ctx, q, slug, token, hash)
@@ -125,7 +125,7 @@ func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempoten
 	return resp, token, nil
 }
 
-func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name, token string, hash []byte, acct *account) (int, any, error) {
+func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name string, key uuid.UUID, token string, hash []byte, acct *account) (int, any, error) {
 	row, err := q.LockQueueForJoin(ctx, queueID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("lock queue: %w", err)
@@ -145,6 +145,7 @@ func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name,
 	updated, t, err := s.addTicket(ctx, q, row, newTicket{
 		Name:    name,
 		Hash:    hash,
+		Key:     key,
 		UserID:  acct.userID(),
 		Actor:   queuecmd.JoinerActor(),
 		Payload: map[string]any{},
@@ -198,6 +199,7 @@ type newTicket struct {
 	Name    string
 	Phone   string
 	Hash    []byte
+	Key     uuid.UUID
 	UserID  *uuid.UUID
 	AddedBy *uuid.UUID
 	Actor   queuecmd.Actor
@@ -234,6 +236,7 @@ func (s *Service) addTicket(ctx context.Context, q repo.Querier, row repo.Queue,
 		UserID:      in.UserID,
 		AddedBy:     in.AddedBy,
 		Phone:       pgtype.Text{String: in.Phone, Valid: in.Phone != ""},
+		TokenKey:    &in.Key,
 	})
 	if queuecmd.IsUniqueViolation(err, "ticket_user_active_key") {
 		return repo.Queue{}, repo.Ticket{}, alreadyInQueue("")

@@ -246,6 +246,7 @@ type Ticket struct {
 	CounterID          pgtype.Int8 `json:"counter_id"`
 	FirstCalledAt      *time.Time  `json:"first_called_at"`
 	EndedBy            *uuid.UUID  `json:"ended_by"`
+	TokenKey           *uuid.UUID  `json:"token_key"`
 }
 
 type UserIdentity struct {

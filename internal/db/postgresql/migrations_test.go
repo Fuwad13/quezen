@@ -15,6 +15,7 @@ const (
 	beforeCounters = 20261221105234
 	beforeHistory  = 20261221111858
 	beforePhone    = 20261223064553
+	beforeTokenKey = 20261223135247
 )
 
 func TestMain(m *testing.M) {
@@ -194,5 +195,74 @@ SELECT q.id, 1, n, 'A', sha256(n::text::bytea), n, CASE WHEN n < 3 THEN '+880171
 	var phones int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM ticket WHERE phone = '+8801712345678'`).Scan(&phones); err != nil || phones != 2 {
 		t.Fatalf("phones = %d, %v", phones, err)
+	}
+}
+
+func TestTokenKeyBackfill(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.New(t)
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(ctx, beforeTokenKey); err != nil {
+		t.Fatal(err)
+	}
+	var first, second int64
+	if err := pool.QueryRow(ctx, `INSERT INTO queue (slug, name) VALUES ('keytest00001', 'Q') RETURNING id`).Scan(&first); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO queue (slug, name) VALUES ('keytest00002', 'Q') RETURNING id`).Scan(&second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO ticket (queue_id, number_epoch, number, display_name, token_hash, order_key, joined_at)
+VALUES
+    ($1, 1, 1, 'join', sha256('1'), 1, '2026-12-10 09:00Z'),
+    ($2, 1, 1, 'walk-in', sha256('2'), 1, '2026-12-10 09:00Z'),
+    ($1, 1, 2, 'purged', sha256('3'), 2, '2026-12-10 09:05Z'),
+    ($1, 1, 3, 'other scope', sha256('4'), 3, '2026-12-10 09:10Z')`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+INSERT INTO idempotency_record (scope, key, request_hash, response_status, created_at)
+VALUES
+    ('join:' || $1::bigint, '00000000-0000-4000-8000-000000000001', sha256('r'), 201, '2026-12-10 09:00Z'),
+    ('walkin:' || $2::bigint, '00000000-0000-4000-8000-000000000002', sha256('r'), 201, '2026-12-10 09:00Z'),
+    ('join:' || $1::bigint, '00000000-0000-4000-8000-000000000003', sha256('r'), 201, '2026-12-10 09:06Z'),
+    ('join:' || $2::bigint, '00000000-0000-4000-8000-000000000004', sha256('r'), 201, '2026-12-10 09:10Z'),
+    ('queue:' || $1::bigint, '00000000-0000-4000-8000-000000000005', sha256('r'), 200, '2026-12-10 09:10Z')`, first, second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(ctx, `SELECT display_name, coalesce(token_key::text, '') FROM ticket`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var name, key string
+		if err := rows.Scan(&name, &key); err != nil {
+			t.Fatal(err)
+		}
+		got[name] = key
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"join":        "00000000-0000-4000-8000-000000000001",
+		"walk-in":     "00000000-0000-4000-8000-000000000002",
+		"purged":      "",
+		"other scope": "",
+	} {
+		if key, ok := got[name]; !ok || key != want {
+			t.Errorf("%s ticket key = %q, want %q", name, key, want)
+		}
 	}
 }

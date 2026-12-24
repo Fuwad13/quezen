@@ -79,7 +79,8 @@ func newOffCounterEnv(t *testing.T, webPush bool) *memberEnv {
 	queues := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), testAppURL).WithPlanner(planner), requireUser, httpx.NewValidator(), logger)
 	tickets := NewHandler(svc, logger,
 		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))
+		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour)).
+		WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	members := NewMemberHandler(svc, requireUser, logger)
 	counters := counter.NewHandler(counter.NewService(postgresql.NewStore(pool)), requireUser, logger)
 	team := member.NewHandler(member.NewService(postgresql.NewStore(pool)), requireUser, httpx.NewValidator(), logger)

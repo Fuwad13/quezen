@@ -2261,7 +2261,7 @@
         },
         "/public/queues/{slug}/tickets": {
             "post": {
-                "description": "Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's only way back to the ticket: keep it and open `status_url`. It is not stored by the server and cannot be recovered. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`. `ticket` and `queue` are the same as in `GET /tickets/{ticketToken}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nSign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.\nAn access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.",
+                "description": "Takes a ticket in the queue, as a guest or signed in. Send a new `Idempotency-Key` UUID per join and reuse it on retries: a retry with the same key and body answers 200 with the same `token` and the ticket as it is now, and the same key with a different body answers 422 `idempotency_key_reused`.\nThe `token` is the joiner's way back to the ticket: keep it and open `status_url`. It is a credential, and the server does not store it. A guest who loses it can ask the queue's staff, who can get the same link again with `GET /queues/{queueId}/tickets/{ticketId}/link`. `Location` points at the ticket in the API, `/api/v1/tickets/{token}`. `ticket` and `queue` are the same as in `GET /tickets/{ticketToken}`.\n`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.\nSign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.\nAn access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.\nLimited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.",
                 "consumes": [
                     "application/json"
                 ],
@@ -5942,7 +5942,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.\nSend a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.\n`display_name` is trimmed and must be 1 to 40 characters. `phone` is optional, so staff can phone someone who stepped away: left out, null, empty or only spaces means no phone. Spaces, dashes and brackets in it are dropped, and the rest must be in E.164 form: `+`, the country code, then the number, 7 to 15 digits in all, without a leading 0 after the `+`. Anything else answers 422 `validation_failed` with pointer `/phone` and code `invalid_format`. No text messages are sent to it. The answer's `ticket` is shaped as in the ticket list, with the stored number in `phone.full` for every member; it also shows on the dashboard and in the history, and never to other people in line or on the public queue. The ticket counts against the queue's cap and the instance's active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.\n`status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, which is not stored by the server and cannot be recovered other than by retrying with the same key. Treat it as a credential. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.",
+                "description": "Takes a ticket for someone standing at the counter. Needs a signed-in queue member with the `ticket.operate` permission (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`). A caller who is not a member of the queue gets 404 `not_found`, a member without the permission 403 `forbidden` with `required_permission`.\nSend a new `Idempotency-Key` UUID per walk-in and reuse it on retries: a retry with the same key and body answers 200 with the same ticket as it is now, and the same key with a different body, or from another member, answers 422 `idempotency_key_reused`. A key already used for a join in the same queue also answers 422 `idempotency_key_reused`; send a fresh key.\n`display_name` is trimmed and must be 1 to 40 characters. `phone` is optional, so staff can phone someone who stepped away: left out, null, empty or only spaces means no phone. Spaces, dashes and brackets in it are dropped, and the rest must be in E.164 form: `+`, the country code, then the number, 7 to 15 digits in all, without a leading 0 after the `+`. Anything else answers 422 `validation_failed` with pointer `/phone` and code `invalid_format`. No text messages are sent to it. The answer's `ticket` is shaped as in the ticket list, with the stored number in `phone.full` for every member; it also shows on the dashboard and in the history, and never to other people in line or on the public queue. The ticket counts against the queue's cap and the instance's active-ticket limit like a join (409 `queue_full`), but paused and closed queues accept walk-ins. The ticket is last in line, has no account, and shows `added_by_member` true.\n`status_url` is the walk-in's own ticket page: hand it to them, for example as a QR code. It carries the ticket token, so treat it as a credential. If they lose it, `GET /queues/{queueId}/tickets/{ticketId}/link` answers the same link again; the server does not store the token itself. The ticket's id in `ticket.id` opens it at `GET /queues/{queueId}/tickets/{ticketId}`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -6267,6 +6267,98 @@
                                 "type": "integer",
                                 "description": "Seconds to wait before retrying, sent with queue_busy"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/queues/{queueId}/tickets/{ticketId}/link": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Answers the ticket's own page, for someone who lost their link. It is the same `status_url` as in the join or walk-in answer, not a new one, so a page they still have open keeps working. Works for every ticket, whether a guest join, a signed-in join or a walk-in, and in every state. It only reads: it needs no `Idempotency-Key` and does not change the queue's version.\nThe link is a credential: whoever has it can leave the line as that person and change their alerts. Show it only to the person the ticket belongs to. No ticket list, dashboard, stream or history contains it.\nNeeds `ticket.operate` (host, manager or staff); a member without it gets 403 `forbidden` with `required_permission`. A ticket of another queue, an unknown ticket, or a queue the caller is not a member of answers 404 `not_found`. When the server cannot work the link out, which can happen for some older tickets, it answers 409 `link_unavailable`; retrying does not help.\nAuthenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "tickets"
+                ],
+                "summary": "Get a ticket's link again",
+                "parameters": [
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Queue id",
+                        "name": "queueId",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "minimum": 1,
+                        "type": "integer",
+                        "description": "Ticket id",
+                        "name": "ticketId",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/TicketLink"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "404": {
+                        "description": "not_found",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "409": {
+                        "description": "link_unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
                         }
                     }
                 }
@@ -9381,6 +9473,7 @@
                         "not_at_counter",
                         "undo_not_allowed",
                         "undo_expired",
+                        "link_unavailable",
                         "timeout",
                         "internal_error"
                     ]
@@ -10107,6 +10200,19 @@
                     "type": "integer",
                     "maximum": 5,
                     "minimum": 1
+                }
+            }
+        },
+        "TicketLink": {
+            "type": "object",
+            "required": [
+                "status_url"
+            ],
+            "properties": {
+                "status_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "example": "https://quezen.app/t/3fZq8KkR1mWc9Xo2LbYh7d"
                 }
             }
         },

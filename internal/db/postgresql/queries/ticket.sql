@@ -62,7 +62,8 @@ INSERT INTO
         order_key,
         user_id,
         added_by,
-        phone
+        phone,
+        token_key
     )
 VALUES
     (
@@ -74,7 +75,8 @@ VALUES
         $6,
         sqlc.narg (user_id),
         sqlc.narg (added_by),
-        sqlc.narg (phone)
+        sqlc.narg (phone),
+        sqlc.narg (token_key)
     )
 RETURNING
     *;
