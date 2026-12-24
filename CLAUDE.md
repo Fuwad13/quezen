@@ -19,6 +19,7 @@ internal/httpx/          middleware, JSON and problem responses, request decodin
 internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
 internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
+deploy/                  AWS template, server deploy script, systemd service, Caddy site
 docs/                    generated Swagger spec
 ```
 
@@ -77,6 +78,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 ## Database
 
 - Migrations live in `internal/db/postgresql/migrations/`, made with `make migrate-create name=x`, each with a working Down. Never edit a merged migration; add a new one.
+- Production migrations are run by hand before the code that needs them is merged, never by the API or the deploy. Every migration must also work with the release already running: add in one release, remove in a later one. Say in the PR when it has a migration.
 - Name every constraint (`queue_cap_min`) so the server can map violations. Closed sets are `text` with a named `CHECK`, not enums. Set `updated_at` in the query, not with triggers.
 - Write queries in `internal/db/postgresql/queries/<feature>.sql` and run `make gen-sql`. Never edit `internal/db/postgresql/sqlc/`.
 - Format SQL with sql-formatter as the editor does: PostgreSQL, 4 spaces, keyword, data type, function and identifier case preserved, `indentStyle: standard`, `logicalOperatorNewline: before`, `expressionWidth: 50`, one line between queries.

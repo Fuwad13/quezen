@@ -79,14 +79,14 @@ Every route, with its parameters, permissions, responses and error codes, is in 
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | `make run`                                            | Run the API                                                                              |
 | `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild                    |
-| `make build`                                          | Build `bin/api`                                                                          |
+| `make build`                                          | Build `bin/api`, which refuses to start on a database missing its migrations             |
 | `make test`                                           | Run tests with the race detector; set `TEST_DATABASE_URL` to also run the database tests |
 | `make admin-grant email=x` / `admin-revoke email=x`   | Make an account an admin, or stop it being one                                           |
 | `make tidy`                                           | `go mod tidy`                                                                            |
 | `make gen-sql`                                        | Generate Go code from SQL with sqlc                                                      |
 | `make gen-docs`                                       | Generate Swagger docs with swag                                                          |
 | `make db-up` / `make db-down`                         | Start / stop Postgres and Redis                                                          |
-| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`                                                 |
+| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`, or in another file with `ENV_FILE=x`           |
 | `make migrate-create name=x`                          | Create a new SQL migration                                                               |
 
 The database tests create a temporary database for each test from `TEST_DATABASE_URL`, an admin connection such as `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`, and drop it afterwards. They never use `DATABASE_URL`. Without the variable they are skipped locally; CI sets it and fails if it is missing.
@@ -119,6 +119,7 @@ internal/
   live/                        live updates: queue change listener, broadcaster, server-sent event writer
   ticket/                      tickets: public queue page, guest and signed-in join, ticket view and leave, my tickets, ticket token, wait estimate
   ratelimiter/                 rate limiter interface and in-memory fixed window
+deploy/                        AWS template, server deploy script, systemd service, Caddy site
 docs/                          generated Swagger docs (do not edit)
 ```
 
@@ -286,6 +287,41 @@ make migrate-up
 make migrate-status
 make migrate-down       # roll back the last migration
 ```
+
+**In production**, run them from your own machine; neither the API nor the deploy runs them. Put the production `DATABASE_URL` and the two `GOOSE_*` settings in `.env.production`, which git ignores, and name the file. Percent-encode special characters in the password.
+
+```sh
+make migrate-status ENV_FILE=.env.production
+make migrate-up ENV_FILE=.env.production
+```
+
+Never put the production URL in `.env`: `make dev` would then run the cleanup job and send notifications against production.
+
+Migrate before merging the code that needs it. The running release works on the new schema until the deploy replaces it, and rolling back a release does not roll back the schema, so every migration must also work with the release before it: add a column in one release, and drop the old one in a later release.
+
+A binary from `make build` carries the version of its newest migration. At startup it compares that with the database and exits if the database is behind. `make run` and `make dev` skip the check.
+
+## Deployment
+
+The production API runs as a systemd service on one EC2 server behind Caddy, with an external Postgres. A deploy uploads a static binary to S3, then runs `quezen-deploy <commit>` on the server through SSM. The script downloads the release, points `/opt/quezen/current` at it, restarts the service and waits for `/api/v1/ready`. If the release does not become ready, it goes back to the previous one and exits with an error. The last three releases stay on the server and 30 days of them in S3; to go back by hand, run the script with an older commit.
+
+The files are in `deploy/`:
+
+| File                | What it is                                                                                                           |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `aws.yaml`          | CloudFormation template: release bucket, GitHub Actions role (OIDC, no stored keys), SSM command, server read access |
+| `quezen-deploy`     | Deploy script. Installed by hand as `/usr/local/sbin/quezen-deploy`, so a release cannot change it                   |
+| `quezen.service`    | systemd service. Goes in `/etc/systemd/system/`                                                                      |
+| `Caddyfile.example` | Caddy site for the API                                                                                               |
+
+Without `ExistingInstanceRole`, the template creates an instance profile that you attach to the server by hand. A role the server already has must include the `AmazonSSMManagedInstanceCore` policy, or SSM cannot reach the server.
+
+The server also needs the AWS CLI, a `quezen` system user, `/opt/quezen/releases`, and two files only root can read:
+
+- `/etc/quezen/deploy.conf`: `RELEASES_BUCKET` and `AWS_REGION`.
+- `/etc/quezen/quezen.env`: the API's configuration, with keys made for production. Set `ENV=prod`, `ADDR=127.0.0.1:8081` and a `DB_MAX_CONNS` below the database's connection limit. `DATABASE_URL` must be a direct or session-mode connection, such as port 5432 on Supabase: a transaction pooler breaks `LISTEN/NOTIFY` and with it the live updates.
+
+The Caddy site passes on the `X-Forwarded-*` headers it receives, which the web app needs. That is safe only while `TRUSTED_PROXIES` is empty: the API then ignores `X-Forwarded-For` on requests without a secret from `PROXY_SECRETS`. `X-Forwarded-Host` can only select an origin already in `APP_URL` or `APP_EXTRA_ORIGINS`.
 
 ## License
 

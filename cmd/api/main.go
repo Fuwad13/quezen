@@ -32,6 +32,8 @@ import (
 	"go.uber.org/zap"
 )
 
+var schemaVersion string
+
 //	@title			Quezen API
 //	@description	Queue management API: owners create queues and share a public link, and joiners track their place and expected wait in real time.
 //	@description
@@ -74,6 +76,10 @@ func main() {
 	}
 	defer pool.Close()
 	logger.Infow("connected to database")
+	if err := postgresql.CheckSchema(ctx, pool, schemaVersion); err != nil {
+		pool.Close()
+		logger.Fatalw("database schema check failed", "error", err)
+	}
 	store := postgresql.NewStore(pool)
 
 	planner := notify.NewPlanner(cfg.VAPID.Enabled())

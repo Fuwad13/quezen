@@ -1,0 +1,33 @@
+[Unit]
+Description=Quezen API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=quezen
+Group=quezen
+EnvironmentFile=/etc/quezen/quezen.env
+Environment=GOMEMLIMIT=250MiB
+ExecStart=/opt/quezen/current/api
+WorkingDirectory=/opt/quezen
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+MemoryMax=350M
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
