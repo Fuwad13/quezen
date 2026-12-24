@@ -1,0 +1,142 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Release bucket, GitHub Actions role and deploy command for the Quezen API
+
+Parameters:
+  InstanceId:
+    Type: String
+    AllowedPattern: ^i-[0-9a-f]+$
+    Description: The EC2 instance that runs the API
+  ExistingInstanceRole:
+    Type: String
+    Default: ""
+    Description: Name of the role the instance already has, which must include AmazonSSMManagedInstanceCore. Leave empty to create a role and instance profile
+
+Conditions:
+  CreateInstanceRole: !Equals [!Ref ExistingInstanceRole, ""]
+
+Resources:
+  Releases:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-releases
+            Status: Enabled
+            Prefix: releases/
+            ExpirationInDays: 30
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  GitHubDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: repo:Fuwad13@56512766/quezen@1495296826:ref:refs/heads/main
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${Releases.Arn}/releases/*
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${DeployCommand}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${InstanceId}
+              - Effect: Allow
+                Action: ssm:GetCommandInvocation
+                Resource: "*"
+
+  DeployCommand:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: quezen-deploy
+      DocumentType: Command
+      TargetType: /AWS::EC2::Instance
+      UpdateMethod: NewVersion
+      Content:
+        schemaVersion: "2.2"
+        description: Deploy one Quezen API release
+        parameters:
+          commit:
+            type: String
+            description: Full commit hash of the release
+            allowedPattern: ^[0-9a-f]{40}$
+        mainSteps:
+          - name: deploy
+            action: aws:runShellScript
+            inputs:
+              timeoutSeconds: "300"
+              runCommand:
+                - /usr/local/sbin/quezen-deploy '{{ commit }}'
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Condition: CreateInstanceRole
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Condition: CreateInstanceRole
+    Properties:
+      Roles:
+        - !Ref InstanceRole
+
+  ReadReleases:
+    Type: AWS::IAM::Policy
+    Properties:
+      PolicyName: read-quezen-releases
+      Roles:
+        - !If [CreateInstanceRole, !Ref InstanceRole, !Ref ExistingInstanceRole]
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub ${Releases.Arn}/releases/*
+
+Outputs:
+  ReleasesBucket:
+    Value: !Ref Releases
+  GitHubDeployRoleArn:
+    Value: !GetAtt GitHubDeployRole.Arn
+  InstanceProfileName:
+    Condition: CreateInstanceRole
+    Value: !Ref InstanceProfile
