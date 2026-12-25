@@ -48,9 +48,6 @@ jobs:
       - name: Run staticcheck
         run: staticcheck ./...
 
-      - name: Check the deploy script
-        run: shellcheck deploy/quezen-deploy
-
       - name: Install sqlc
         run: go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 

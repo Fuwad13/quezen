@@ -1,1 +1,0 @@
-restrict,command="sudo -n /usr/local/sbin/quezen-deploy \"$SSH_ORIGINAL_COMMAND\"" ssh-ed25519 <public key> quezen-deploy
