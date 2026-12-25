@@ -20,6 +20,13 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/line-dark.png">
+  <img src=".github/assets/line-light.png" alt="A host's live line in the web app, with the ticket at the counter and the people waiting">
+</picture>
+
+<p align="center"><sub>A host's view of the line. Sample data.</sub></p>
+
 ## About
 
 Quezen replaces standing in line. A host creates a queue and shares its link or QR code. People join from their phone and see their place and expected wait, while the host calls them one by one.
