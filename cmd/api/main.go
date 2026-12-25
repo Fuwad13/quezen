@@ -24,6 +24,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/meta"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
@@ -93,6 +94,7 @@ func main() {
 		fmt.Println(message)
 		return
 	}
+	metrics.RegisterPool(pool.Stat)
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
 	if cfg.Redis.Enabled {

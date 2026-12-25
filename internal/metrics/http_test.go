@@ -18,8 +18,13 @@ import (
 
 func scrape(t *testing.T) (string, map[string]float64) {
 	t.Helper()
+	return scrapeHandler(t, metrics.Handler())
+}
+
+func scrapeHandler(t *testing.T, h http.Handler) (string, map[string]float64) {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("metrics status = %d", rec.Code)
 	}

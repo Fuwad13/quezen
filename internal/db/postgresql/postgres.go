@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/config"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -22,6 +23,7 @@ func NewPool(ctx context.Context, cfg config.DBConfig) (*pgxpool.Pool, error) {
 	poolCfg.MaxConnLifetime = time.Hour
 	poolCfg.MaxConnIdleTime = 30 * time.Minute
 	poolCfg.HealthCheckPeriod = time.Minute
+	poolCfg.ConnConfig.Tracer = metrics.LockTracer{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
