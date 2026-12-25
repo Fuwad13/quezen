@@ -168,6 +168,10 @@ func main() {
 	app.account = account.NewHandler(account.NewService(store), authHandler.RequireUser, authHandler.ClearTokenCookies, logger)
 	app.mount()
 
+	if cfg.App.MetricsAddr != "" {
+		startMetrics(ctx, cfg.App.MetricsAddr, logger)
+	}
+
 	if err := app.run(ctx); err != nil {
 		logger.Errorw("server error", "error", err)
 		stop()

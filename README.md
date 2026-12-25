@@ -161,6 +161,7 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 | ------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------- |
 | `ENV`                                 | `dev`                   | `dev` for readable logs, `prod` for JSON logs.                                              |
 | `ADDR`                                | `:8080`                 | Address the API listens on.                                                                 |
+| `METRICS_ADDR`                        | –                       | Private address for Prometheus metrics, such as `127.0.0.1:9091`. Empty turns them off.     |
 | `API_VERSION`                         | `1.0.0`                 | Version shown in the API docs.                                                              |
 | `EXTERNAL_URL`                        | `localhost:8080`        | Host shown in the API docs.                                                                 |
 | `APP_URL`                             | `http://localhost:3000` | Main origin of the web app. Cookie requests that change data must come from an app origin.  |
