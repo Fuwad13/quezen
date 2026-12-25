@@ -150,7 +150,12 @@ RETURNING
     params,
     attempts,
     max_attempts,
-    lease_until
+    lease_until,
+    extract(
+        epoch
+        FROM
+            now() - run_at
+    )::float8 AS late_seconds
 `
 
 type ClaimNotificationJobsParams struct {
@@ -167,6 +172,7 @@ type ClaimNotificationJobsRow struct {
 	Attempts    int32      `json:"attempts"`
 	MaxAttempts int32      `json:"max_attempts"`
 	LeaseUntil  *time.Time `json:"lease_until"`
+	LateSeconds float64    `json:"late_seconds"`
 }
 
 func (q *Queries) ClaimNotificationJobs(ctx context.Context, arg ClaimNotificationJobsParams) ([]ClaimNotificationJobsRow, error) {
@@ -187,6 +193,7 @@ func (q *Queries) ClaimNotificationJobs(ctx context.Context, arg ClaimNotificati
 			&i.Attempts,
 			&i.MaxAttempts,
 			&i.LeaseUntil,
+			&i.LateSeconds,
 		); err != nil {
 			return nil, err
 		}

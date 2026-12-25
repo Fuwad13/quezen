@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,8 @@ import (
 const (
 	jobStatusSent   = "sent"
 	jobStatusFailed = "failed"
+
+	attemptRetry = "retry"
 
 	ticketWaiting = "waiting"
 	ticketCalled  = "called"
@@ -130,10 +133,11 @@ func (w *Worker) RunDue(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("claim jobs: %w", err)
 	}
+	claimedAt := time.Now()
 	var wg sync.WaitGroup
 	for _, j := range jobs {
 		wg.Go(func() {
-			if err := w.process(context.WithoutCancel(ctx), j); err != nil && !errors.Is(err, errLeaseLost) {
+			if err := w.process(context.WithoutCancel(ctx), j, claimedAt); err != nil && !errors.Is(err, errLeaseLost) {
 				w.logger.Errorw("notification job failed", "job_id", j.ID, "ticket_id", j.TicketID, "trigger", j.Trigger, "error", err)
 			}
 		})
@@ -142,7 +146,7 @@ func (w *Worker) RunDue(ctx context.Context) (int, error) {
 	return len(jobs), nil
 }
 
-func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) error {
+func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow, claimedAt time.Time) error {
 	q := w.store.Queries()
 	ch, ok := w.channels[j.Channel]
 	if !ok {
@@ -150,7 +154,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	}
 	var p jobParams
 	if err := json.Unmarshal(j.Params, &p); err != nil {
-		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "invalid_params"})
+		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "invalid_params"}, 0)
 	}
 	message := messageOf(j.Trigger, p)
 	dctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
@@ -168,10 +172,11 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 	msg, err := render(message, customText(t), dataOf(p, t.QueueName, t.Number, ticketfmt.New(t.NumberPrefix, t.NumberDigits), counterName(t)))
 	if err != nil {
 		w.logger.Errorw("render notification", "job_id", j.ID, "trigger", j.Trigger, "error", err)
-		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"})
+		return w.record(ctx, j, Result{Outcome: OutcomePermanent, ErrorCode: "render_failed"}, 0)
 	}
 	sctx, cancel := context.WithTimeout(ctx, w.sendTimeout)
 	res, err := ch.Send(sctx, Delivery{TicketID: j.TicketID, TicketRef: ticketRef(t.TokenHash), Trigger: j.Trigger, Message: msg})
+	lag := time.Duration(j.LateSeconds*float64(time.Second)) + time.Since(claimedAt)
 	cancel()
 	if errors.Is(err, ErrNoTarget) {
 		return w.stale(ctx, q, j)
@@ -181,7 +186,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow) e
 		res = Result{Outcome: OutcomeTransient, ErrorCode: "internal_error"}
 	}
 	w.logger.Infow("notification attempt", "job_id", j.ID, "ticket_id", j.TicketID, "trigger", j.Trigger, "channel", j.Channel, "outcome", res.Outcome, "error_code", res.ErrorCode, "provider_status", res.ProviderStatus)
-	return w.record(ctx, j, res)
+	return w.record(ctx, j, res, lag)
 }
 
 func current(trigger string, p jobParams, t repo.GetSendTargetRow) bool {
@@ -226,7 +231,7 @@ func (w *Worker) stale(ctx context.Context, q repo.Querier, j repo.ClaimNotifica
 	return nil
 }
 
-func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, res Result) error {
+func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, res Result, lag time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, workerDBTimeout)
 	defer cancel()
 	attempt := j.Attempts + 1
@@ -245,7 +250,7 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 	}
 	if res.Outcome == OutcomeTransient && attempt < j.MaxAttempts {
 		delay := retryDelays[min(int(attempt)-1, len(retryDelays)-1)]
-		return w.store.InTx(ctx, func(q repo.Querier) error {
+		err := w.store.InTx(ctx, func(q repo.Querier) error {
 			n, err := q.RetryNotificationJob(ctx, repo.RetryNotificationJobParams{DelaySeconds: int32(delay / time.Second), ErrorCode: code, ID: j.ID, LeaseUntil: j.LeaseUntil})
 			if err != nil {
 				return fmt.Errorf("schedule retry: %w", err)
@@ -255,12 +260,16 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 			}
 			return insertAttempt(q)
 		})
+		if err == nil {
+			metrics.NotificationAttempt(j.Channel, attemptRetry)
+		}
+		return err
 	}
 	status := jobStatusFailed
 	if res.Outcome == OutcomeDelivered {
 		status = jobStatusSent
 	}
-	return w.store.InTx(ctx, func(q repo.Querier) error {
+	err := w.store.InTx(ctx, func(q repo.Querier) error {
 		qu, err := q.LockTicketQueue(ctx, j.TicketID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost
@@ -295,6 +304,14 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 			Payload:  map[string]string{"status": status, "trigger": j.Trigger, "channel": j.Channel},
 		})
 	})
+	if err != nil {
+		return err
+	}
+	metrics.NotificationAttempt(j.Channel, status)
+	if status == jobStatusSent {
+		metrics.ObserveNotificationLag(j.Channel, lag)
+	}
+	return nil
 }
 
 func customText(t repo.GetSendTargetRow) *Text {

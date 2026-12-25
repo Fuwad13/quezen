@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
+	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -32,6 +34,7 @@ type fakeChannel struct {
 	mu       sync.Mutex
 	outcomes map[int64][]string
 	sent     []notify.Delivery
+	onSend   func(notify.Delivery)
 }
 
 func (c *fakeChannel) Name() string {
@@ -42,6 +45,9 @@ func (c *fakeChannel) Send(_ context.Context, d notify.Delivery) (notify.Result,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sent = append(c.sent, d)
+	if c.onSend != nil {
+		c.onSend(d)
+	}
 	outcome := notify.OutcomeDelivered
 	if list := c.outcomes[d.TicketID]; len(list) > 0 {
 		outcome, c.outcomes[d.TicketID] = list[0], list[1:]
@@ -689,6 +695,180 @@ func TestMemberTicketShowsDeliveryStatus(t *testing.T) {
 			if v.LastDeliveryStatus == nil || *v.LastDeliveryStatus != want[id] || v.LastDeliveryAt == nil || v.LastDeliveryAt.Location() != time.UTC {
 				t.Fatalf("ticket %d delivery = %v %v, want %s", id, v.LastDeliveryStatus, v.LastDeliveryAt, want[id])
 			}
+		}
+	}
+}
+
+type attemptCounts struct {
+	sent, retry, failed, lags float64
+}
+
+func webPushAttempts(t *testing.T) attemptCounts {
+	t.Helper()
+	m := metricSamples(t)
+	return attemptCounts{
+		sent:   m[`notification_attempts_total{channel="web_push",result="sent"}`],
+		retry:  m[`notification_attempts_total{channel="web_push",result="retry"}`],
+		failed: m[`notification_attempts_total{channel="web_push",result="failed"}`],
+		lags:   m[`notification_lag_seconds_count{channel="web_push"}`],
+	}
+}
+
+func (c attemptCounts) since(before attemptCounts) attemptCounts {
+	return attemptCounts{sent: c.sent - before.sent, retry: c.retry - before.retry, failed: c.failed - before.failed, lags: c.lags - before.lags}
+}
+
+func webPushLagSum(t *testing.T) float64 {
+	t.Helper()
+	return metricSamples(t)[`notification_lag_seconds_sum{channel="web_push"}`]
+}
+
+func (e *memberEnv) subscribedJobs(n int) []int64 {
+	e.t.Helper()
+	ids := make([]int64, n)
+	for i, token := range e.waiting(n) {
+		ids[i] = e.ticketID(token)
+		e.subscribe(token, i+1)
+	}
+	e.exec(`UPDATE notification_job SET run_at = now() + interval '1 hour'`)
+	return ids
+}
+
+func (e *memberEnv) dueSince(ticketID int64, age time.Duration) {
+	e.t.Helper()
+	e.exec(`UPDATE notification_job SET run_at = CASE WHEN ticket_id = $1 THEN now() - $2 * interval '1 second' ELSE now() + interval '1 hour' END WHERE status = 'pending'`, ticketID, age.Seconds())
+}
+
+func TestWorkerCountsAttempts(t *testing.T) {
+	e := newMemberEnvWith(t, true)
+	ids := e.subscribedJobs(6)
+	w, _ := newFakeWorker(e, map[int64][]string{
+		ids[1]: {notify.OutcomeTransient},
+		ids[2]: {notify.OutcomePermanent},
+		ids[3]: {notify.OutcomeTransient},
+	})
+	e.exec(`UPDATE notification_job SET attempts = max_attempts - 1 WHERE ticket_id = $1`, ids[3])
+	e.exec(`UPDATE notification_job SET params = '{"people_ahead": "many"}' WHERE ticket_id = $1`, ids[4])
+	e.exec(`UPDATE ticket SET notifications_on = false WHERE id = $1`, ids[5])
+	for i, c := range []struct {
+		name string
+		want attemptCounts
+	}{
+		{"delivered", attemptCounts{sent: 1, lags: 1}},
+		{"temporary failure", attemptCounts{retry: 1}},
+		{"permanent failure", attemptCounts{failed: 1}},
+		{"temporary failure on the last attempt", attemptCounts{failed: 1}},
+		{"invalid params", attemptCounts{failed: 1}},
+		{"stale", attemptCounts{}},
+	} {
+		before := webPushAttempts(t)
+		e.dueSince(ids[i], 0)
+		if n := e.runWorker(w); n != 1 {
+			t.Fatalf("%s: worker ran %d jobs, want 1", c.name, n)
+		}
+		if got := webPushAttempts(t).since(before); got != c.want {
+			t.Errorf("%s: counted %+v, want %+v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestWorkerCountsNothingWhenTheLeaseIsLost(t *testing.T) {
+	e := newMemberEnvWith(t, true)
+	ids := e.subscribedJobs(2)
+	w, ch := newFakeWorker(e, map[int64][]string{ids[1]: {notify.OutcomeTransient}})
+	ch.onSend = func(d notify.Delivery) {
+		if _, err := e.pool.Exec(context.Background(), `UPDATE notification_job SET lease_until = lease_until + interval '1 second' WHERE ticket_id = $1 AND status = 'running'`, d.TicketID); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, id := range ids {
+		before := webPushAttempts(t)
+		e.dueSince(id, 0)
+		e.runWorker(w)
+		if j := e.workerJob(id, notify.TriggerJoined); ch.sends(id, notify.TriggerJoined) != 1 || j.Status != "running" || len(e.attempts(id, notify.TriggerJoined)) != 0 {
+			t.Fatalf("the lease was not lost: job = %+v", j)
+		}
+		if got := webPushAttempts(t).since(before); got != (attemptCounts{}) {
+			t.Errorf("counted %+v for a lost lease", got)
+		}
+	}
+}
+
+type rollbackStore struct{ postgresql.Store }
+
+func (s rollbackStore) InTx(ctx context.Context, fn func(repo.Querier) error) error {
+	return s.Store.InTx(ctx, func(q repo.Querier) error {
+		if err := fn(q); err != nil {
+			return err
+		}
+		return errors.New("commit refused")
+	})
+}
+
+func TestWorkerCountsNothingWhenTheResultIsNotCommitted(t *testing.T) {
+	e := newMemberEnvWith(t, true)
+	ids := e.subscribedJobs(2)
+	ch := &fakeChannel{outcomes: map[int64][]string{ids[1]: {notify.OutcomeTransient}}}
+	w := notify.NewWorker(rollbackStore{postgresql.NewStore(e.pool)}, zap.NewNop().Sugar(), ch)
+	for _, id := range ids {
+		before := webPushAttempts(t)
+		e.dueSince(id, 0)
+		e.runWorker(w)
+		if j := e.workerJob(id, notify.TriggerJoined); ch.sends(id, notify.TriggerJoined) != 1 || j.Status != "running" || len(e.attempts(id, notify.TriggerJoined)) != 0 {
+			t.Fatalf("the result was stored: job = %+v", j)
+		}
+		if got := webPushAttempts(t).since(before); got != (attemptCounts{}) {
+			t.Errorf("counted %+v for a result that was not committed", got)
+		}
+	}
+}
+
+type slowStore struct {
+	postgresql.Store
+	delay time.Duration
+}
+
+func (s slowStore) InTx(ctx context.Context, fn func(repo.Querier) error) error {
+	time.Sleep(s.delay)
+	return s.Store.InTx(ctx, fn)
+}
+
+func TestWorkerMeasuresLag(t *testing.T) {
+	const (
+		overdue    = 30 * time.Second
+		sendTime   = 200 * time.Millisecond
+		storeDelay = time.Second
+	)
+	e := newMemberEnvWith(t, true)
+	ids := e.subscribedJobs(3)
+	ch := &fakeChannel{
+		outcomes: map[int64][]string{ids[1]: {notify.OutcomePermanent}, ids[2]: {notify.OutcomeTransient}},
+		onSend:   func(notify.Delivery) { time.Sleep(sendTime) },
+	}
+	w := notify.NewWorker(slowStore{postgresql.NewStore(e.pool), storeDelay}, zap.NewNop().Sugar(), ch)
+
+	before, sum := webPushAttempts(t), webPushLagSum(t)
+	start := time.Now()
+	e.dueSince(ids[0], overdue)
+	e.runWorker(w)
+	elapsed := time.Since(start)
+	if got := webPushAttempts(t).since(before); got.sent != 1 || got.lags != 1 {
+		t.Fatalf("counted %+v, want one sent message with its lag", got)
+	}
+	lag := webPushLagSum(t) - sum
+	if least := (overdue + sendTime).Seconds(); lag < least {
+		t.Errorf("lag = %vs, want at least %vs", lag, least)
+	}
+	if most := (overdue + elapsed - storeDelay).Seconds(); lag > most {
+		t.Errorf("lag = %vs, want at most %vs: storing the result is not part of it", lag, most)
+	}
+
+	for _, id := range ids[1:] {
+		before, sum := webPushAttempts(t), webPushLagSum(t)
+		e.dueSince(id, overdue)
+		e.runWorker(w)
+		if got := webPushAttempts(t).since(before); got.lags != 0 || webPushLagSum(t) != sum || got.failed+got.retry != 1 {
+			t.Errorf("counted %+v for a message that was not sent", got)
 		}
 	}
 }

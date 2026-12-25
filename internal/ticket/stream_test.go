@@ -298,22 +298,33 @@ func sameTicket(t *testing.T, got, want joinerTicket) {
 
 var liveStreams = []string{"public", "ticket", "my_ticket", "dashboard"}
 
-func openStreams(t *testing.T) map[string]float64 {
+func metricSamples(t *testing.T) map[string]float64 {
 	t.Helper()
 	rec := httptest.NewRecorder()
 	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	open := map[string]float64{}
+	samples := map[string]float64{}
 	for line := range strings.Lines(rec.Body.String()) {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), `live_connections{stream="`)
-		if !ok {
+		line = strings.TrimSpace(line)
+		i := strings.LastIndexByte(line, ' ')
+		if strings.HasPrefix(line, "#") || i < 0 {
 			continue
 		}
-		name, raw, _ := strings.Cut(rest, `"} `)
-		v, err := strconv.ParseFloat(raw, 64)
+		v, err := strconv.ParseFloat(line[i+1:], 64)
 		if err != nil {
 			t.Fatalf("bad metrics line %q: %v", line, err)
 		}
-		open[name] = v
+		samples[line[:i]] = v
+	}
+	return samples
+}
+
+func openStreams(t *testing.T) map[string]float64 {
+	t.Helper()
+	open := map[string]float64{}
+	for series, v := range metricSamples(t) {
+		if rest, ok := strings.CutPrefix(series, `live_connections{stream="`); ok {
+			open[strings.TrimSuffix(rest, `"}`)] = v
+		}
 	}
 	if len(open) != len(liveStreams) {
 		t.Fatalf("live_connections = %v, want one value for each of %v", open, liveStreams)

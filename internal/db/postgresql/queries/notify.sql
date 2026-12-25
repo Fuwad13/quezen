@@ -227,7 +227,12 @@ RETURNING
     params,
     attempts,
     max_attempts,
-    lease_until;
+    lease_until,
+    extract(
+        epoch
+        FROM
+            now() - run_at
+    )::float8 AS late_seconds;
 
 -- name: GetSendTarget :one
 SELECT
