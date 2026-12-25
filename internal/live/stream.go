@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 )
@@ -140,8 +141,8 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 			if out.raw(": ping\n\n") != nil {
 				return
 			}
-		case notified := <-sub.C():
-			f, err := reload(notified)
+		case change := <-sub.C():
+			f, err := reload(change.Version)
 			if err != nil {
 				if r.Context().Err() == nil {
 					st.Logger.Errorw("stream rebuild failed", "error", err, "request_id", middleware.GetReqID(r.Context()))
@@ -152,13 +153,16 @@ func (st Streamer) ServeUntil(w http.ResponseWriter, r *http.Request, sub Subscr
 				if out.event(Message{Type: TypeView, Version: f.Version, View: f.View}) != nil {
 					return
 				}
+				if !change.At.IsZero() {
+					metrics.ObserveFanout(time.Since(change.At))
+				}
 				last = f.Version
 				if st.FollowUp > 0 {
 					followUp = time.After(st.FollowUp)
 				}
 			}
 			if f.End != "" {
-				_ = out.end(max(last, f.Version, notified), f.End)
+				_ = out.end(max(last, f.Version, change.Version), f.End)
 				return
 			}
 		}

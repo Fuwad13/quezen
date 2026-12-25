@@ -8,20 +8,22 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 )
 
-type fakeSub struct{ c chan int64 }
+type fakeSub struct{ c chan Change }
 
-func (f *fakeSub) C() <-chan int64 { return f.c }
-func (f *fakeSub) Close()          {}
+func (f *fakeSub) C() <-chan Change { return f.c }
+func (f *fakeSub) Close()           {}
 
 type testView struct {
 	N int `json:"n"`
@@ -100,7 +102,7 @@ func newHarness(t *testing.T, timeouts time.Duration) *harness {
 	t.Helper()
 	h := &harness{
 		t:     t,
-		sub:   &fakeSub{c: make(chan int64, 1)},
+		sub:   &fakeSub{c: make(chan Change, 1)},
 		done:  make(chan struct{}),
 		first: Frame{Version: 3, View: testView{N: 3}},
 		st:    Streamer{Ping: time.Hour, WriteWindow: DefaultWriteWindow, Logger: zap.NewNop().Sugar()},
@@ -173,6 +175,25 @@ func decode(t *testing.T, e sseEvent) map[string]any {
 	return m
 }
 
+func metricValues(t *testing.T) map[string]float64 {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	values := map[string]float64{}
+	for line := range strings.Lines(rec.Body.String()) {
+		name, raw, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if !ok || !strings.HasPrefix(name, "live_") {
+			continue
+		}
+		v, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			t.Fatalf("bad metrics line %q: %v", line, err)
+		}
+		values[name] = v
+	}
+	return values
+}
+
 func expectClosed(t *testing.T, s *sseReader) {
 	t.Helper()
 	if _, err := s.next(2 * time.Second); !errors.Is(err, io.EOF) {
@@ -200,14 +221,14 @@ func TestStreamWireFormat(t *testing.T) {
 	if _, err := io.ReadFull(s.r, raw); err != nil || string(raw) != want {
 		t.Fatalf("snapshot = %q, %v; want %q", raw, err, want)
 	}
-	h.sub.c <- 4
+	h.sub.c <- Change{Version: 4}
 	want = "id: 4\nevent: view\ndata: {\"type\":\"view\",\"version\":4,\"view\":{\"n\":4}}\n\n"
 	raw = make([]byte, len(want))
 	if _, err := io.ReadFull(s.r, raw); err != nil || string(raw) != want {
 		t.Fatalf("view = %q, %v; want %q", raw, err, want)
 	}
 	h.reload = func(n int64) (Frame, error) { return Frame{Version: n, End: ReasonQueueDeleted}, nil }
-	h.sub.c <- 5
+	h.sub.c <- Change{Version: 5}
 	want = "event: end\ndata: {\"end\":{\"reason\":\"queue_deleted\"},\"type\":\"end\",\"version\":5}\n\n"
 	raw = make([]byte, len(want))
 	if _, err := io.ReadFull(s.r, raw); err != nil || string(raw) != want {
@@ -220,10 +241,10 @@ func TestStreamSkipsViewsThatDidNotMove(t *testing.T) {
 	h := newHarness(t, 0)
 	h.reload = func(n int64) (Frame, error) { return Frame{Version: n, View: testView{N: int(n)}}, nil }
 	s := h.start()
-	h.sub.c <- 3
-	h.sub.c <- 2
+	h.sub.c <- Change{Version: 3}
+	h.sub.c <- Change{Version: 2}
 	time.Sleep(50 * time.Millisecond)
-	h.sub.c <- 6
+	h.sub.c <- Change{Version: 6}
 	e, err := s.next(time.Second)
 	if err != nil || e.Event != TypeView || e.ID != "6" {
 		t.Fatalf("event = %+v, %v; want view 6 only", e, err)
@@ -236,7 +257,7 @@ func TestStreamEndsAfterTheFinalView(t *testing.T) {
 		return Frame{Version: 8, View: testView{N: 8}, End: ReasonTicketEnded}, nil
 	}
 	s := h.start()
-	h.sub.c <- 8
+	h.sub.c <- Change{Version: 8}
 	if e, _ := s.next(time.Second); e.Event != TypeView || e.ID != "8" {
 		t.Fatalf("event = %+v, want the final view", e)
 	}
@@ -289,7 +310,7 @@ func TestStreamSendsTheSnapshotInItsFirstWrite(t *testing.T) {
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
-		st.Serve(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/stream", nil), &fakeSub{c: make(chan int64)}, nil,
+		st.Serve(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/stream", nil), &fakeSub{c: make(chan Change)}, nil,
 			Frame{Version: 3, View: testView{N: 3}}, nil, func(m Message) any { return m.View })
 	}()
 	first := <-w.chunks
@@ -307,7 +328,7 @@ func TestStreamFollowsEveryEventWithAPing(t *testing.T) {
 	if e, err := s.next(time.Second); err != nil || e.Comment != "ping" {
 		t.Fatalf("after the snapshot = %+v, %v; want a ping", e, err)
 	}
-	h.sub.c <- 4
+	h.sub.c <- Change{Version: 4}
 	if e, err := s.next(time.Second); err != nil || e.Event != TypeView {
 		t.Fatalf("event = %+v, %v; want a view", e, err)
 	}
@@ -320,7 +341,7 @@ func TestStreamEndsWhenTheTokenExpires(t *testing.T) {
 	h := newHarness(t, 0)
 	h.until = time.Now().Add(300 * time.Millisecond)
 	s := h.start()
-	h.sub.c <- 4
+	h.sub.c <- Change{Version: 4}
 	if e, _ := s.next(time.Second); e.Event != TypeView {
 		t.Fatalf("event = %+v, want view", e)
 	}
@@ -349,7 +370,7 @@ func TestStreamClosesWithoutEndWhenARebuildFails(t *testing.T) {
 	h := newHarness(t, 0)
 	h.reload = func(int64) (Frame, error) { return Frame{}, errors.New("database gone") }
 	s := h.start()
-	h.sub.c <- 4
+	h.sub.c <- Change{Version: 4}
 	expectClosed(t, s)
 }
 
@@ -363,7 +384,7 @@ func TestStreamOutlivesServerTimeouts(t *testing.T) {
 			t.Fatalf("stream cut after %v: %v", time.Since(deadline.Add(-time.Second)), err)
 		}
 	}
-	h.sub.c <- 9
+	h.sub.c <- Change{Version: 9}
 	for {
 		e, err := s.next(time.Second)
 		if err != nil {
@@ -382,9 +403,92 @@ func TestStreamRefusesWithoutDeadlineControl(t *testing.T) {
 	st := Streamer{Ping: time.Hour, WriteWindow: time.Second, Logger: zap.NewNop().Sugar()}
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/stream", nil)
-	st.Serve(rec, req, &fakeSub{c: make(chan int64)}, make(chan struct{}), Frame{Version: 1}, nil, func(m Message) any { return m })
+	st.Serve(rec, req, &fakeSub{c: make(chan Change)}, make(chan struct{}), Frame{Version: 1}, nil, func(m Message) any { return m })
 	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "internal_error") {
 		t.Fatalf("status = %d, body = %s; want 500 internal_error", rec.Code, rec.Body.String())
+	}
+}
+
+func TestStreamRecordsFanoutOncePerView(t *testing.T) {
+	const count, sum = "live_fanout_latency_seconds_count", "live_fanout_latency_seconds_sum"
+	const age = 2 * time.Second
+	view := func(version int64) Frame { return Frame{Version: version, View: testView{N: int(version)}} }
+	tests := []struct {
+		name  string
+		at    time.Time
+		frame Frame
+		want  float64
+	}{
+		{"a change", time.Now().Add(-age), view(4), 1},
+		{"a resync", time.Time{}, view(4), 0},
+		{"a view that did not move", time.Now().Add(-age), view(3), 0},
+		{"a final view and its end", time.Now().Add(-age), Frame{Version: 4, View: testView{N: 4}, End: ReasonTicketEnded}, 1},
+		{"an end alone", time.Now().Add(-age), Frame{Version: 4, End: ReasonQueueDeleted}, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newHarness(t, 0)
+			h.st.Ping = 10 * time.Millisecond
+			h.reload = func(n int64) (Frame, error) {
+				if n == 4 {
+					return tt.frame, nil
+				}
+				return Frame{Version: n, End: ReasonQueueDeleted}, nil
+			}
+			before := metricValues(t)
+			s := h.start()
+			if e, err := s.next(time.Second); err != nil || e.Comment != "ping" {
+				t.Fatalf("event = %+v, %v; want a ping", e, err)
+			}
+			h.sub.c <- Change{Version: 4, At: tt.at}
+			if tt.frame.End == "" {
+				h.sub.c <- Change{Version: 5}
+			}
+			for {
+				if _, err := s.next(time.Second); err != nil {
+					break
+				}
+			}
+			after := metricValues(t)
+			if got := after[count] - before[count]; got != tt.want {
+				t.Fatalf("samples = %v, want %v", got, tt.want)
+			}
+			if got, least := after[sum]-before[sum], tt.want*age.Seconds(); got < least || got > least+5 {
+				t.Fatalf("seconds recorded = %v, want about %v", got, least)
+			}
+		})
+	}
+}
+
+type failingFlusher struct {
+	*httptest.ResponseRecorder
+	flushes int
+}
+
+func (f *failingFlusher) SetWriteDeadline(time.Time) error { return nil }
+
+func (f *failingFlusher) FlushError() error {
+	f.flushes++
+	if f.flushes > 1 {
+		return errors.New("connection lost")
+	}
+	return nil
+}
+
+func TestStreamDoesNotRecordAViewItCouldNotSend(t *testing.T) {
+	const count = "live_fanout_latency_seconds_count"
+	w := &failingFlusher{ResponseRecorder: httptest.NewRecorder()}
+	st := Streamer{Ping: time.Hour, WriteWindow: DefaultWriteWindow, Logger: zap.NewNop().Sugar()}
+	sub := &fakeSub{c: make(chan Change, 1)}
+	sub.c <- Change{Version: 4, At: time.Now()}
+	before := metricValues(t)
+	st.Serve(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stream", nil), sub, nil, Frame{Version: 3, View: testView{N: 3}},
+		func(n int64) (Frame, error) { return Frame{Version: n, View: testView{N: int(n)}}, nil }, func(m Message) any { return m.View })
+	if w.flushes != 2 {
+		t.Fatalf("flushes = %d, want the snapshot and the view", w.flushes)
+	}
+	if got := metricValues(t)[count] - before[count]; got != 0 {
+		t.Fatalf("samples = %v for a view that was not sent, want 0", got)
 	}
 }
 

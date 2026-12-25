@@ -8,8 +8,13 @@ import (
 
 const DefaultCoalesce = 50 * time.Millisecond
 
+type Change struct {
+	Version int64
+	At      time.Time
+}
+
 type Subscription interface {
-	C() <-chan int64
+	C() <-chan Change
 	Close()
 }
 
@@ -30,6 +35,7 @@ type Hub struct {
 type topic struct {
 	subs   map[*subscription]struct{}
 	latest int64
+	at     time.Time
 	resync bool
 	timer  *time.Timer
 }
@@ -37,7 +43,7 @@ type topic struct {
 type subscription struct {
 	hub     *Hub
 	queueID int64
-	c       chan int64
+	c       chan Change
 	once    sync.Once
 }
 
@@ -50,7 +56,7 @@ func (h *Hub) Done() <-chan struct{} {
 }
 
 func (h *Hub) Subscribe(queueID int64) Subscription {
-	s := &subscription{hub: h, queueID: queueID, c: make(chan int64, 1)}
+	s := &subscription{hub: h, queueID: queueID, c: make(chan Change, 1)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	t := h.topics[queueID]
@@ -70,6 +76,9 @@ func (h *Hub) Publish(queueID, version int64) {
 		return
 	}
 	t.resync = false
+	if t.at.IsZero() {
+		t.at = time.Now()
+	}
 	h.schedule(queueID, t, version)
 }
 
@@ -97,13 +106,14 @@ func (h *Hub) flush(queueID int64, t *topic) {
 	if h.topics[queueID] != t {
 		return
 	}
-	version := t.latest
+	c := Change{Version: t.latest, At: t.at}
 	if t.resync {
-		version = 0
+		c.Version = 0
 	}
 	t.timer = nil
+	t.at = time.Time{}
 	for s := range t.subs {
-		s.signal(version)
+		s.signal(c)
 	}
 }
 
@@ -123,7 +133,7 @@ func (h *Hub) unsubscribe(s *subscription) {
 	}
 }
 
-func (s *subscription) C() <-chan int64 {
+func (s *subscription) C() <-chan Change {
 	return s.c
 }
 
@@ -131,10 +141,13 @@ func (s *subscription) Close() {
 	s.once.Do(func() { s.hub.unsubscribe(s) })
 }
 
-func (s *subscription) signal(version int64) {
+func (s *subscription) signal(c Change) {
 	select {
-	case <-s.c:
+	case unread := <-s.c:
+		if !unread.At.IsZero() {
+			c.At = unread.At
+		}
 	default:
 	}
-	s.c <- version
+	s.c <- c
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -260,6 +261,7 @@ func (h *StreamHandler) publicStream(w http.ResponseWriter, r *http.Request) {
 		}
 		return live.Frame{Version: v.Version, View: v}, nil
 	}
+	defer metrics.StreamOpened("public")()
 	h.streamer.Serve(w, r, sub, h.b.Done(), live.Frame{Version: view.Version, View: view}, reload, encodePublic)
 }
 
@@ -297,6 +299,7 @@ func (h *StreamHandler) ticketStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancel()
+	defer metrics.StreamOpened("ticket")()
 	h.serveJoiner(w, r, sub, t, view, live.Session{}, func(ctx context.Context) (joinerTicket, error) {
 		return h.ticketView(ctx, token)
 	})

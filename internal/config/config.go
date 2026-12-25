@@ -9,9 +9,11 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -40,6 +42,7 @@ type Config struct {
 type AppConfig struct {
 	Env                string
 	Addr               string
+	MetricsAddr        string
 	APIVersion         string
 	ExternalURL        string
 	AppURL             string
@@ -114,6 +117,7 @@ func Load() (*Config, error) {
 		App: AppConfig{
 			Env:                GetString("ENV", "dev"),
 			Addr:               GetString("ADDR", ":8080"),
+			MetricsAddr:        GetString("METRICS_ADDR", ""),
 			APIVersion:         GetString("API_VERSION", "1.0.0"),
 			ExternalURL:        GetString("EXTERNAL_URL", "localhost:8080"),
 			AppURL:             GetString("APP_URL", "http://localhost:3000"),
@@ -174,6 +178,11 @@ func (c *Config) Validate() error {
 
 	if c.App.Env != "dev" && c.App.Env != "prod" {
 		errs = append(errs, fmt.Errorf("ENV must be \"dev\" or \"prod\", got %q", c.App.Env))
+	}
+	if c.App.MetricsAddr != "" {
+		if err := validateMetricsAddr(c.App.MetricsAddr, c.App.Addr); err != nil {
+			errs = append(errs, fmt.Errorf("METRICS_ADDR %w", err))
+		}
 	}
 	if c.App.ShutdownTimeout <= 0 {
 		errs = append(errs, errors.New("SHUTDOWN_TIMEOUT must be a positive duration"))
@@ -241,6 +250,25 @@ func (c *Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+func validateMetricsAddr(addr, apiAddr string) error {
+	port, err := portNumber(addr)
+	if err != nil {
+		return fmt.Errorf("must be host:port, such as 127.0.0.1:9091, got %q", addr)
+	}
+	if apiPort, err := portNumber(apiAddr); err == nil && apiPort == port {
+		return errors.New("must use a different port from ADDR")
+	}
+	return nil
+}
+
+func portNumber(addr string) (uint64, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(port, 10, 16)
 }
 
 func validateOrigin(raw string) error {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/jackc/pgx/v5"
 	"go.uber.org/zap"
 )
@@ -59,6 +60,8 @@ func (l *Listener) listen(ctx context.Context, ready func()) error {
 	if _, err := conn.Exec(ctx, "LISTEN "+Channel); err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	metrics.SetListenerConnected(true)
+	defer metrics.SetListenerConnected(false)
 	ready()
 	for {
 		n, err := conn.WaitForNotification(ctx)

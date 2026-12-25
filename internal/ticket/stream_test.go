@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -24,6 +25,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/member"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
@@ -291,6 +293,118 @@ func sameTicket(t *testing.T, got, want joinerTicket) {
 	w, _ := json.Marshal(want)
 	if string(g) != string(w) {
 		t.Fatalf("stream view\n%s\nwant GET\n%s", g, w)
+	}
+}
+
+var liveStreams = []string{"public", "ticket", "my_ticket", "dashboard"}
+
+func metricSamples(t *testing.T) map[string]float64 {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	samples := map[string]float64{}
+	for line := range strings.Lines(rec.Body.String()) {
+		line = strings.TrimSpace(line)
+		i := strings.LastIndexByte(line, ' ')
+		if strings.HasPrefix(line, "#") || i < 0 {
+			continue
+		}
+		v, err := strconv.ParseFloat(line[i+1:], 64)
+		if err != nil {
+			t.Fatalf("bad metrics line %q: %v", line, err)
+		}
+		samples[line[:i]] = v
+	}
+	return samples
+}
+
+func openStreams(t *testing.T) map[string]float64 {
+	t.Helper()
+	open := map[string]float64{}
+	for series, v := range metricSamples(t) {
+		if rest, ok := strings.CutPrefix(series, `live_connections{stream="`); ok {
+			open[strings.TrimSuffix(rest, `"}`)] = v
+		}
+	}
+	if len(open) != len(liveStreams) {
+		t.Fatalf("live_connections = %v, want one value for each of %v", open, liveStreams)
+	}
+	return open
+}
+
+type openStreamsAtStatus struct {
+	*httptest.ResponseRecorder
+	t    *testing.T
+	open map[string]float64
+}
+
+func (w *openStreamsAtStatus) WriteHeader(status int) {
+	w.open = openStreams(w.t)
+	w.ResponseRecorder.WriteHeader(status)
+}
+
+func TestOpenStreamsAreCounted(t *testing.T) {
+	s := newStreamEnv(t, nil)
+	row, gone := s.hostedQueue(), s.hostedQueue()
+	owner := s.user("Owner")
+	ref, goneRef := s.joinedAs(owner, row.Slug).Ticket.Ref, s.joinedAs(owner, gone.Slug).Ticket.Ref
+	token, goneToken := s.joined(row.Slug, "Ana").Token, s.joined(gone.Slug, "Ana").Token
+	s.deleteQueue(gone.ID)
+	host, joiner := signedIn(s.host, time.Time{}), signedIn(owner, time.Time{})
+
+	tests := []struct {
+		stream  string
+		path    string
+		header  http.Header
+		missing string
+		deleted string
+	}{
+		{"public", "/public/queues/" + row.Slug + "/stream", nil, "/public/queues/nosuchqueue1/stream", "/public/queues/" + gone.Slug + "/stream"},
+		{"ticket", "/tickets/" + token + "/stream", nil, "/tickets/" + strings.Repeat("A", tokenLen) + "/stream", "/tickets/" + goneToken + "/stream"},
+		{"my_ticket", "/me/tickets/" + ref + "/stream", joiner, "/me/tickets/short/stream", "/me/tickets/" + goneRef + "/stream"},
+		{"dashboard", fmt.Sprintf("/queues/%d/stream", row.ID), host, fmt.Sprintf("/queues/%d/stream", row.ID+1000), ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.stream, func(t *testing.T) {
+			before := openStreams(t)
+			st := s.openWith(tt.path, tt.header)
+			st.expect(live.TypeSnapshot)
+			want := maps.Clone(before)
+			want[tt.stream]++
+			if got := openStreams(t); !maps.Equal(got, want) {
+				t.Fatalf("open streams = %v, want %v", got, want)
+			}
+
+			_ = st.resp.Body.Close()
+			deadline := time.Now().Add(3 * time.Second)
+			for !maps.Equal(openStreams(t), before) {
+				if time.Now().After(deadline) {
+					t.Fatalf("open streams = %v after the client left, want %v", openStreams(t), before)
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+
+			refused := func(path string, status int) {
+				t.Helper()
+				req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1"+path, nil)
+				maps.Copy(req.Header, tt.header)
+				w := &openStreamsAtStatus{ResponseRecorder: httptest.NewRecorder(), t: t}
+				s.router.ServeHTTP(w, req)
+				if w.Code != status {
+					t.Fatalf("%s status = %d, want %d", path, w.Code, status)
+				}
+				if !maps.Equal(w.open, before) {
+					t.Fatalf("open streams = %v while answering %d, want %v", w.open, status, before)
+				}
+			}
+			refused(tt.missing, http.StatusNotFound)
+			if tt.deleted != "" {
+				refused(tt.deleted, http.StatusGone)
+			}
+			s.sh.openTimeout = time.Nanosecond
+			defer func() { s.sh.openTimeout = streamOpenTimeout }()
+			refused(tt.path, http.StatusServiceUnavailable)
+		})
 	}
 }
 

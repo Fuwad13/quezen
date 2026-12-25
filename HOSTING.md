@@ -13,6 +13,68 @@ Two routes help with monitoring, and neither is rate limited:
 - `/api/v1/health` answers when the process is up.
 - `/api/v1/ready` also checks PostgreSQL, and Redis when it is enabled. It answers `503` if one is unavailable.
 
+## Metrics
+
+The API can serve Prometheus metrics on a second port. Metrics are off until `METRICS_ADDR` is set.
+
+That port serves only `/metrics` and asks for no sign-in, so keep it private:
+
+- Use `127.0.0.1:9091` when the collector runs on the same server.
+- `:9091` listens on every network interface. Use that form only behind a firewall or inside a private container network.
+
+To turn metrics on:
+
+1. Set `METRICS_ADDR` and restart the API.
+2. Look for `metrics server is listening` in its log.
+3. On the server, run `curl http://127.0.0.1:9091/metrics`.
+4. Add the Alloy block at the end of this section and reload Alloy.
+
+`127.0.0.1` doesn't work if the collector runs in its own container, because there it means that container.
+
+`METRICS_ADDR` needs a different port from `ADDR`. Like other invalid settings, a malformed value or the port of `ADDR` stops the API at startup. If the address is valid but the port can't be opened, the API logs `metrics are off` and keeps running.
+
+| Name                            | Labels                      | What it tells you                                                     |
+| ------------------------------- | --------------------------- | --------------------------------------------------------------------- |
+| `http_requests_total`           | `method`, `route`, `status` | Requests answered                                                     |
+| `http_request_duration_seconds` | `method`, `route`           | How long requests take                                                |
+| `live_connections`              | `stream`                    | Live streams open now: `public`, `ticket`, `my_ticket` or `dashboard` |
+| `live_listener_connected`       |                             | `1` while the connection that receives queue changes is up, else `0`  |
+| `live_fanout_latency_seconds`   |                             | How long a change takes to reach an open stream                       |
+| `queue_lock_wait_seconds`       |                             | Time taken by the queries that lock a queue row                       |
+| `notification_attempts_total`   | `channel`, `result`         | Stored notification attempts: `sent`, `retry` or `failed`             |
+| `notification_lag_seconds`      | `channel`                   | Time from when a message was first due to when it was sent            |
+| `db_pool_connections`           | `state`                     | Database connections: `in_use` or `idle`                              |
+| `db_pool_max_connections`       |                             | Most connections the pool may open                                    |
+| `db_pool_waits_total`           |                             | Times a connection had to be waited for                               |
+| `db_pool_wait_seconds_total`    |                             | Time spent in those waits                                             |
+
+The standard `go_*` and `process_*` metrics are served too.
+
+To read the numbers correctly:
+
+- Compare the request duration per route. The total includes fast answers such as `/health`, `/ready`, 404 and 429. A route's own numbers still include its 429 answers.
+- Status `499` means that the client left before the answer and the request failed because of it. Requests cut off by a restart can be counted that way too. The API never sends this status, and the request log shows 500.
+- A live stream is counted in `http_requests_total` when it closes, and is left out of the request duration. A refused stream request is timed like any other.
+- `live_connections` includes a client that vanished without closing its connection until a write to it fails.
+- The live delay starts when the API receives the database's change notice, not at the commit. It is recorded for each view written to a stream, but not for the refresh after the listening connection reconnects, so watch `live_listener_connected` with it.
+- `live_listener_connected` can stay `1` after a connection dies silently, until the operating system notices. A short reconnect can fall between two reads.
+- The lock wait includes the round trip to the database.
+- `notification_lag_seconds` covers sent messages only. It counts from the first time a message was due and includes the delays between retries, but not how late or slow the failed attempts were.
+- A pool wait is a wait for a connection to be released or opened. The two wait counters cover only requests that got a connection in the end, so watch `in_use` against the maximum as well.
+- The pool numbers leave out one extra connection, the one that listens for queue changes. Add it when you compare them with the database's connection limit.
+- `process_network_*` counts the traffic of the whole machine or container, not only this process.
+- `route` holds route patterns such as `/api/v1/queues/{queueId}`, never real ids or tokens. Requests that reach no route are `unmatched`, and unknown HTTP methods are `OTHER`. A known path with the wrong method gets the pattern of its group, such as `/api/v1/*`.
+
+To send the metrics on with Grafana Alloy, add this to the Alloy config that already has a `prometheus.remote_write "cloud"` component:
+
+```alloy
+prometheus.scrape "quezen" {
+	targets         = [{"__address__" = "127.0.0.1:9091", "job" = "quezen", "instance" = constants.hostname}]
+	forward_to      = [prometheus.remote_write.cloud.receiver]
+	scrape_interval = "60s"
+}
+```
+
 ## Migrations
 
 The API never runs migrations. Run them yourself before you start a release that needs them.

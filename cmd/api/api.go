@@ -21,6 +21,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/invitation"
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/meta"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -112,6 +113,7 @@ func (app *application) mount() {
 	r.Use(httpx.NoStore)
 	r.Use(httpx.ClientIP(app.cfg.App.TrustedProxies, app.cfg.App.ProxySecrets))
 	r.Use(httpx.RequestLogger(app.logger, apiBasePath+"/tickets/"))
+	r.Use(metrics.HTTP)
 	r.Use(httpx.Recoverer(app.logger))
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,

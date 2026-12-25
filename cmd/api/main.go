@@ -24,6 +24,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/live"
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/meta"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
@@ -93,6 +94,7 @@ func main() {
 		fmt.Println(message)
 		return
 	}
+	metrics.RegisterPool(pool.Stat)
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
 	if cfg.Redis.Enabled {
@@ -167,6 +169,10 @@ func main() {
 	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
 	app.account = account.NewHandler(account.NewService(store), authHandler.RequireUser, authHandler.ClearTokenCookies, logger)
 	app.mount()
+
+	if cfg.App.MetricsAddr != "" {
+		startMetrics(ctx, cfg.App.MetricsAddr, logger)
+	}
 
 	if err := app.run(ctx); err != nil {
 		logger.Errorw("server error", "error", err)

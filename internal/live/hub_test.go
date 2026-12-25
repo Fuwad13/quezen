@@ -7,14 +7,35 @@ import (
 	"time"
 )
 
-func receive(t *testing.T, s Subscription, within time.Duration) (int64, bool) {
+func receiveChange(t *testing.T, s Subscription, within time.Duration) (Change, bool) {
 	t.Helper()
 	select {
-	case v := <-s.C():
-		return v, true
+	case c := <-s.C():
+		return c, true
 	case <-time.After(within):
-		return 0, false
+		return Change{}, false
 	}
+}
+
+func receive(t *testing.T, s Subscription, within time.Duration) (int64, bool) {
+	t.Helper()
+	c, ok := receiveChange(t, s, within)
+	return c.Version, ok
+}
+
+func waitFlushed(t *testing.T, h *Hub, queueID int64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		h.mu.Lock()
+		flushed := h.topics[queueID].timer == nil
+		h.mu.Unlock()
+		if flushed {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the hub never signalled")
 }
 
 func TestHubCoalescesABurst(t *testing.T) {
@@ -156,6 +177,91 @@ func TestHubResyncAndPublishInOneWindow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHubKeepsTheEarliestChangeTime(t *testing.T) {
+	publish := func(version int64) func(*testing.T, *Hub) {
+		return func(_ *testing.T, h *Hub) { h.Publish(1, version) }
+	}
+	resync := func(_ *testing.T, h *Hub) { h.Resync() }
+	unread := func(t *testing.T, h *Hub) { waitFlushed(t, h, 1) }
+	tests := []struct {
+		name    string
+		before  []func(*testing.T, *Hub)
+		after   []func(*testing.T, *Hub)
+		version int64
+	}{
+		{"two publishes in one window", nil, []func(*testing.T, *Hub){publish(6)}, 6},
+		{"a publish after an unread one", nil, []func(*testing.T, *Hub){unread, publish(6)}, 6},
+		{"a resync in the same window", nil, []func(*testing.T, *Hub){resync}, 0},
+		{"a resync earlier in the window", []func(*testing.T, *Hub){resync}, nil, 5},
+		{"a resync after an unread publish", nil, []func(*testing.T, *Hub){unread, resync}, 0},
+		{"a publish after an unread resync", []func(*testing.T, *Hub){resync, unread}, nil, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewHub(t.Context())
+			h.coalesce = 100 * time.Millisecond
+			s := h.Subscribe(1)
+			defer s.Close()
+			for _, step := range tt.before {
+				step(t, h)
+			}
+			time.Sleep(20 * time.Millisecond)
+			earliest := time.Now()
+			h.Publish(1, 5)
+			latest := time.Now()
+			time.Sleep(20 * time.Millisecond)
+			for _, step := range tt.after {
+				step(t, h)
+			}
+			waitFlushed(t, h, 1)
+			c, ok := receiveChange(t, s, time.Second)
+			if !ok || c.Version != tt.version {
+				t.Fatalf("change = %+v, %v; want version %d", c, ok, tt.version)
+			}
+			if c.At.Before(earliest) || c.At.After(latest) {
+				t.Fatalf("change time is %v after the first publish, want its own time", c.At.Sub(earliest))
+			}
+		})
+	}
+}
+
+func TestHubTimesTheNextChangeAfresh(t *testing.T) {
+	h := NewHub(t.Context())
+	s := h.Subscribe(1)
+	defer s.Close()
+	for version := int64(5); version <= 6; version++ {
+		earliest := time.Now()
+		h.Publish(1, version)
+		latest := time.Now()
+		c, ok := receiveChange(t, s, time.Second)
+		if !ok || c.Version != version {
+			t.Fatalf("change = %+v, %v; want version %d", c, ok, version)
+		}
+		if c.At.Before(earliest) || c.At.After(latest) {
+			t.Fatalf("version %d is timed %v after its publish, want its own time", version, c.At.Sub(earliest))
+		}
+	}
+}
+
+func TestHubResyncHasNoChangeTime(t *testing.T) {
+	h := NewHub(t.Context())
+	s := h.Subscribe(1)
+	defer s.Close()
+	resync := func() {
+		t.Helper()
+		h.Resync()
+		if c, ok := receiveChange(t, s, time.Second); !ok || c.Version != 0 || !c.At.IsZero() {
+			t.Fatalf("change after a resync = %+v, %v; want version 0 and no time", c, ok)
+		}
+	}
+	resync()
+	h.Publish(1, 5)
+	if c, ok := receiveChange(t, s, time.Second); !ok || c.Version != 5 || c.At.IsZero() {
+		t.Fatalf("change = %+v, %v; want version 5 with a time", c, ok)
+	}
+	resync()
 }
 
 func TestHubDoneFollowsItsContext(t *testing.T) {

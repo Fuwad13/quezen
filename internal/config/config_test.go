@@ -62,6 +62,14 @@ func TestValidate(t *testing.T) {
 		{"zero retention days", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 0 }, "DELETED_QUEUE_RETENTION_DAYS"},
 		{"too many retention days", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 3651 }, "DELETED_QUEUE_RETENTION_DAYS"},
 		{"longest retention", func(c *Config) { c.Cleanup.DeletedQueueRetentionDays = 3650 }, ""},
+		{"private metrics address", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "127.0.0.1:9091" }, ""},
+		{"metrics address without host part", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "9091" }, "METRICS_ADDR"},
+		{"metrics address without port number", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "127.0.0.1:" }, "METRICS_ADDR"},
+		{"metrics address same as api", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", ":8080" }, "METRICS_ADDR"},
+		{"metrics address on api port", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "127.0.0.1:8080" }, "METRICS_ADDR"},
+		{"metrics port written with a leading zero", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", ":08080" }, "METRICS_ADDR"},
+		{"api port written with a leading zero", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":08080", "127.0.0.1:8080" }, "METRICS_ADDR"},
+		{"metrics address beside a named api port", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":http", "127.0.0.1:9091" }, ""},
 		{"bad trusted proxy", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.1"} }, "TRUSTED_PROXIES"},
 	}
 
@@ -120,6 +128,20 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if len(cfg.JWT.PrivateKey) != ed25519.PrivateKeySize || cfg.App.AppURL != "http://localhost:3000" {
 		t.Fatalf("Load() JWT = %+v, AppURL = %q", cfg.JWT, cfg.App.AppURL)
+	}
+}
+
+func TestLoadMetricsAddr(t *testing.T) {
+	setAuthEnv(t)
+	for _, want := range []string{"", "127.0.0.1:9091"} {
+		t.Setenv("METRICS_ADDR", want)
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("Load() error = %v", err)
+		}
+		if cfg.App.MetricsAddr != want {
+			t.Fatalf("MetricsAddr = %q, want %q", cfg.App.MetricsAddr, want)
+		}
 	}
 }
 
