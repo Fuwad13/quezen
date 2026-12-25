@@ -1,336 +1,231 @@
-# Quezen
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/quezen-lockup-dark.svg">
+    <img src=".github/assets/quezen-lockup-light.svg" alt="Quezen" width="220">
+  </picture>
+</p>
 
-Quezen is a queue management API. Owners create queues and share a public link; joiners use it to take a place in line and track their position and expected wait in real time.
+<p align="center">Queue management: share a link, and everyone sees their place in line.</p>
 
-This is the backend: a Go REST API with JWT auth, PostgreSQL and an optional Redis cache. It is in early development.
+<p align="center">
+  <a href="https://github.com/Fuwad13/quezen/actions/workflows/audit.yaml"><img src="https://github.com/Fuwad13/quezen/actions/workflows/audit.yaml/badge.svg?branch=main" alt="Audit workflow status"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Fuwad13/quezen" alt="Go version"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Fuwad13/quezen" alt="License"></a>
+</p>
 
-**Stack**
+<p align="center">
+  <a href="https://quezen-web.vercel.app">Live app</a> ·
+  <a href="https://quezen-web.vercel.app/api/v1/docs/index.html">API docs</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-- [chi](https://github.com/go-chi/chi) router and [go-chi/cors](https://github.com/go-chi/cors)
-- PostgreSQL 17 with [pgx](https://github.com/jackc/pgx) (pgxpool)
-- [sqlc](https://sqlc.dev) for queries, [Goose](https://github.com/pressly/goose) for migrations
-- Redis via [go-redis](https://github.com/redis/go-redis) (optional)
-- [Zap](https://github.com/uber-go/zap) logging
-- JWT ([golang-jwt](https://github.com/golang-jwt/jwt)) for API tokens
-- [validator](https://github.com/go-playground/validator) for request validation
-- [swag](https://github.com/swaggo/swag) for Swagger docs
-- [Air](https://github.com/air-verse/air) for live reload, Docker Compose for Postgres and Redis
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/line-dark.png">
+  <img src=".github/assets/line-light.png" alt="A host's live line in the web app, with the ticket at the counter and the people waiting">
+</picture>
+
+<p align="center"><sub>A host's view of the line. Sample data.</sub></p>
+
+## About
+
+Quezen replaces standing in line. A host creates a queue and shares its link or QR code. People join from their phone and see their place and expected wait, while the host calls them one by one.
+
+It is for places where people wait their turn, such as shops, clinics, offices and events.
+
+This repository is the backend: an open source REST API written in Go. The web app is a separate Next.js project that uses this API.
+
+## Features
+
+- **Join without an account.** Guests join with a name. People who sign in with Google see their tickets on any device.
+- **Live updates.** Places and expected waits update over server-sent events. The wait is based on how fast the queue has moved in the last hour.
+- **Running the line.** Call the next ticket or a chosen one, serve, skip, move back, remove, add walk-ins, and undo an action within 10 seconds.
+- **Counters.** Several people can serve one queue, each at their own counter.
+- **Teams.** Add managers and staff, with different permissions. They accept the invitation in the app.
+- **Web Push notifications.** Joiners hear when they are near the front and when they are called. Each queue can change the texts.
+- **History.** Daily summaries, details for each ticket and CSV export.
+- **Safe retries.** A retry with the same `Idempotency-Key` within 24 hours gets the first result instead of joining or calling twice.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Browser["Browser"] -->|"pages and /api"| Web["Web app (Next.js)"]
+    Web -->|"/api"| API["API (Go)"]
+    API -->|"queries"| DB[("PostgreSQL")]
+    DB -->|"queue changed"| API
+    API -->|"sign-in"| Google["Google"]
+    API -->|"notifications"| Push["Web Push services"]
+```
+
+Each change to a queue locks the queue, saves the change and records an event in one transaction. When it commits, PostgreSQL notifies the API, which sends the new state to everyone watching that queue.
 
 ## Quick start
 
-You need Go, Docker, and these tools on your `PATH`:
+You need [Go](https://go.dev/dl/) 1.27.3 or later, Docker, `make`, `openssl` and [goose](https://github.com/pressly/goose), which runs the migrations:
 
 ```sh
-go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-go install github.com/pressly/goose/v3/cmd/goose@latest
-go install github.com/swaggo/swag/cmd/swag@latest
-go install github.com/air-verse/air@latest   # only for `make dev`
+go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
 ```
 
-The Makefile needs a POSIX shell. On Windows, use Git Bash or WSL.
+On Windows, run everything in Git Bash or WSL. Then paste this:
 
 ```sh
-cp .env.example .env    # then set the Google client and the keys (see Configuration)
-make db-up              # start Postgres and Redis
-make migrate-up         # apply migrations
-make run                # start the API on :8080
+git clone https://github.com/Fuwad13/quezen.git
+cd quezen
+cp .env.example .env
+for key in JWT_PRIVATE_KEY SIGNIN_COOKIE_KEY TICKET_TOKEN_SECRET; do
+  sed -i.bak "s|^$key=.*|$key=\"$(openssl rand -base64 32)\"|" .env
+done
+rm .env.bak
+make db-up
+until docker compose exec -T postgres pg_isready -q -h localhost; do sleep 1; done
+make migrate-up
+make run
 ```
 
-Check that it is up:
+In a second terminal, check that it is ready:
 
 ```sh
-curl localhost:8080/api/v1/health
-# {"status":"ok"}
+curl localhost:8080/api/v1/ready
+# {"status":"ok","checks":{"postgres":"ok"}}
 ```
 
-Open the Swagger UI at <http://localhost:8080/api/v1/docs>. The spec is at `/api/v1/docs/doc.json`.
+The API docs are at <http://localhost:8080/api/v1/docs>.
 
-### Admins
+### Sign in
 
-Admin routes live under `/api/v1/admin` and need the `admin` platform role. To make someone an admin, have them sign in once, then run `make admin-grant email=<email>` (or `bin/api admin grant <email>` on a server). `admin-revoke` takes the role away. Both use the same configuration as the API, and admin actions are recorded in the `admin_action` table.
+Creating a queue needs a signed-in user, and Google is the only sign-in. To sign in without the web app:
 
-### Errors
+1. Create a Google OAuth client of type "Web application" with the redirect URI `http://localhost:8080/api/v1/auth/google/callback`.
+2. In `.env`, set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, set `GOOGLE_REDIRECT_URL` to that URI and `APP_URL` to `http://localhost:8080`, then restart the API.
+3. Open <http://localhost:8080/api/v1/auth/google/start?return_to=/api/v1/docs/index.html> in Chrome or Firefox. After sign-in you land in the API docs, and "Try it out" uses your account.
 
-Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem, sent as `application/problem+json`:
+To make yourself an admin, sign in once, then run `make admin-grant email=you@example.com`.
+
+## Usage
+
+Create a queue with `POST /queues` in the API docs and copy the `slug` from the answer. Anyone can now join it, with no account:
+
+```sh
+SLUG=uwKi9msddaSx
+curl "localhost:8080/api/v1/public/queues/$SLUG/tickets" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 3f0c6a52-8a2e-4b0e-9c1d-2f6b7a9e4d10' \
+  -d '{"display_name": "Mina"}'
+```
+
+The answer, shortened, when one person is already waiting:
 
 ```json
 {
-  "type": "about:blank",
-  "title": "Sign in again",
-  "status": 401,
-  "code": "refresh_invalid",
-  "request_id": "host/abc123-000024"
+  "token": "1wDMu3dgJOZZTGp9KKFx8x",
+  "ticket": {
+    "number": 2,
+    "state": "waiting",
+    "position": 2,
+    "people_ahead": 1,
+    "ewt": { "status": "estimate", "minutes": 5 }
+  }
 }
 ```
 
-Clients branch on `code`, never on `title`. Validation errors (`422 validation_failed`) add `errors`, a list of `{pointer, code, message}` such as `{"pointer": "/name", "code": "too_short"}`. Other codes that any route can return are `rate_limited` (429, with `Retry-After`), `timeout` (503) and `internal_error` (500).
+`ewt` is the expected wait. The `token` is the joiner's private key to the ticket. Use it to follow the ticket live:
 
-Routes that change a queue need an `Idempotency-Key` header: a UUID the client makes per user action and reuses on retries. A retry replays the first answer; the same key with a different request answers `422 idempotency_key_reused`. A queue command that cannot get the queue's lock within 2 seconds answers `503 queue_busy` with `Retry-After: 1`, and is safe to retry with the same key.
-
-Joining a queue also needs an `Idempotency-Key`. A retry with the same key and body answers `200` with the same ticket as it is now, so a joiner who lost the first answer gets their token back.
-
-### Endpoints
-
-Every route, with its parameters, permissions, responses and error codes, is in the Swagger UI at `/api/v1/docs`. The same spec is committed as [docs/swagger.json](docs/swagger.json), generated from the handler annotations with `make gen-docs`.
-
-### Make targets
-
-| Target                                                | What it does                                                                             |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `make run`                                            | Run the API                                                                              |
-| `make dev`                                            | Run with live reload (Air), regenerating Swagger docs on each rebuild                    |
-| `make build`                                          | Build `bin/api`, which refuses to start on a database missing its migrations             |
-| `make test`                                           | Run tests with the race detector; set `TEST_DATABASE_URL` to also run the database tests |
-| `make admin-grant email=x` / `admin-revoke email=x`   | Make an account an admin, or stop it being one                                           |
-| `make tidy`                                           | `go mod tidy`                                                                            |
-| `make gen-sql`                                        | Generate Go code from SQL with sqlc                                                      |
-| `make gen-docs`                                       | Generate Swagger docs with swag                                                          |
-| `make db-up` / `make db-down`                         | Start / stop Postgres and Redis                                                          |
-| `make migrate-up` / `migrate-down` / `migrate-status` | Run Goose against the database in `.env`, or in another file with `ENV_FILE=x`           |
-| `make migrate-create name=x`                          | Create a new SQL migration                                                               |
-
-The database tests create a temporary database for each test from `TEST_DATABASE_URL`, an admin connection such as `postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable`, and drop it afterwards. They never use `DATABASE_URL`. Without the variable they are skipped locally; CI sets it and fails if it is missing.
-
-## Project structure
-
-```
-cmd/api/                       entry point: config, wiring, routes, server
-internal/
-  admin/                       admin routes: accounts, closing any queue, limits, granting the admin role
-  auth/                        JWT issuing and validation, the signed-in user
-  cleanup/                     hourly job that deletes data past its keeping time
-  config/                      typed config loaded and validated from the environment
-  db/
-    postgresql/
-      postgres.go              connection pool setup
-      store.go                 Store: the interface services use to run queries, transactions and snapshots
-      tx.go                    WithTx and WithSnapshot: run sqlc queries in one transaction
-      migrations/              Goose SQL migrations
-      queries/                 SQL queries that sqlc compiles
-      sqlc/                    generated query code (do not edit)
-    cache/                     cache interface, Redis client, no-op fallback
-  db/postgresql/pgtest/        test helper: a fresh migrated database per test
-  health/                      liveness and readiness routes
-  httpx/                       middleware, JSON responses, request decoding and validation errors
-  member/                      queue members: list, change role, remove, leave
-  notify/                      notifications: the planner adds jobs inside queue commands; the worker sends them by Web Push; `messages.en.json` holds the default texts
-  queue/                       queues: create, list, settings, pause, close, reopen, delete
-  queuecmd/                    shared queue command transaction: idempotency, queue lock, events, errors
-  live/                        live updates: queue change listener, broadcaster, server-sent event writer
-  ticket/                      tickets: public queue page, guest and signed-in join, ticket view and leave, my tickets, ticket token, wait estimate
-  ratelimiter/                 rate limiter interface and in-memory fixed window
-deploy/                        server deploy script and its access, systemd service, Caddy site
-docs/                          generated Swagger docs (do not edit)
+```sh
+curl -N "localhost:8080/api/v1/tickets/1wDMu3dgJOZZTGp9KKFx8x/stream"
 ```
 
-Each feature package follows the same layout:
-
-- `dto.go`: request and response types and the mapping from database rows.
-- `errors.go`: sentinel errors the service returns.
-- `service.go`: business logic. It takes a `postgresql.Store`, never the connection pool. The generated `repo.Querier` is the repository layer, so there is no other one. A feature whose rules live in SQL, such as locking a queue, tests against a real database with `pgtest.New(t)`. A feature with logic worth testing with a fake declares its own narrower store, as `internal/auth/store.go` does.
-- `handler.go`: HTTP handlers with swag annotations, a `handleError` that maps errors to status codes, and a `Routes(r chi.Router)` method that registers the feature's paths.
-
-## Adding a feature
-
-Follow these steps for a new feature, say `projects`.
-
-1. **Migration.** Create a migration and write the schema:
-
-   ```sh
-   make migrate-create name=create_projects
-   ```
-
-   Edit the new file in `internal/db/postgresql/migrations/` with `-- +goose Up` and `-- +goose Down` sections.
-
-2. **Apply it.**
-
-   ```sh
-   make migrate-up
-   ```
-
-3. **Queries.** Add `internal/db/postgresql/queries/projects.sql`. Each query has a name and a kind, for example:
-
-   ```sql
-   -- name: GetUserByID :one
-   SELECT id, email, display_name FROM app_user WHERE id = $1;
-   ```
-
-4. **Generate code.**
-
-   ```sh
-   make gen-sql
-   ```
-
-   This writes the methods and row types to `internal/db/postgresql/sqlc/` (package `repo`).
-
-5. **Service.** In `internal/projects/service.go`, take a `postgresql.Store` in the constructor; `cmd/api/main.go` passes the shared one. Use `store.Queries()` for a single read, `store.InTx` for writes that span several queries, `store.InSnapshot` for several reads that must agree, and `queuecmd.Run` for commands that change a queue. See `internal/member/service.go`.
-
-6. **Errors and tests.** Translate database errors into your package's errors, for example `pgx.ErrNoRows` into `ErrProjectNotFound`, and wrap anything else with `fmt.Errorf("...: %w", err)`. Test rules that live in SQL against a real database, as in `internal/member/member_test.go`, and other logic with a fake of a narrow store, as in `internal/auth/auth_test.go` and `fakes_test.go`.
-
-7. **Handler.** In `handler.go`, decode and validate input with `httpx.ReadAndValidate`, call the service, and write the result with `httpx.Write`. Send every service error through `handleError`, which maps known errors to status codes and writes them with `httpx.WriteProblem` (see Errors below), and logs unknown ones with the request ID. Add swag annotations above each handler, including an `@Failure` line for every status it can return with its `code` values as the description (see `internal/auth/handler.go`). Give response types a schema name with `//@name`, and mark nullable fields with `extensions:"x-nullable"`. Use `auth.PrincipalFromContext` to get the signed-in user.
-
-8. **Routes.** Give the handler a `Routes(r chi.Router)` method that registers its paths:
-
-   ```go
-   func (h *Handler) Routes(r chi.Router) {
-       r.Route("/projects", func(r chi.Router) {
-           r.Get("/", h.listProjects)
-       })
-   }
-   ```
-
-   Feature paths live in each feature's `Routes`. `cmd/api/main.go` builds the service and handler and passes the handler to `newApplication`; `mount()` in `cmd/api/api.go` only mounts them, inside the request-timeout group. Put routes that need a signed-in user in a group behind the auth handler's `RequireUser`:
-
-   ```go
-   r.Group(func(r chi.Router) {
-       r.Use(app.auth.RequireUser)
-       app.projects.Routes(r)
-   })
-   ```
-
-9. **Docs.**
-
-   ```sh
-   make gen-docs
-   ```
-
-Commit the generated files in `internal/db/postgresql/sqlc/` and `docs/` with your change. Never edit them by hand; change the SQL or the annotations and regenerate. CI regenerates `docs/` and fails if it differs from what is committed.
+Every route, with its permissions and error codes, is in the [API docs](https://quezen-web.vercel.app/api/v1/docs/index.html). The same spec is in [docs/swagger.json](docs/swagger.json).
 
 ## Configuration
 
-The API reads environment variables and loads `.env` if it exists. Variables already set in the environment take precedence over `.env`. The server exits with an error message at startup if a value is invalid.
+The API reads environment variables, and `.env` if it exists. Variables already set in the environment win. If a value is invalid, the API exits at startup and says which one.
 
-| Variable                              | Default                                            | Required              | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------------------------------------- | -------------------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ENV`                                 | `dev`                                              | no                    | `dev` or `prod`. Selects the Zap development (readable) or production (JSON) logger.                                                                                                                                                                                                                                                                                                                                                                             |
-| `ADDR`                                | `:8080`                                            | no                    | Address the server listens on.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `API_VERSION`                         | `1.0.0`                                            | no                    | Version shown in Swagger.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `EXTERNAL_URL`                        | `localhost:8080`                                   | no                    | Host shown in Swagger.                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `APP_URL`                             | `http://localhost:3000`                            | no                    | Main origin of the web app. Google sign-in runs here, and cookie requests that change data must come from it or from `APP_EXTRA_ORIGINS`.                                                                                                                                                                                                                                                                                                                        |
-| `APP_EXTRA_ORIGINS`                   | –                                                  | no                    | Comma-separated other web-app origins, such as a staging alias or preview deployments. Each is exact, such as `https://quezen-web-git-main-team.vercel.app`, or has one `*` in its first label below a domain you own, such as `https://*.preview.quezen.app`. The server refuses a `*` directly under a public suffix such as `vercel.app`, where anyone can register a matching name. They sign in through a handoff from `APP_URL` (see Hosting the web app). |
-| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000`                            | no                    | Comma-separated list of allowed origins.                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `TRUSTED_PROXIES`                     | –                                                  | no                    | Comma-separated CIDRs of proxies trusted to set `X-Forwarded-For`. Empty means the client IP is the connection's remote address.                                                                                                                                                                                                                                                                                                                                 |
-| `PROXY_SECRETS`                       | –                                                  | no                    | Comma-separated secrets, at least 32 characters each. A request whose `X-Proxy-Secret` header matches one has its client IP read from the leftmost `X-Forwarded-For` entry. List two during rotation. Generate with `openssl rand -base64 32`.                                                                                                                                                                                                                   |
-| `SHUTDOWN_TIMEOUT`                    | `10s`                                              | no                    | On `SIGINT`/`SIGTERM`, request contexts are cancelled and the server waits this long for in-flight requests to finish.                                                                                                                                                                                                                                                                                                                                           |
-| `GOOSE_DRIVER`                        | –                                                  | for the goose CLI     | Always `postgres`. Read by the goose CLI only.                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `DATABASE_URL`                        | –                                                  | **yes**               | PostgreSQL connection URL. Used by the API, and passed to the goose CLI as `GOOSE_DBSTRING` by the Makefile.                                                                                                                                                                                                                                                                                                                                                     |
-| `GOOSE_MIGRATION_DIR`                 | –                                                  | for the goose CLI     | Migration folder. Read by the goose CLI only.                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `DB_MAX_CONNS`                        | `25`                                               | no                    | Maximum pool connections.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `DB_MIN_CONNS`                        | `5`                                                | no                    | Minimum idle pool connections. Must not exceed `DB_MAX_CONNS`.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `GOOGLE_CLIENT_ID`                    | –                                                  | **yes**               | OAuth client ID of a Google "Web application" client.                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `GOOGLE_CLIENT_SECRET`                | –                                                  | **yes**               | Its client secret.                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `GOOGLE_REDIRECT_URL`                 | –                                                  | **yes**               | Absolute callback URL on `APP_URL`, `{APP_URL}/api/v1/auth/google/callback`, registered in the Google client as an authorized redirect URI. Other origins don't need their own.                                                                                                                                                                                                                                                                                  |
-| `JWT_AUDIENCE`                        | `quezen`                                           | no                    | Access token audience (`aud`).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `JWT_ISSUER`                          | `quezen`                                           | no                    | Access token issuer (`iss`).                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `JWT_KEY_ID`                          | –                                                  | **yes**               | Key ID sent in the access token's `kid` header.                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `JWT_PRIVATE_KEY`                     | –                                                  | **yes**               | Ed25519 signing key, base64: a 32-byte seed (`openssl rand -base64 32`) or PKCS#8 DER (`openssl genpkey -algorithm ed25519 -outform DER \| base64 -w0`).                                                                                                                                                                                                                                                                                                         |
-| `SIGNIN_COOKIE_KEY`                   | –                                                  | **yes**               | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts the short-lived sign-in cookie and derives refresh tokens.                                                                                                                                                                                                                                                                                                                                         |
-| `TICKET_TOKEN_SECRET`                 | –                                                  | **yes**               | 32 random bytes, base64 (`openssl rand -base64 32`). Derives each ticket's private link token from the queue and the join's `Idempotency-Key`. Existing links keep working after a change, but a retry of a join made before the change fails.                                                                                                                                                                                                                   |
-| `VAPID_PUBLIC_KEY`                    | –                                                  | no                    | Web Push public key: an uncompressed P-256 point (65 bytes), base64url. Set the three `VAPID_*` variables together, or leave all three empty to run without Web Push. `GET /meta` hands this key to the web app. See below for generating a pair.                                                                                                                                                                                                                |
-| `VAPID_PRIVATE_KEY`                   | –                                                  | with the public key   | Web Push private key: the 32-byte P-256 scalar, base64url, matching `VAPID_PUBLIC_KEY`. Never sent to clients or logged.                                                                                                                                                                                                                                                                                                                                         |
-| `VAPID_SUBJECT`                       | –                                                  | with the public key   | Contact for push services: a `mailto:` address or an `https` URL.                                                                                                                                                                                                                                                                                                                                                                                                |
-| `DELETED_QUEUE_RETENTION_DAYS`        | `7`                                                | no                    | Days (1 to 3650) a deleted queue's links answer `410` before the cleanup job removes the queue and all its data for good.                                                                                                                                                                                                                                                                                                                                        |
-| `RATELIMITER_ENABLED`                 | `true`                                             | no                    | Enable the per-IP rate limiter.                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                                              | no                    | Requests allowed per IP in each window.                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `RATELIMITER_TIMEFRAME`               | `1m`                                               | no                    | Window length, as a Go duration.                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `REDIS_ENABLED`                       | `false`                                            | no                    | Connect to Redis. If it is unreachable at startup, the API exits; if a ping fails later, `/api/v1/ready` returns `503`.                                                                                                                                                                                                                                                                                                                                          |
-| `REDIS_DSN`                           | `redis://default:pass@localhost:6379/0?protocol=3` | when Redis is enabled | Redis URL. The default matches `docker-compose.yml`.                                                                                                                                                                                                                                                                                                                                                                                                             |
+**Required**
 
-Generate a VAPID key pair with `npx web-push generate-vapid-keys`, which prints both keys in the expected format, or with openssl:
+| Variable               | Description                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL URL. It must allow `LISTEN`, so use a direct or session-mode connection.     |
+| `GOOGLE_CLIENT_ID`     | ID of a Google OAuth client of type "Web application".                                  |
+| `GOOGLE_CLIENT_SECRET` | Secret of that client.                                                                  |
+| `GOOGLE_REDIRECT_URL`  | `{APP_URL}/api/v1/auth/google/callback`, also registered in the Google client.          |
+| `JWT_KEY_ID`           | Name of the signing key, sent in each access token.                                     |
+| `JWT_PRIVATE_KEY`      | Ed25519 key that signs access tokens, base64: a 32-byte seed or PKCS#8 DER.             |
+| `SIGNIN_COOKIE_KEY`    | 32 random bytes, base64. Encrypts the sign-in cookie and derives refresh tokens.        |
+| `TICKET_TOKEN_SECRET`  | 32 random bytes, base64. Derives ticket links. Links made before a change keep working. |
 
-```sh
-openssl ecparam -name prime256v1 -genkey -noout -out vapid.pem
-openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 -w0 | tr '+/' '-_' | tr -d '='           # VAPID_PUBLIC_KEY
-openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 -w0 | tr '+/' '-_' | tr -d '='      # VAPID_PRIVATE_KEY
+**Optional**
+
+| Variable                              | Default                 | Description                                                                                 |
+| ------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------- |
+| `ENV`                                 | `dev`                   | `dev` for readable logs, `prod` for JSON logs.                                              |
+| `ADDR`                                | `:8080`                 | Address the API listens on.                                                                 |
+| `API_VERSION`                         | `1.0.0`                 | Version shown in the API docs.                                                              |
+| `EXTERNAL_URL`                        | `localhost:8080`        | Host shown in the API docs.                                                                 |
+| `APP_URL`                             | `http://localhost:3000` | Main origin of the web app. Cookie requests that change data must come from an app origin.  |
+| `APP_EXTRA_ORIGINS`                   | –                       | Other web app origins, comma-separated. List only origins you control.                      |
+| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000` | Origins allowed by CORS, comma-separated.                                                   |
+| `TRUSTED_PROXIES`                     | –                       | CIDRs allowed to set `X-Forwarded-For`, comma-separated.                                    |
+| `PROXY_SECRETS`                       | –                       | Secrets the web app sends to pass on the client's IP, comma-separated, 32+ characters each. |
+| `SHUTDOWN_TIMEOUT`                    | `10s`                   | How long to wait for open requests on shutdown.                                             |
+| `DB_MAX_CONNS`                        | `25`                    | Most connections in the pool.                                                               |
+| `DB_MIN_CONNS`                        | `5`                     | Fewest connections kept open.                                                               |
+| `JWT_AUDIENCE`                        | `quezen`                | Audience of access tokens.                                                                  |
+| `JWT_ISSUER`                          | `quezen`                | Issuer of access tokens.                                                                    |
+| `VAPID_PUBLIC_KEY`                    | –                       | Web Push public key. Set all three `VAPID_*` variables, or none to run without Web Push.    |
+| `VAPID_PRIVATE_KEY`                   | –                       | Web Push private key.                                                                       |
+| `VAPID_SUBJECT`                       | –                       | `mailto:` address or `https` URL that push services can contact.                            |
+| `DELETED_QUEUE_RETENTION_DAYS`        | `7`                     | Days before a deleted queue's data is removed for good, 1 to 3650.                          |
+| `RATELIMITER_ENABLED`                 | `true`                  | Limit requests per client IP. Each API instance counts on its own.                          |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                   | Requests allowed in each window.                                                            |
+| `RATELIMITER_TIMEFRAME`               | `1m`                    | Length of the window.                                                                       |
+| `REDIS_ENABLED`                       | `false`                 | Connect to Redis at startup and check it in `/ready`. Nothing is stored in it yet.          |
+| `REDIS_DSN`                           | matches Docker Compose  | Redis URL.                                                                                  |
+
+The goose command also reads `GOOSE_DRIVER` and `GOOSE_MIGRATION_DIR` from `.env`. Keep the values from `.env.example`.
+
+[HOSTING.md](HOSTING.md) covers production: Web Push keys, client IPs behind a proxy, several web app origins and migrations.
+
+## Project structure
+
+```text
+cmd/api/                  startup, wiring and the router
+internal/<feature>/       one package per feature, such as queue, ticket and history
+internal/live/            live updates
+internal/notify/          notifications and the Web Push worker
+internal/queuecmd/        the transaction that every queue change runs in
+internal/httpx/           middleware, requests and responses
+internal/config/          settings from the environment
+internal/db/postgresql/   migrations, SQL queries and generated query code
+docs/                     generated Swagger spec
 ```
 
-With the three `VAPID_*` variables set, the API also runs the notification worker in the same process. It sends due notification jobs as encrypted Web Push messages signed with this key, retries a temporary failure after 10 s, 40 s and 160 s, deletes a subscription the push service reports gone (404 or 410), and records each ticket's last delivery result. It only connects to push endpoints on public IP addresses, and it stops with the server on shutdown.
+## Development and contributing
 
-The API also runs a cleanup job in the same process, at startup and then every hour. It deletes stored `Idempotency-Key` answers after 24 hours, sessions with their refresh tokens once they expire, push subscriptions 7 days after their ticket ended, and deleted queues with all their data after `DELETED_QUEUE_RETENTION_DAYS`. Tickets of a queue that still exists are never removed. Several instances can run it at the same time.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains the code layout, the make targets and how to add a feature.
 
-The rate limiter keeps its counts in memory, so each instance limits on its own. `/api/v1/health` and `/api/v1/ready` are not rate limited. It reads the client IP from `X-Forwarded-For` only when the connection comes from a proxy listed in `TRUSTED_PROXIES`; otherwise it uses the connection's remote address.
-
-The web app proxies `/api/*` to this API through Next.js rewrites, so in that setup every request comes from the Next.js server, and with `TRUSTED_PROXIES` empty all users share one rate-limit bucket. Next.js forwards the `X-Forwarded-For` header it receives without adding the client's address, so a client can set it to anything. List the Next.js server in `TRUSTED_PROXIES` only when a proxy in front of Next.js, such as a load balancer or CDN, appends the real client IP to `X-Forwarded-For`. When the proxy's addresses aren't fixed, as on Vercel, use `PROXY_SECRETS` instead.
-
-## Hosting the web app
-
-The web app proxies `/api/*` to this API and calls it from server code, so the API sees the web app's servers rather than browsers. Three settings make that work on a host such as Vercel.
-
-**Client IP.** Set `PROXY_SECRETS`. The web app sends, from server code only (never from the browser):
-
-- `X-Proxy-Secret`: one of the secrets.
-- `X-Forwarded-For`: the browser's IP, as the only entry. The app must set this header, replacing any value the browser sent, not append to it. The API reads the leftmost entry, so hops added after the app, such as Vercel's own proxy, don't matter.
-
-A request without a matching secret falls back to `TRUSTED_PROXIES`, then to the connection's address. The API removes `X-Proxy-Secret` before handlers see it. To rotate, list the new and old secrets, move the app to the new one, then drop the old one.
-
-**Caching.** Every response carries `Cache-Control: no-store`, so a shared cache never stores one user's data or a response that sets cookies. A route that should be cacheable sets its own `Cache-Control`.
-
-**Several origins.** Google accepts only registered redirect URIs, so Google sign-in always runs on `APP_URL`. Another origin listed in `APP_EXTRA_ORIGINS`, such as a preview deployment, signs in through a handoff:
-
-1. The preview's `/api/v1/auth/google/start` sets a random `__Secure-qa_handoff` cookie on the preview and redirects to the same route on `APP_URL`, carrying a sealed request with the preview's origin and a hash of that cookie.
-2. Google sign-in runs on `APP_URL`. Its callback sets no cookies there and redirects to the preview's `/api/v1/auth/handoff` with a sealed code that is valid for one minute.
-3. `/api/v1/auth/handoff` checks that the code was issued for this origin and that the browser holds the matching `__Secure-qa_handoff` cookie, then starts the session and sets the token cookies on the preview.
-
-A leaked code is useless without the browser that started sign-in.
-
-Every origin in `APP_EXTRA_ORIGINS` receives signed-in users' cookies, so list only origins you control. A `*` is safe only below a domain you own: on Vercel, give previews a custom preview domain, or list exact aliases. A pattern such as `https://quezen-web-*.vercel.app` would also match a project anyone could create, which could then take over accounts, so the server refuses it. The API tells origins apart by `X-Forwarded-Host`, else `Host`, so the proxy in front of it must forward the browser's host in `X-Forwarded-Host`. Requests whose host isn't listed are treated as `APP_URL`.
-
-## Migrations
-
-Migrations are plain SQL files in `internal/db/postgresql/migrations/`.
-
-**In development**, use the goose CLI through the Makefile. It reads `GOOSE_DRIVER`, `GOOSE_MIGRATION_DIR` and `DATABASE_URL` from `.env` and passes `DATABASE_URL` to goose as `GOOSE_DBSTRING`:
+Install the tools at the versions CI uses:
 
 ```sh
-make migrate-create name=add_projects
-make migrate-up
-make migrate-status
-make migrate-down       # roll back the last migration
+go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+go install github.com/swaggo/swag/cmd/swag@v1.16.6
+go install honnef.co/go/tools/cmd/staticcheck@latest
 ```
 
-**In production**, run them from your own machine; neither the API nor the deploy runs them. Put the production `DATABASE_URL` and the two `GOOSE_*` settings in `.env.production`, which git ignores, and name the file. Percent-encode special characters in the password.
+Run the checks before you open a pull request:
 
 ```sh
-make migrate-status ENV_FILE=.env.production
-make migrate-up ENV_FILE=.env.production
+export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable'
+go mod verify
+go build ./...
+go vet ./...
+staticcheck ./...
+make gen-sql gen-docs && git diff --exit-code
+make test
 ```
 
-Never put the production URL in `.env`: `make dev` would then run the cleanup job and send notifications against production.
-
-Migrate before merging the code that needs it. The running release works on the new schema until the deploy replaces it, and rolling back a release does not roll back the schema, so every migration must also work with the release before it: add a column in one release, and drop the old one in a later release.
-
-A binary from `make build` carries the version of its newest migration. At startup it compares that with the database and exits if the database is behind. `make run` and `make dev` skip the check.
-
-## Deployment
-
-The production API runs as a systemd service on one server behind Caddy, with an external Postgres. After a merge to `main` passes the audit job, the `deploy` job builds a static binary and sends it to the server over SSH. It skips the deploy if `main` already has a newer commit.
-
-On the server, `quezen-deploy` unpacks the release, points `/opt/quezen/current` at it, restarts the service and waits for `/api/v1/ready`. If the release does not become ready, it goes back to the previous one and fails the job. To go back by hand, run `sudo quezen-deploy <commit>` with one of the last three commits, which stay in `/opt/quezen/releases`.
-
-GitHub's SSH key can only run that script: it cannot open a shell, copy files or forward ports. Anyone holding it can still release a binary that runs as the `quezen` user, so treat it as a production secret.
-
-The files are in `deploy/`, and are installed by hand so that a release cannot change them:
-
-| File                      | Where it goes                                                                                  |
-| ------------------------- | ---------------------------------------------------------------------------------------------- |
-| `quezen-deploy`           | `/usr/local/sbin/quezen-deploy`, mode 755                                                      |
-| `quezen-deploy.sudoers`   | `/etc/sudoers.d/quezen-deploy`, mode 440. Lets the `quezen-deploy` user run the script as root |
-| `authorized_keys.example` | `~quezen-deploy/.ssh/authorized_keys`, owned by root, with the public key filled in            |
-| `quezen.service`          | `/etc/systemd/system/quezen.service`                                                           |
-| `Caddyfile.example`       | Added to `/etc/caddy/Caddyfile`                                                                |
-
-The server also needs two system users, `quezen` to run the API and `quezen-deploy` to receive releases, the folder `/opt/quezen/releases`, and the API's configuration in `/etc/quezen/quezen.env`, readable only by root. Make new keys for production. Set `ENV=prod`, `ADDR=127.0.0.1:8081` and a `DB_MAX_CONNS` below the database's connection limit. `DATABASE_URL` must be a direct or session-mode connection, such as port 5432 on Supabase: a transaction pooler breaks `LISTEN/NOTIFY` and with it the live updates.
-
-The `deploy` job reads these from the GitHub repository:
-
-| Name                 | Kind     | Value                                                                      |
-| -------------------- | -------- | -------------------------------------------------------------------------- |
-| `DEPLOY_SSH_KEY`     | secret   | Private key for the `quezen-deploy` user                                   |
-| `DEPLOY_KNOWN_HOSTS` | secret   | The server's address, a space, and its `/etc/ssh/ssh_host_ed25519_key.pub` |
-| `DEPLOY_HOST`        | variable | The server's address, as it appears in `DEPLOY_KNOWN_HOSTS`                |
-| `PUBLIC_URL`         | variable | The API's public address, such as `https://quezen-api.fuwad.com`           |
-
-The Caddy site passes on the `X-Forwarded-*` headers it receives, which the web app needs. That is safe only while `TRUSTED_PROXIES` is empty: the API then ignores `X-Forwarded-For` on requests without a secret from `PROXY_SECRETS`. `X-Forwarded-Host` can only select an origin already in `APP_URL` or `APP_EXTRA_ORIGINS`.
+The race detector in `make test` needs a C compiler. Each database test creates its own database and drops it afterwards.
 
 ## License
 

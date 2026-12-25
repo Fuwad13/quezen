@@ -1,6 +1,6 @@
 # Quezen backend
 
-Go REST API for Quezen, a queue management app. The web frontend is the separate repo `Fuwad13/quezen-web` (Next.js, hosted separately and forwarding `/api` to this server), which generates its API types from this repo's Swagger spec. README.md covers setup, configuration and the step-by-step guide for adding a feature.
+Go REST API for Quezen, a queue management app. The web frontend is the separate repo `Fuwad13/quezen-web` (Next.js, hosted separately and forwarding `/api` to this server), which generates its API types from this repo's Swagger spec. README.md covers setup, usage and configuration, CONTRIBUTING.md has the make targets and the step-by-step guide for adding a feature, and HOSTING.md covers production.
 
 `Fuwad13/quezen-plan` holds the product plan: requirements (`docs/01-requirements-srs.md`), system design, data model and a draft OpenAPI contract. Build features from it, but treat it as a blueprint, not a strict spec. Known, intended differences:
 
@@ -93,7 +93,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 
 - Branch from `main` as `feat/<name>`, `fix/<name>`, `docs/<name>`, `refactor/<name>` or `test/<name>`. One feature per PR.
 - Commit messages are Conventional Commits in the imperative, lower case: `feat(queue): create and list queues`, `fix(auth): ...`, `docs: ...`. Types in use: `feat`, `fix`, `refactor`, `docs`, `test`, `ci`, `chore`.
-- Before opening a PR: `go vet ./...`, `staticcheck ./...`, `make test` with `TEST_DATABASE_URL`, `make gen-sql` and `make gen-docs` with no further changes, and the README updated for new config or make targets. Routes are documented only in the Swagger spec, never listed in the README.
+- Before opening a PR: `go vet ./...`, `staticcheck ./...`, `make test` with `TEST_DATABASE_URL`, `make gen-sql` and `make gen-docs` with no further changes, and the README updated for new config and CONTRIBUTING.md for new make targets. Routes are documented only in the Swagger spec, never listed in the README.
 - The PR description says what changed and why, what was checked, and what is left out or differs from the plan. Open it and wait for CI; merge only when asked.
 - When a merged change affects the API, leave instructions for the quezen-web agent (new routes, error codes, required headers) and remind it to run `npm run gen:api`.
 - The developer's own API usually runs on :8080. Run any live check of a built binary on another port such as :8081, and stop only the processes you started.
