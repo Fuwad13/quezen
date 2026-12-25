@@ -34,10 +34,10 @@ This repository is the backend: an open source REST API written in Go. The web a
 - **Live updates.** Places and expected waits update over server-sent events. The wait is based on how fast the queue has moved in the last hour.
 - **Running the line.** Call the next ticket or a chosen one, serve, skip, move back, remove, add walk-ins, and undo an action within 10 seconds.
 - **Counters.** Several people can serve one queue, each at their own counter.
-- **Teams.** Invite people by email as managers or staff, with different permissions.
+- **Teams.** Add managers and staff, with different permissions. They accept the invitation in the app.
 - **Web Push notifications.** Joiners hear when they are near the front and when they are called. Each queue can change the texts.
 - **History.** Daily summaries, details for each ticket and CSV export.
-- **Safe retries.** Repeating a request with the same `Idempotency-Key` never joins or calls twice.
+- **Safe retries.** A retry with the same `Idempotency-Key` within 24 hours gets the first result instead of joining or calling twice.
 
 ## How it works
 
