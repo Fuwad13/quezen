@@ -253,17 +253,22 @@ func (c *Config) Validate() error {
 }
 
 func validateMetricsAddr(addr, apiAddr string) error {
-	_, port, err := net.SplitHostPort(addr)
-	if err == nil {
-		_, err = strconv.ParseUint(port, 10, 16)
-	}
+	port, err := portNumber(addr)
 	if err != nil {
 		return fmt.Errorf("must be host:port, such as 127.0.0.1:9091, got %q", addr)
 	}
-	if _, apiPort, err := net.SplitHostPort(apiAddr); err == nil && apiPort == port {
+	if apiPort, err := portNumber(apiAddr); err == nil && apiPort == port {
 		return errors.New("must use a different port from ADDR")
 	}
 	return nil
+}
+
+func portNumber(addr string) (uint64, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseUint(port, 10, 16)
 }
 
 func validateOrigin(raw string) error {

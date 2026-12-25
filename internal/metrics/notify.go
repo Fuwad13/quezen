@@ -12,7 +12,7 @@ var (
 
 	notificationLag = promauto.With(registry).NewHistogramVec(prometheus.HistogramOpts{
 		Name:    "notification_lag_seconds",
-		Help:    "Time from when a message was due to when it was sent.",
+		Help:    "Time from when a message was first due to when it was sent, retry delays included.",
 		Buckets: []float64{0.5, 1, 2.5, 5, 10, 30, 60, 300},
 	}, []string{"channel"})
 )

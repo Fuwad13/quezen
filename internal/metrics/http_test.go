@@ -1,6 +1,8 @@
 package metrics_test
 
 import (
+	"context"
+	"errors"
 	"io"
 	"math/rand/v2"
 	"net/http"
@@ -149,6 +151,74 @@ func TestHTTPCountsPanicsAs500(t *testing.T) {
 	_, after := scrape(t)
 
 	assertIncrease(t, before, after, `http_requests_total{method="GET",route="/panic",status="500"}`, 1)
+}
+
+func TestHTTPCountsDepartedClientsAs499(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(metrics.HTTP)
+	started := make(chan struct{}, 1)
+	answerAfterClientLeft := func(status int) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			started <- struct{}{}
+			<-r.Context().Done()
+			w.WriteHeader(status)
+		}
+	}
+	r.Get("/left/500", answerAfterClientLeft(http.StatusInternalServerError))
+	r.Get("/left/200", answerAfterClientLeft(http.StatusOK))
+	r.Get("/connected/500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	r.With(httpx.Timeout(20*time.Millisecond)).Get("/timeout", func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+
+	counted := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		r.ServeHTTP(w, req)
+		counted <- struct{}{}
+	}))
+	defer srv.Close()
+
+	for _, tt := range []struct {
+		path   string
+		leaves bool
+		want   string
+	}{
+		{"/left/500", true, "499"},
+		{"/left/200", true, "200"},
+		{"/connected/500", false, "500"},
+		{"/timeout", false, "503"},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+tt.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, before := scrape(t)
+			if tt.leaves {
+				go func() {
+					<-started
+					cancel()
+				}()
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err == nil {
+				_ = resp.Body.Close()
+			}
+			if left := errors.Is(err, context.Canceled); left != tt.leaves {
+				t.Fatalf("request error = %v, want the client to leave: %v", err, tt.leaves)
+			}
+			<-counted
+			_, after := scrape(t)
+
+			for _, status := range []string{"200", "499", "500", "503"} {
+				want := 0.0
+				if status == tt.want {
+					want = 1
+				}
+				assertIncrease(t, before, after, `http_requests_total{method="GET",route="`+tt.path+`",status="`+status+`"}`, want)
+			}
+		})
+	}
 }
 
 func TestHTTPKeepsResponseController(t *testing.T) {

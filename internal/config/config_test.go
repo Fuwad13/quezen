@@ -67,6 +67,9 @@ func TestValidate(t *testing.T) {
 		{"metrics address without port number", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "127.0.0.1:" }, "METRICS_ADDR"},
 		{"metrics address same as api", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", ":8080" }, "METRICS_ADDR"},
 		{"metrics address on api port", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", "127.0.0.1:8080" }, "METRICS_ADDR"},
+		{"metrics port written with a leading zero", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":8080", ":08080" }, "METRICS_ADDR"},
+		{"api port written with a leading zero", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":08080", "127.0.0.1:8080" }, "METRICS_ADDR"},
+		{"metrics address beside a named api port", func(c *Config) { c.App.Addr, c.App.MetricsAddr = ":http", "127.0.0.1:9091" }, ""},
 		{"bad trusted proxy", func(c *Config) { c.App.TrustedProxies = []string{"10.0.0.1"} }, "TRUSTED_PROXIES"},
 	}
 

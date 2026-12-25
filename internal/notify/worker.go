@@ -176,7 +176,7 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow, c
 	}
 	sctx, cancel := context.WithTimeout(ctx, w.sendTimeout)
 	res, err := ch.Send(sctx, Delivery{TicketID: j.TicketID, TicketRef: ticketRef(t.TokenHash), Trigger: j.Trigger, Message: msg})
-	lag := time.Duration(j.LateSeconds*float64(time.Second)) + time.Since(claimedAt)
+	lag := servedDelays(j.Attempts) + time.Duration(j.LateSeconds*float64(time.Second)) + time.Since(claimedAt)
 	cancel()
 	if errors.Is(err, ErrNoTarget) {
 		return w.stale(ctx, q, j)
@@ -187,6 +187,18 @@ func (w *Worker) process(ctx context.Context, j repo.ClaimNotificationJobsRow, c
 	}
 	w.logger.Infow("notification attempt", "job_id", j.ID, "ticket_id", j.TicketID, "trigger", j.Trigger, "channel", j.Channel, "outcome", res.Outcome, "error_code", res.ErrorCode, "provider_status", res.ProviderStatus)
 	return w.record(ctx, j, res, lag)
+}
+
+func retryDelay(attempts int32) time.Duration {
+	return retryDelays[min(int(attempts), len(retryDelays)-1)]
+}
+
+func servedDelays(attempts int32) time.Duration {
+	var total time.Duration
+	for i := range attempts {
+		total += retryDelay(i)
+	}
+	return total
 }
 
 func current(trigger string, p jobParams, t repo.GetSendTargetRow) bool {
@@ -249,7 +261,7 @@ func (w *Worker) record(ctx context.Context, j repo.ClaimNotificationJobsRow, re
 		return nil
 	}
 	if res.Outcome == OutcomeTransient && attempt < j.MaxAttempts {
-		delay := retryDelays[min(int(attempt)-1, len(retryDelays)-1)]
+		delay := retryDelay(j.Attempts)
 		err := w.store.InTx(ctx, func(q repo.Querier) error {
 			n, err := q.RetryNotificationJob(ctx, repo.RetryNotificationJobParams{DelaySeconds: int32(delay / time.Second), ErrorCode: code, ID: j.ID, LeaseUntil: j.LeaseUntil})
 			if err != nil {

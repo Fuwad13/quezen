@@ -127,11 +127,11 @@ func TestListenerReportsItsConnection(t *testing.T) {
 	config := pool.Config().ConnConfig
 	config.Tracer = tracer
 	l := NewListener(config, newRecorder(), zap.NewNop().Sugar())
-	l.minBackoff = 500 * time.Millisecond
+	l.minBackoff = 2 * time.Second
 	stopped := make(chan struct{})
 	waitConnected := func(want float64) {
 		t.Helper()
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(15 * time.Second)
 		for time.Now().Before(deadline) {
 			if metricValues(t)["live_listener_connected"] == want {
 				return

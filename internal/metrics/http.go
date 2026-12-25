@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+const statusClientLeft = 499
 
 var (
 	httpRequests = promauto.With(registry).NewCounterVec(prometheus.CounterOpts{
@@ -34,6 +38,9 @@ func HTTP(next http.Handler) http.Handler {
 			status := ww.Status()
 			if status == 0 {
 				status = http.StatusOK
+			}
+			if status == http.StatusInternalServerError && errors.Is(r.Context().Err(), context.Canceled) {
+				status = statusClientLeft
 			}
 			method, route := methodLabel(r.Method), routeLabel(r, status)
 			httpRequests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()

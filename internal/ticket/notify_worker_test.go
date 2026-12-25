@@ -871,4 +871,21 @@ func TestWorkerMeasuresLag(t *testing.T) {
 			t.Errorf("counted %+v for a message that was not sent", got)
 		}
 	}
+
+	const firstDelay = 10 * time.Second
+	before, sum = webPushAttempts(t), webPushLagSum(t)
+	start = time.Now()
+	e.dueSince(ids[2], overdue)
+	e.runWorker(w)
+	elapsed = time.Since(start)
+	if got := webPushAttempts(t).since(before); got.sent != 1 || got.lags != 1 {
+		t.Fatalf("counted %+v for a message sent at the second attempt, want one with its lag", got)
+	}
+	lag = webPushLagSum(t) - sum
+	if least := (firstDelay + overdue + sendTime).Seconds(); lag < least {
+		t.Errorf("lag after a retry = %vs, want at least %vs", lag, least)
+	}
+	if most := (firstDelay + overdue + elapsed - storeDelay).Seconds(); lag > most {
+		t.Errorf("lag after a retry = %vs, want at most %vs", lag, most)
+	}
 }
