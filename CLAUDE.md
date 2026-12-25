@@ -18,6 +18,7 @@ internal/<feature>/      one package per feature: auth, queue, ...
 internal/httpx/          middleware, JSON and problem responses, request decoding, allowed origins
 internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
+internal/metrics/        Prometheus registry and the functions that record metrics
 internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
 docs/                    generated Swagger spec
 ```
@@ -73,6 +74,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 - Service errors that reach the client carry their status and `code` (see `queuecmd.Error` and the auth errors). The handler maps them to an `httpx.Problem`, logs unknown errors with the request ID, and answers 503 `timeout` when the request deadline passed, else 500 `internal_error`.
 - Validate input with `validate` struct tags where they fit and by hand where they don't (trimmed names, time zones, merge patches). Report field errors as `httpx.FieldError` with a JSON pointer (`/name`) and a code from the `FieldError.Code` enum.
 - New configuration goes in `internal/config` with validation, in `.env.example` with a one-line comment if it isn't obvious, and in the README's configuration table.
+- Metric labels hold route patterns or fixed values only, never ids, tokens, names or IP addresses. Other packages call functions in `internal/metrics` and never import the Prometheus client. A new query that locks a queue row with `FOR UPDATE` goes into `lockQueries`, which a test enforces.
 
 ## Database
 

@@ -66,8 +66,8 @@ func newPoolCollector(stat func() *pgxpool.Stat) poolCollector {
 		stat:           stat,
 		connections:    prometheus.NewDesc("db_pool_connections", "Open database connections.", []string{"state"}, nil),
 		maxConnections: prometheus.NewDesc("db_pool_max_connections", "Most database connections the pool may open.", nil, nil),
-		waits:          prometheus.NewDesc("db_pool_waits_total", "Acquires that waited for a connection to be released or opened.", nil, nil),
-		waitSeconds:    prometheus.NewDesc("db_pool_wait_seconds_total", "Time acquires spent waiting for a connection to be released or opened.", nil, nil),
+		waits:          prometheus.NewDesc("db_pool_waits_total", "Acquires that got a connection after waiting for one to be released or opened.", nil, nil),
+		waitSeconds:    prometheus.NewDesc("db_pool_wait_seconds_total", "Time spent waiting for a connection to be released or opened, by acquires that got one.", nil, nil),
 	}
 }
 

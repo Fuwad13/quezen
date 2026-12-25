@@ -186,7 +186,7 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 
 The goose command also reads `GOOSE_DRIVER` and `GOOSE_MIGRATION_DIR` from `.env`. Keep the values from `.env.example`.
 
-[HOSTING.md](HOSTING.md) covers production: Web Push keys, client IPs behind a proxy, several web app origins and migrations.
+[HOSTING.md](HOSTING.md) covers production: Web Push keys, client IPs behind a proxy, several web app origins, metrics and migrations.
 
 ## Project structure
 
@@ -197,6 +197,7 @@ internal/live/            live updates
 internal/notify/          notifications and the Web Push worker
 internal/queuecmd/        the transaction that every queue change runs in
 internal/httpx/           middleware, requests and responses
+internal/metrics/         Prometheus metrics
 internal/config/          settings from the environment
 internal/db/postgresql/   migrations, SQL queries and generated query code
 docs/                     generated Swagger spec
