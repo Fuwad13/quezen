@@ -201,7 +201,6 @@ internal/metrics/         Prometheus metrics
 internal/config/          settings from the environment
 internal/db/postgresql/   migrations, SQL queries and generated query code
 docs/                     generated Swagger spec
-docs/superpowers/         design notes and plans, written by hand
 ```
 
 ## Development and contributing
