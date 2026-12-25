@@ -11,7 +11,7 @@ See production problems before users report them, and check the speed targets in
 - Prometheus metrics that Grafana Alloy, on the same server, reads every 60 seconds.
 - Nothing new is reachable from the internet.
 - Off by default: deploying the code changes nothing until `METRICS_ADDR` is set.
-- At most about 1,500 data series from one API process.
+- An estimated 1,500 data series or fewer from one API process in normal use. The number of routes, methods and statuses bounds the HTTP metrics.
 
 ## Not included
 
@@ -54,9 +54,10 @@ A normal `/metrics` route was ruled out: the reverse proxy forwards every path o
 The standard Go and process metrics are included.
 
 - Live streams are counted in `http_requests_total` but left out of the duration, because they stay open for minutes.
+- A request that ends as 500 after its client left is counted with status `499`, so departed clients don't look like server errors. Only the metric changes, not the answer or the log.
 - `live_fanout_latency_seconds` runs from the database's change notice to the view written to a screen. The product plan measures from the commit, which the API can't see exactly. It includes the 50 ms window that groups bursts.
 - `queue_lock_wait_seconds` times the queries that lock a queue row, so it includes the round trip to the database.
-- `notification_lag_seconds` runs from when a message was due to when it was sent, for sent messages only.
+- `notification_lag_seconds` runs from when a message was first due to when it was sent, for sent messages only. It includes the delays between retries, but not how late or slow the failed attempts were.
 
 ## Left to the builder
 
