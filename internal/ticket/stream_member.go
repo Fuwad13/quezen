@@ -11,6 +11,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/auth"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/live"
+	"github.com/Fuwad13/quezen/internal/metrics"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
@@ -148,6 +149,7 @@ func (h *StreamHandler) dashboardStream(w http.ResponseWriter, r *http.Request) 
 		}
 		return live.Frame{Version: v.Version, View: v}, nil
 	}
+	defer metrics.StreamOpened("dashboard")()
 	h.streamer.ServeUntil(w, r, sub, h.b.Done(), h.session(r), live.Frame{Version: view.Version, View: view}, reload, encodeDashboard)
 }
 
@@ -188,6 +190,7 @@ func (h *StreamHandler) myTicketStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cancel()
+	defer metrics.StreamOpened("my_ticket")()
 	h.serveJoiner(w, r, sub, t, view, h.session(r), func(ctx context.Context) (joinerTicket, error) {
 		return h.svc.MyTicket(ctx, p.User.ID, ref)
 	})

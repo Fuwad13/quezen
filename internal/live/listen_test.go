@@ -3,11 +3,13 @@ package live
 import (
 	"context"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
 )
@@ -96,6 +98,68 @@ func TestListenerPublishesNotifications(t *testing.T) {
 	rec.waitFor(t, func() bool { return len(rec.pubs) == 2 })
 	if rec.pubs[1] != (published{7, 13}) {
 		t.Fatalf("published after reconnect = %v, want {7 13}", rec.pubs[1])
+	}
+}
+
+type listenTracer struct {
+	mu        sync.Mutex
+	connected []float64
+	values    func() map[string]float64
+}
+
+func (l *listenTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
+	return ctx
+}
+
+func (l *listenTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
+	if data.CommandTag.String() != "LISTEN" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.connected = append(l.connected, l.values()["live_listener_connected"])
+}
+
+func TestListenerReportsItsConnection(t *testing.T) {
+	pool := pgtest.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	tracer := &listenTracer{values: func() map[string]float64 { return metricValues(t) }}
+	config := pool.Config().ConnConfig
+	config.Tracer = tracer
+	l := NewListener(config, newRecorder(), zap.NewNop().Sugar())
+	l.minBackoff = 500 * time.Millisecond
+	stopped := make(chan struct{})
+	waitConnected := func(want float64) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if metricValues(t)["live_listener_connected"] == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("live_listener_connected never became %v", want)
+	}
+
+	if v, ok := metricValues(t)["live_listener_connected"]; !ok || v != 0 {
+		t.Fatalf("live_listener_connected = %v, %v before the listener runs; want 0", v, ok)
+	}
+	go func() { l.Run(ctx); close(stopped) }()
+	t.Cleanup(func() { cancel(); <-stopped })
+	waitConnected(1)
+
+	tag, err := pool.Exec(ctx, "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query = 'LISTEN queue_changed'")
+	if err != nil || tag.RowsAffected() != 1 {
+		t.Fatalf("ended %d connections, %v; want 1", tag.RowsAffected(), err)
+	}
+	waitConnected(0)
+	waitConnected(1)
+
+	cancel()
+	<-stopped
+	waitConnected(0)
+	if !slices.Equal(tracer.connected, []float64{0, 0}) {
+		t.Fatalf("live_listener_connected as LISTEN finished = %v, want 0 both times", tracer.connected)
 	}
 }
 
