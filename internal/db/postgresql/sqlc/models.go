@@ -170,6 +170,7 @@ type Queue struct {
 	NumberDigits       int16             `json:"number_digits"`
 	PublicNames        string            `json:"public_names"`
 	PhoneCountry       pgtype.Text       `json:"phone_country"`
+	TvView             string            `json:"tv_view"`
 }
 
 type QueueEvent struct {

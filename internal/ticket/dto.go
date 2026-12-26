@@ -55,6 +55,7 @@ type publicQueue struct {
 	EWT             ewt                     `json:"ewt"`
 	Channels        channels                `json:"channels"`
 	PhoneVisibility string                  `json:"phone_visibility" enums:"masked,full"`
+	TVView          string                  `json:"tv_view" enums:"counters,list"`
 } //@name PublicQueue
 
 type joinerTicketInfo struct {

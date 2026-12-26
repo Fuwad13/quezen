@@ -50,12 +50,18 @@ type PublicServing struct {
 	Name   *string `json:"name,omitempty" example:"Rahim"`
 } //@name PublicCounterServing
 
+type PublicCalled struct {
+	Number int32   `json:"number" minimum:"1" example:"45"`
+	Name   *string `json:"name,omitempty" example:"Nusrat"`
+} //@name PublicCounterCalled
+
 type PublicCounter struct {
-	Position int32           `json:"position" minimum:"1" maximum:"5"`
-	Name     string          `json:"name" example:"Counter 1"`
-	State    string          `json:"state" enums:"open,closed"`
-	Serving  []PublicServing `json:"serving"`
-	Called   []int32         `json:"called"`
+	Position      int32           `json:"position" minimum:"1" maximum:"5"`
+	Name          string          `json:"name" example:"Counter 1"`
+	State         string          `json:"state" enums:"open,closed"`
+	Serving       []PublicServing `json:"serving"`
+	Called        []int32         `json:"called"`
+	CalledTickets []PublicCalled  `json:"called_tickets"`
 } //@name PublicCounter
 
 type Place struct {

@@ -1602,6 +1602,10 @@ definitions:
         items:
           type: integer
         type: array
+      called_tickets:
+        items:
+          $ref: '#/definitions/PublicCounterCalled'
+        type: array
       name:
         example: Counter 1
         type: string
@@ -1620,10 +1624,23 @@ definitions:
         type: string
     required:
     - called
+    - called_tickets
     - name
     - position
     - serving
     - state
+    type: object
+  PublicCounterCalled:
+    properties:
+      name:
+        example: Nusrat
+        type: string
+      number:
+        example: 45
+        minimum: 1
+        type: integer
+    required:
+    - number
     type: object
   PublicCounterServing:
     properties:
@@ -1687,6 +1704,11 @@ definitions:
         type: string
       state:
         $ref: '#/definitions/QueueState'
+      tv_view:
+        enum:
+        - counters
+        - list
+        type: string
       version:
         minimum: 1
         type: integer
@@ -1709,6 +1731,7 @@ definitions:
     - serving_numbers
     - slug
     - state
+    - tv_view
     - version
     - waiting_count
     type: object
@@ -1829,6 +1852,11 @@ definitions:
       time_zone:
         example: Asia/Dhaka
         type: string
+      tv_view:
+        enum:
+        - counters
+        - list
+        type: string
       version:
         minimum: 1
         type: integer
@@ -1852,6 +1880,7 @@ definitions:
     - slug
     - state
     - time_zone
+    - tv_view
     - version
     type: object
   QueueClose:
@@ -1912,6 +1941,12 @@ definitions:
       time_zone:
         example: Asia/Dhaka
         maxLength: 64
+        type: string
+      tv_view:
+        default: counters
+        enum:
+        - counters
+        - list
         type: string
     required:
     - name
@@ -2024,6 +2059,11 @@ definitions:
       time_zone:
         example: Asia/Dhaka
         maxLength: 64
+        type: string
+      tv_view:
+        enum:
+        - counters
+        - list
         type: string
     type: object
   Ready:
@@ -3780,9 +3820,10 @@ paths:
   /public/queues/{slug}:
     get:
       description: |-
-        What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers only, never anyone's name, phone, ref or token. `phone_visibility` is always `full`: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.
+        What a visitor sees at the queue's public link: name, state, whether it takes joins and why not, how many people are waiting and the expected wait for someone joining now. No sign-in. Shows counts and ticket numbers, and the first names of people called or being served only when the queue's `public_names` is `first_name`; never a full name, phone, ref or token. `phone_visibility` is always `full`: every member of the team (host, manager and staff) sees the full number of a joiner who gives one, so the join page can say so.
         `serving_number` is the number of the most recently called ticket still being called, null when there is none; a ticket leaves it when its service starts. `serving_numbers` holds the numbers of tickets being served, earliest start first, empty when none (at most one until counters arrive). `front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. `next_number` is the number the next ticket gets; someone else may take it first, so the join answer decides. Every number is an integer; show it with `number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
-        `counters` lists the queue's counters by position, with `name`, `state` (`open` or `closed`), `serving` (the ticket in service there, at most one, with `name`, the joiner's first name, only when the queue's `public_names` is `first_name`) and `called` (the numbers called to it, oldest call first). Never a phone, ref or token. `serving_number`, `serving_numbers` and `front_numbers` stay for clients that show one rail.
+        `counters` lists the queue's counters by position, with `name`, `state` (`open` or `closed`), `serving` (the ticket in service there, at most one, with `name`, the joiner's first name, only when the queue's `public_names` is `first_name`), `called_tickets` (the tickets called to it, oldest call first, each with its `number` and, under the same rule, `name`) and `called` (the same tickets as numbers only). Never a phone, ref or token. `serving_number`, `serving_numbers` and `front_numbers` stay for clients that show one rail.
+        `tv_view` is the view the host picked for the queue's public TV page: `counters` (a board of the counters) or `list` (one list). An open page gets a change through the stream.
         `blocked_reason` is `paused`, `closed` or `full` (the queue's cap or the instance's active-ticket limit, `limits.active_tickets_per_queue` in GET /meta), and null while `accepts_joins` is true. `ewt.status` is `estimate` with `minutes`, `next` when nobody is waiting, `paused` while paused, and `none` when closed. `channels.web_push` is true when the instance has Web Push set up and the queue has it on (the default), so the page can offer push notifications; `channels.sms` is false, as SMS is not offered yet.
       parameters:
       - description: The queue's public slug
@@ -4037,7 +4078,7 @@ paths:
         Creates a queue and makes the caller its host, in one transaction. The server picks the 12-character `slug` used in the join link. A user can host at most `limits.queues_per_host` queues (GET /meta; 10 unless an admin changed it) that are not deleted; one more answers 409 `host_queue_limit`.
         Omitted fields take their defaults: no description, no cap, `near_front_threshold` 3, `default_service_min` 5, `time_zone` UTC and `number_format` `{"prefix": "", "digits": 1}`; `"number_format": null` also takes the default. `show_full_phone` is deprecated and ignored: every member now sees full phone numbers, and `Queue.show_full_phone` is always `true`. It will be removed. `cap` is at most `limits.active_tickets_per_queue` (GET /meta; 500 unless an admin changed it), else 422 with `/cap` `out_of_range`. `time_zone` must be an IANA zone name such as `Asia/Dhaka`; the web app should send the browser's zone. An unknown zone answers 422 with the field error `{"pointer": "/time_zone", "code": "invalid_format"}`.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
-        `counter_count` (1 to 5, default 1) is how many service counters the queue has; they are created as "Counter 1" to "Counter N" in the same transaction. `public_names` (`none`, the default, or `first_name`) decides whether the public queue page and joiners see the first name of each ticket in service.
+        `counter_count` (1 to 5, default 1) is how many service counters the queue has; they are created as "Counter 1" to "Counter N" in the same transaction. `public_names` (`none`, the default, or `first_name`) decides whether the public queue page and joiners see the first name of each ticket called or in service. `tv_view` (`counters`, the default, or `list`) is the view the queue's public TV page shows: a board of the counters or one list.
         `phone_country` is the default country for phone numbers staff type in, as an ISO 3166-1 alpha-2 code such as `BD`, sent in any case and stored upper case; Kosovo's `XK` is accepted too. Left out or null means the host has not chosen, and clients fall back to `time_zone`; anything else, an empty string included, answers 422 with the field error `{"pointer": "/phone_country", "code": "invalid_format"}`. It is only a hint for clients: `POST /queues/{queueId}/tickets` still takes phones in E.164 form from any country.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Send a new `Idempotency-Key` UUID per user action and reuse it on retries: a retry within 24 hours replays the first answer, and the same key with a different request answers 422 `idempotency_key_reused`. After 24 hours the answer is gone, so don't retry with an old key.
       parameters:
@@ -4239,7 +4280,7 @@ paths:
         Field errors in the 422 `validation_failed` answer: an empty body gives `{"pointer": "", "code": "no_fields"}`, which belongs to the whole form; `null` for a field that cannot be cleared gives `not_allowed`; an unknown `time_zone` (it must be an IANA zone name such as `Asia/Dhaka`) gives `invalid_format`.
         `number_format` replaces the whole format, so send both `prefix` and `digits`; `null` gives `{"pointer": "/number_format", "code": "not_allowed"}` and an unknown field inside it gives `unknown_field`. Changing it does not renumber tickets: only how numbers are shown changes, in every view and in notifications sent after the change.
         `number_format` sets how ticket numbers are shown: `prefix` is 0 to 3 letters A to Z or digits, sent in any case and stored upper case, and `digits` (1 to 5) is the least number of digits, padded with zeros. With prefix `A` and 3 digits ticket 42 shows as `A042`; with no prefix it shows as `#42`. Numbers stay integers everywhere in the API; only their display changes. Field errors: `/number_format/prefix` gives `required`, `too_long` or `invalid_format`, and `/number_format/digits` gives `required` or `out_of_range`.
-        `counter_count` (1 to 5) also needs `counter.manage` (host or manager), else 403 `forbidden` with that `required_permission`. Raising it adds counters named "Counter N", skipping names in use. To add one counter or delete a chosen one, use POST /queues/{queueId}/counters and DELETE /queues/{queueId}/counters/{counterId}. Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 `counter_busy` and nothing changes, and members on removed counters are left on no counter. `public_names` is `none` or `first_name`, else `not_allowed`. A patch that only sets `counter_count` writes a `counters_changed` event with `{from, to}`; with other fields it writes `queue_updated` with `counter_count` in `fields`.
+        `counter_count` (1 to 5) also needs `counter.manage` (host or manager), else 403 `forbidden` with that `required_permission`. Raising it adds counters named "Counter N", skipping names in use. To add one counter or delete a chosen one, use POST /queues/{queueId}/counters and DELETE /queues/{queueId}/counters/{counterId}. Lowering it removes the counters with the highest positions; if any of them has a ticket called or in service it answers 409 `counter_busy` and nothing changes, and members on removed counters are left on no counter. `public_names` (whether the public queue page and joiners see the first name of each ticket called or in service) is `none` or `first_name`, else `not_allowed`. `tv_view` (the view the queue's public TV page shows) is `counters` or `list`, else `not_allowed`; an open TV page gets the change through GET /public/queues/{slug}/stream. A patch that only sets `counter_count` writes a `counters_changed` event with `{from, to}`; with other fields it writes `queue_updated` with `counter_count` in `fields`.
         `phone_country` is the default country for phone numbers staff type in, as an ISO 3166-1 alpha-2 code such as `BD`, sent in any case and stored upper case; Kosovo's `XK` is accepted too. `null` clears it, and clients then fall back to `time_zone`; anything else, an empty string included, answers 422 with the field error `{"pointer": "/phone_country", "code": "invalid_format"}`. It is only a hint for clients: `POST /queues/{queueId}/tickets` still takes phones in E.164 form from any country. Changing it does not touch saved numbers.
         Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`. Needs an `Idempotency-Key` as on create.
       parameters:
@@ -7665,7 +7706,7 @@ paths:
       description: |-
         The joiner's view of their ticket, opened with the private `token` from the join answer. No sign-in: the token is the credential, so keep it out of anything shared.
         `position` and `people_ahead` count waiting tickets in front: a waiting ticket at the front is position 1 with 0 ahead. A called or serving ticket has 0 ahead and no position; `state` is `serving` once staff start serving it, and `ewt.status` is then `none`. A finished ticket (served, no_show, left, removed, cancelled) has neither, and stays readable. `ewt.status` is `estimate` with `minutes`, `next` at the front, `paused` while the queue is paused, and `none` for called and finished tickets.
-        `queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. Other tickets show as numbers only, never a name, phone, ref or token. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
+        `queue.serving_number` is the number of the most recently called ticket still being called, null when there is none, `queue.serving_numbers` holds the numbers of tickets being served, earliest start first, and `queue.front_numbers` holds the numbers of the first 7 waiting tickets in queue order, empty when nobody waits. Both can include this ticket. These show other tickets as numbers only; `queue.counters` adds the first names of people called or being served when the queue's `public_names` is `first_name`. Another ticket's full name, phone, ref or token is never shown. `ticket.number` and these numbers are integers; show them with `queue.number_format`: `prefix` then the number padded with zeros to `digits`, or `#` and the padded number when `prefix` is empty (`A042`, `#42`).
         `queue.counters` is as on the public queue page. `ticket.counter` is the `position` and `name` of the counter the ticket was called to, null while waiting, after a move back, or when that counter was removed. With one counter, show it as "the counter".
         A token that is not 22 letters and digits, or that is unknown, answers 404 `not_found`. A deleted queue answers 410 `queue_deleted`.
       parameters:

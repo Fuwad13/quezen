@@ -294,7 +294,7 @@ func (q *Queries) ListUsersForAdmin(ctx context.Context, arg ListUsersForAdminPa
 
 const lockQueueWithPlatformPermission = `-- name: LockQueueWithPlatformPermission :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view
 FROM
     queue q
 WHERE
@@ -344,6 +344,7 @@ func (q *Queries) LockQueueWithPlatformPermission(ctx context.Context, arg LockQ
 		&i.NumberDigits,
 		&i.PublicNames,
 		&i.PhoneCountry,
+		&i.TvView,
 	)
 	return i, err
 }
