@@ -37,7 +37,8 @@ INSERT INTO
         public_names,
         version,
         created_by,
-        phone_country
+        phone_country,
+        tv_view
     )
 VALUES
     (
@@ -53,7 +54,8 @@ VALUES
         $10,
         1,
         $11,
-        $12
+        $12,
+        $13
     )
 RETURNING
     *;
@@ -159,6 +161,7 @@ SET
     number_digits = $9,
     public_names = $10,
     phone_country = $11,
+    tv_view = $12,
     version = version + 1,
     updated_at = now()
 WHERE

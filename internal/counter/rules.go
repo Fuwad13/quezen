@@ -154,24 +154,25 @@ func Public(ctx context.Context, q repo.Querier, queueID int64, publicNames stri
 	for _, c := range counters {
 		index[c.ID] = len(out)
 		places[c.ID] = Place{Position: c.Position, Name: c.Name}
-		out = append(out, PublicCounter{Position: c.Position, Name: c.Name, State: c.State, Serving: []PublicServing{}, Called: []int32{}})
+		out = append(out, PublicCounter{Position: c.Position, Name: c.Name, State: c.State, Serving: []PublicServing{}, Called: []int32{}, CalledTickets: []PublicCalled{}})
 	}
 	for _, t := range tickets {
 		i, ok := index[t.CounterID.Int64]
 		if !ok {
 			continue
 		}
-		if t.State != "serving" {
-			out[i].Called = append(out[i].Called, t.Number)
-			continue
-		}
-		s := PublicServing{Number: t.Number}
+		var name *string
 		if publicNames == "first_name" {
 			if first := FirstName(t.DisplayName); first != "" {
-				s.Name = &first
+				name = &first
 			}
 		}
-		out[i].Serving = append(out[i].Serving, s)
+		if t.State == "serving" {
+			out[i].Serving = append(out[i].Serving, PublicServing{Number: t.Number, Name: name})
+			continue
+		}
+		out[i].Called = append(out[i].Called, t.Number)
+		out[i].CalledTickets = append(out[i].CalledTickets, PublicCalled{Number: t.Number, Name: name})
 	}
 	return out, places, nil
 }

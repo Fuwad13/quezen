@@ -79,6 +79,7 @@ func (e *env) queue(cap int32) repo.Queue {
 		TimeZone:           "UTC",
 		NumberDigits:       1,
 		PublicNames:        "none",
+		TvView:             "counters",
 	}
 	if cap > 0 {
 		params.Cap = pgtype.Int4{Int32: cap, Valid: true}

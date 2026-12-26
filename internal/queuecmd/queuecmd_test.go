@@ -48,6 +48,7 @@ func newFixture(t *testing.T) fixture {
 		TimeZone:           "UTC",
 		NumberDigits:       1,
 		PublicNames:        "none",
+		TvView:             "counters",
 		CreatedBy:          &user,
 	})
 	if err != nil {

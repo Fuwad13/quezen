@@ -79,6 +79,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			NumberFormat:    ticketfmt.New(row.NumberPrefix, row.NumberDigits),
 			Channels:        chans,
 			PhoneVisibility: phoneFull,
+			TVView:          row.TvView,
 		}
 		if row.Description.Valid {
 			view.Description = &row.Description.String
