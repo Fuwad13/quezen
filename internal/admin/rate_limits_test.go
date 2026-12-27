@@ -57,7 +57,7 @@ func keys(out rateLimits) []string {
 	return got
 }
 
-var listedRateLimits = []string{"requests:ip", "requests:user", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user"}
+var listedRateLimits = []string{"requests:ip", "requests:user", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user", "sign_up:ip", "streams:ip", "streams:user"}
 
 func TestRateLimitsDefaults(t *testing.T) {
 	e := newEnv(t)
@@ -77,12 +77,15 @@ func TestRateLimitsDefaults(t *testing.T) {
 		if it.Limit != rule.Limit || it.DefaultLimit != rule.Limit || it.Mode != string(rule.Mode) || it.DefaultMode != string(rule.Mode) {
 			t.Errorf("%v = %+v, want %+v", id, it, rule)
 		}
-		if it.WindowSeconds == nil || *it.WindowSeconds != int(rule.Window/time.Second) || it.UpdatedAt != nil || it.UpdatedBy != nil {
+		if rule.Window == 0 && it.WindowSeconds != nil || rule.Window > 0 && (it.WindowSeconds == nil || *it.WindowSeconds != int(rule.Window/time.Second)) {
+			t.Errorf("%v window = %v, want %v", id, it.WindowSeconds, rule.Window)
+		}
+		if it.UpdatedAt != nil || it.UpdatedBy != nil {
 			t.Errorf("%v = %+v", id, it)
 		}
 	}
 	raw := e.do(http.MethodGet, "/rate-limits", e.admin, "", "").Body.String()
-	for _, want := range []string{`"updated_at":null`, `"updated_by":null`} {
+	for _, want := range []string{`"window_seconds":null`, `"updated_at":null`, `"updated_by":null`} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("body has no %s: %s", want, raw)
 		}
@@ -140,6 +143,38 @@ func TestUpdateRateLimits(t *testing.T) {
 	read := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip")
 	if read.Limit != 50 || read.Mode != "off" || read.UpdatedAt == nil || !read.UpdatedAt.Equal(*both.UpdatedAt) {
 		t.Fatalf("get = %+v", read)
+	}
+}
+
+func TestUpdateSignUpLimit(t *testing.T) {
+	e := newEnv(t)
+
+	got := item(t, e.patchRateLimits(`{"limits": [{"name": "sign_up", "scope": "ip", "limit": 9, "mode": "enforce"}]}`), "sign_up", "ip")
+
+	if got.Limit != 9 || got.DefaultLimit != 5 || got.Mode != "enforce" || got.DefaultMode != "report" || got.WindowSeconds == nil || *got.WindowSeconds != 3600 {
+		t.Errorf("sign-ups per ip = %+v", got)
+	}
+	want := ratelimiter.Rule{Limit: 9, Window: time.Hour, Mode: ratelimiter.Enforce}
+	if rule := e.settings.Current()[ratelimiter.ID{Name: ratelimiter.SignUp, Scope: ratelimiter.IP}]; rule != want {
+		t.Errorf("settings hold %+v, want %+v", rule, want)
+	}
+}
+
+func TestUpdateStreamLimits(t *testing.T) {
+	e := newEnv(t)
+
+	got := e.patchRateLimits(`{"limits": [{"name": "streams", "scope": "ip", "limit": 7}, {"name": "streams", "scope": "user", "mode": "enforce"}]}`)
+
+	perIP, perUser := item(t, got, "streams", "ip"), item(t, got, "streams", "user")
+	if perIP.Limit != 7 || perIP.DefaultLimit != 300 || perIP.Mode != "report" || perIP.WindowSeconds != nil {
+		t.Errorf("streams per ip = %+v", perIP)
+	}
+	if perUser.Limit != 20 || perUser.Mode != "enforce" || perUser.DefaultMode != "report" || perUser.WindowSeconds != nil {
+		t.Errorf("streams per user = %+v", perUser)
+	}
+	current := e.settings.Current()
+	if current[ratelimiter.ID{Name: ratelimiter.Streams, Scope: ratelimiter.IP}].Limit != 7 || current[ratelimiter.ID{Name: ratelimiter.Streams, Scope: ratelimiter.User}].Mode != ratelimiter.Enforce {
+		t.Errorf("settings were not read again: %v", current)
 	}
 }
 
@@ -246,7 +281,7 @@ func TestRateLimitsValidation(t *testing.T) {
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "mode": "loud"}]}`, "/limits/0/mode", "not_allowed"},
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "mode": ""}]}`, "/limits/0/mode", "not_allowed"},
 		{`{"limits": [{"name": "requests", "scope": "device", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
-		{`{"limits": [{"name": "sign_up", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
+		{`{"limits": [{"name": "sign_up", "scope": "user", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"name": "requests_protected", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"limit": 1}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [` + valid + `, ` + valid + `]}`, "/limits/1/name", "not_allowed"},
@@ -284,7 +319,7 @@ func TestResetRateLimits(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20}, {"name": "requests", "scope": "ip", "mode": "off"}]}`)
-	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('sign_up', 'ip', 3)`)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('sign_up', 'user', 3)`)
 	command := NewService(e.svc.store, e.svc.planner, zap.NewNop().Sugar())
 	if changed, err := command.ResetRateLimits(ctx); err != nil || !changed {
 		t.Fatalf("reset = %v, %v", changed, err)
@@ -308,13 +343,13 @@ func TestResetRateLimits(t *testing.T) {
 
 func TestUpdateRateLimitsLeavesUnknownRows(t *testing.T) {
 	e := newEnv(t)
-	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('sign_up', 'ip', 3)`)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('sign_up', 'user', 3)`)
 	got := e.patchRateLimits(`{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`)
 	if !slices.Equal(keys(got), listedRateLimits) {
 		t.Fatalf("items = %v", keys(got))
 	}
 	var kept bool
-	e.scan(`SELECT max_count = 3 AND updated_by IS NULL FROM rate_limit WHERE name = 'sign_up'`, &kept)
+	e.scan(`SELECT max_count = 3 AND updated_by IS NULL FROM rate_limit WHERE name = 'sign_up' AND scope = 'user'`, &kept)
 	if !kept {
 		t.Fatal("the unknown row changed")
 	}

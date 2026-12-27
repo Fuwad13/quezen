@@ -15,6 +15,9 @@ var (
 		{"join_queue", "user"},
 		{"join_total", "ip"},
 		{"join_total", "user"},
+		{"sign_up", "ip"},
+		{"streams", "ip"},
+		{"streams", "user"},
 	}, "blocked", "would_block")
 
 	rateLimitRedisErrors = promauto.With(registry).NewCounter(prometheus.CounterOpts{

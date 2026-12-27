@@ -92,12 +92,13 @@ type SignInResult struct {
 }
 
 type Service struct {
-	store      Store
-	google     *GoogleOIDC
-	signer     *Signer
-	sealer     *sealer
-	refreshKey []byte
-	now        func() time.Time
+	store       Store
+	google      *GoogleOIDC
+	signer      *Signer
+	sealer      *sealer
+	refreshKey  []byte
+	allowSignUp func(ctx context.Context, client string) bool
+	now         func() time.Time
 }
 
 func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey []byte) (*Service, error) {
@@ -110,6 +111,11 @@ func NewService(store Store, google *GoogleOIDC, signer *Signer, signInCookieKey
 		return nil, err
 	}
 	return &Service{store: store, google: google, signer: signer, sealer: s, refreshKey: refreshKey, now: time.Now}, nil
+}
+
+func (s *Service) WithSignUpLimit(allow func(ctx context.Context, client string) bool) *Service {
+	s.allowSignUp = allow
+	return s
 }
 
 func (s *Service) HandoffRequest(origin, binding, returnTo string) (string, error) {
@@ -147,7 +153,7 @@ func (s *Service) StartGoogle(returnTo, sealedHandoff string) (authURL, sealedFl
 	return s.google.authCodeURL(flow.State, flow.Nonce, flow.Verifier), sealed, nil
 }
 
-func (s *Service) CompleteGoogle(ctx context.Context, sealedFlow string, query url.Values, userAgent string) (SignInResult, error) {
+func (s *Service) CompleteGoogle(ctx context.Context, sealedFlow string, query url.Values, userAgent, client string) (SignInResult, error) {
 	var flow signInFlow
 	if sealedFlow == "" || s.sealer.open(signInCookie, sealedFlow, &flow) != nil || s.now().Unix() > flow.ExpiresAt {
 		return SignInResult{}, errInvalidState
@@ -176,14 +182,14 @@ func (s *Service) CompleteGoogle(ctx context.Context, sealedFlow string, query u
 	}
 
 	if flow.Handoff == nil {
-		res.Tokens, err = s.signIn(ctx, profile, userAgent)
+		res.Tokens, err = s.signIn(ctx, profile, userAgent, client)
 		return res, err
 	}
 
 	var user repo.AppUser
 	err = s.store.InTx(ctx, func(q Queries) error {
 		var err error
-		user, err = findOrCreateUser(ctx, q, profile)
+		user, err = s.findOrCreateUser(ctx, q, profile, client)
 		if err != nil {
 			return err
 		}
@@ -245,13 +251,13 @@ func bindingHash(binding string) []byte {
 	return sum[:]
 }
 
-func (s *Service) signIn(ctx context.Context, p googleProfile, userAgent string) (Tokens, error) {
+func (s *Service) signIn(ctx context.Context, p googleProfile, userAgent, client string) (Tokens, error) {
 	now := s.now()
 	refresh, hash := newRefreshToken()
 
 	var session repo.AuthSession
 	err := s.store.InTx(ctx, func(q Queries) error {
-		user, err := findOrCreateUser(ctx, q, p)
+		user, err := s.findOrCreateUser(ctx, q, p, client)
 		if err != nil {
 			return err
 		}
@@ -289,7 +295,7 @@ func startSession(ctx context.Context, q Queries, userID uuid.UUID, userAgent st
 	return session, nil
 }
 
-func findOrCreateUser(ctx context.Context, q Queries, p googleProfile) (repo.AppUser, error) {
+func (s *Service) findOrCreateUser(ctx context.Context, q Queries, p googleProfile, client string) (repo.AppUser, error) {
 	identity, err := q.GetIdentityByProviderSubject(ctx, repo.GetIdentityByProviderSubjectParams{
 		Provider:        providerGoogle,
 		ProviderSubject: p.Subject,
@@ -310,6 +316,9 @@ func findOrCreateUser(ctx context.Context, q Queries, p googleProfile) (repo.App
 
 	user, err := q.GetUserByEmail(ctx, p.Email)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if s.allowSignUp != nil && !s.allowSignUp(ctx, client) {
+			return repo.AppUser{}, errSignUpLimited
+		}
 		id, err := uuid.NewV7()
 		if err != nil {
 			return repo.AppUser{}, fmt.Errorf("new user id: %w", err)

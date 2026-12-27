@@ -19,15 +19,8 @@ func RateLimit(l *ratelimiter.Limiter, user UserFunc, protected func(*http.Reque
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			check := ratelimiter.Check{
-				ID:  ratelimiter.ID{Name: ratelimiter.Requests, Scope: ratelimiter.IP},
-				Key: ClientKey(r),
-			}
-			if user != nil {
-				if id, ok := user(r); ok {
-					check.ID.Scope, check.Key = ratelimiter.User, id.String()
-				}
-			}
+			scope, key := clientOf(r, user)
+			check := ratelimiter.Check{ID: ratelimiter.ID{Name: ratelimiter.Requests, Scope: scope}, Key: key}
 			if protected != nil && protected(r) {
 				check.ID.Name, check.Fixed = ratelimiter.RequestsProtected, &ratelimiter.ProtectedRule
 			}
@@ -39,6 +32,33 @@ func RateLimit(l *ratelimiter.Limiter, user UserFunc, protected func(*http.Reque
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func LimitStreams(l *ratelimiter.Limiter, user UserFunc) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		if l == nil {
+			return next
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			scope, key := clientOf(r, user)
+			release, d := l.HoldStream(r.Context(), scope, key)
+			defer release()
+			if !d.Allowed {
+				WriteRateLimited(w, r, d)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+func clientOf(r *http.Request, user UserFunc) (ratelimiter.Scope, string) {
+	if user != nil {
+		if id, ok := user(r); ok {
+			return ratelimiter.User, id.String()
+		}
+	}
+	return ratelimiter.IP, ClientKey(r)
 }
 
 func ClientKey(r *http.Request) string {

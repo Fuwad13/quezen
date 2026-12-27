@@ -28,10 +28,13 @@ var rateLimitOrder = []ratelimiter.ID{
 	{Name: ratelimiter.JoinQueue, Scope: ratelimiter.User},
 	{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP},
 	{Name: ratelimiter.JoinTotal, Scope: ratelimiter.User},
+	{Name: ratelimiter.SignUp, Scope: ratelimiter.IP},
+	{Name: ratelimiter.Streams, Scope: ratelimiter.IP},
+	{Name: ratelimiter.Streams, Scope: ratelimiter.User},
 }
 
 type rateLimit struct {
-	Name          string     `json:"name" enums:"requests,join_queue,join_total" example:"join_queue"`
+	Name          string     `json:"name" enums:"requests,join_queue,join_total,sign_up,streams" example:"join_queue"`
 	Scope         string     `json:"scope" enums:"ip,user" example:"ip"`
 	Limit         int        `json:"limit" minimum:"1" maximum:"1000000" example:"20"`
 	DefaultLimit  int        `json:"default_limit" minimum:"1" maximum:"1000000" example:"20"`
@@ -49,7 +52,7 @@ type rateLimits struct {
 } //@name AdminRateLimits
 
 type rateLimitChange struct {
-	Name  string              `json:"name" enums:"requests,join_queue,join_total" example:"join_queue"`
+	Name  string              `json:"name" enums:"requests,join_queue,join_total,sign_up,streams" example:"join_queue"`
 	Scope string              `json:"scope" enums:"ip,user" example:"ip"`
 	Limit queue.Field[int64]  `json:"limit,omitempty" swaggertype:"integer" minimum:"1" maximum:"1000000" extensions:"x-nullable" example:"20"`
 	Mode  queue.Field[string] `json:"mode,omitempty" swaggertype:"string" enums:"off,report,enforce" extensions:"x-nullable" example:"enforce"`
@@ -262,8 +265,8 @@ func checkRateLimits(req updateRateLimitsRequest) error {
 }
 
 // @Summary		Get the rate limits
-// @Description	Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address, an IPv6 address by its /64, and scope `user` per account. A request with a valid access token (cookie or Bearer) counts against `requests` scope `user` only, any other against scope `ip` only. A join by a signed-in user counts against both the `user` and the `ip` join limits. The admin, sign-in, token refresh and GET /me routes have a fixed limit of 300 per minute instead, counted per account or per IP the same way, which is not listed here. /health and /ready are not limited. A limit allows `limit` requests per `window_seconds`.
-// @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.
+// @Description	Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes), `join_queue` (joins to one queue), `join_total` (joins across all queues), `sign_up` (new accounts, scope `ip` only) and `streams` (live streams open at once). Scope `ip` counts per IP address, an IPv6 address by its /64, and scope `user` per account. A request with a valid access token (cookie or Bearer) counts against `requests` scope `user` only, any other against scope `ip` only, and `streams` counts the same way. A join by a signed-in user counts against both the `user` and the `ip` join limits. `sign_up` counts a sign-in only when it is about to create an account, so people who already have one never count. The admin, sign-in, token refresh and GET /me routes have a fixed limit of 300 per minute instead, counted per account or per IP the same way, which is not listed here. /health and /ready are not limited. A limit allows `limit` requests, joins or new accounts per `window_seconds`, except `streams`: it caps how many live streams are open at once, its `window_seconds` is null, and lowering it closes no open stream.
+// @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`, except `sign_up`: it creates no account and redirects the browser to the sign-in page with `error=rate_limited`.
 // @Description	`updated_at` and `updated_by` are null while a limit has its default values; `updated_by` is also null when that admin's account is gone. `enabled` is false when rate limiting is turned off for this instance, so no limit is applied. `store` says where this instance counts right now: `redis`, or `memory` when Redis is not configured or is failing.
 // @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			admin
@@ -287,8 +290,8 @@ func (h *Handler) getRateLimits(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Change the rate limits
-// @Description	Changes the limits listed in `limits`, each named by `name` and `scope`; limits left out stay as they are. Send `limit` (1 to 1000000), `mode` or both: an absent field is unchanged and null returns it to the default. The windows cannot be changed. Changing a limit's number starts its count again for everyone.
-// @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.
+// @Description	Changes the limits listed in `limits`, each named by `name` and `scope`; limits left out stay as they are. Send `limit` (1 to 1000000), `mode` or both: an absent field is unchanged and null returns it to the default. The windows cannot be changed. Changing a limit's number starts its count again for everyone, except for `streams`: streams already open still count, and lowering the limit closes none of them.
+// @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`, except `sign_up`: it creates no account and redirects the browser to the sign-in page with `error=rate_limited`.
 // @Description	Nothing is saved when any item is refused with 422 `validation_failed`: `/limits` `required` when the list is empty, missing or null, `/limits/{i}/name` `not_allowed` for a name and scope that are not a limit or are listed twice, `/limits/{i}/limit` `out_of_range`, `/limits/{i}/mode` `not_allowed`, `/limits/{i}` `no_fields` when an item has neither field. An unknown field is also 422 `validation_failed`, with `unknown_field` at `/{field}`. A `limit` that is not a whole number or does not fit in 64 bits is 400 `malformed_request`.
 // @Description	Answers with every limit after the change, as GET does. The instance that answers applies it at once, other instances within about 10 seconds. Sending the current values changes nothing, so the request is safe to repeat and needs no `Idempotency-Key`. It works when rate limiting is turned off for this instance.
 // @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.

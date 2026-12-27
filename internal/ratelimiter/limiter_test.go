@@ -22,13 +22,15 @@ import (
 var errStoreDown = errors.New("store is down")
 
 type fakeStore struct {
+	Store
 	mu    sync.Mutex
 	calls int
 	take  func(ctx context.Context, takes []Take) ([]Result, error)
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{take: NewMemoryStore().Take}
+	memory := NewMemoryStore()
+	return &fakeStore{Store: memory, take: memory.Take}
 }
 
 func (s *fakeStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
@@ -593,6 +595,24 @@ func TestJoinDefaults(t *testing.T) {
 	} {
 		if got := Defaults()[id]; got != want {
 			t.Errorf("%s per %s = %+v, want %+v", id.Name, id.Scope, got, want)
+		}
+	}
+}
+
+func TestSignUpDefaults(t *testing.T) {
+	want := Rule{Limit: 5, Window: time.Hour, Mode: Report}
+	if got := Defaults()[ID{SignUp, IP}]; got != want {
+		t.Errorf("sign-ups per ip = %+v, want %+v", got, want)
+	}
+}
+
+func TestStreamDefaults(t *testing.T) {
+	for scope, want := range map[Scope]Rule{
+		IP:   {Limit: 300, Mode: Report},
+		User: {Limit: 20, Mode: Report},
+	} {
+		if got := Defaults()[ID{Streams, scope}]; got != want {
+			t.Errorf("streams per %s = %+v, want %+v", scope, got, want)
 		}
 	}
 }

@@ -66,6 +66,8 @@ To read the numbers correctly:
 - A pool wait is a wait for a connection to be released or opened. The two wait counters cover only requests that got a connection in the end, so watch `in_use` against the maximum as well.
 - The pool numbers leave out one extra connection, the one that listens for queue changes. Add it when you compare them with the database's connection limit.
 - `process_network_*` counts the traffic of the whole machine or container, not only this process.
+- `rate_limit_refusals_total` counts refusals, not clients. A page that keeps retrying adds one each time, and no label tells one busy client from many.
+- With Redis off, a restart clears the rate limit counts, so `sign_up` can read slightly low after a deploy.
 - `route` holds route patterns such as `/api/v1/queues/{queueId}`, never real ids or tokens. Requests that reach no route are `unmatched`, and unknown HTTP methods are `OTHER`. A known path with the wrong method gets the pattern of its group, such as `/api/v1/*`.
 
 To send the metrics on with Grafana Alloy, add this to the Alloy config that already has a `prometheus.remote_write "cloud"` component:
@@ -128,19 +130,23 @@ If neither matches, the API uses the address of the connection. Rate limits coun
 
 ## Rate limits
 
-Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone.
+Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone, except for open streams.
 
 Each limit has one of three modes:
 
 - `off`: requests are not counted.
 - `report`: requests over the limit are counted in `rate_limit_refusals_total` as `would_block`, and still answered.
-- `enforce`: requests over the limit get `429`.
+- `enforce`: requests over the limit get `429`, except sign-ups.
 
 The `requests` limit counts a request against the account when it has a valid access token, so people on one network don't use up each other's quota, and against the IP otherwise. Both start at 300 per minute.
 
 Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute, counted the same way. Settings can't change it, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
 
 Joins also have their own limits, per queue (`join_queue`) and across all queues (`join_total`). By default an IP address gets 20 a minute to one queue and 200 an hour in total, so a venue's customers can join over one Wi-Fi, and a signed-in account gets 5 and 30. A signed-in join counts against both.
+
+The `sign_up` limit caps how many new accounts one IP address can create: 5 an hour, in `report` mode by default. People who already have an account never count. In `enforce` mode a sign-up over the limit creates no account, and the browser goes back to the sign-in page with `error=rate_limited` instead of getting a `429`.
+
+The `streams` limit caps how many live streams are open at once: 300 per IP and 20 per account, both in `report` mode by default. A stream counts like a request: against the account when it has a valid access token, and against the IP otherwise. In `enforce` mode a stream over the limit gets `429` with a wait of 30 seconds. In `report` mode a stream over the limit opens but takes no place, so it doesn't push others over the limit. Lowering the limit closes no open stream. After a crash, the streams that were open stop counting within 45 seconds.
 
 Wherever a limit counts by IP, IPv6 addresses count per /64, because one connection usually has a whole /64 and could otherwise use a new address for every request. The request log keeps the full address.
 
@@ -154,11 +160,11 @@ To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service 
 
 If the API signs in as an ACL user, allow it:
 
-- `EVALSHA`, `EVAL`, `TIME`, `GET` and `SET`, on keys starting with `{quezen:rl}:`
+- `EVALSHA`, `EVAL`, `TIME`, `GET`, `SET`, `PEXPIRE`, `ZADD`, `ZCARD`, `ZREM`, `ZREMRANGEBYSCORE` and `ZSCORE`, on keys starting with `{quezen:rl}:`
 - `PING`
 - the connection commands `HELLO`, `AUTH`, `SELECT` and `CLIENT`
 
-`PING` can work while the script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
+`PING` can work while a script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
 
 A `REDIS_DSN` that can't be parsed stops the API at startup. A Redis that can't be reached doesn't: the API logs a warning and counts in memory. A check that fails or takes longer than 50 ms does the same for five seconds, then Redis is tried again. `rate_limit_redis_errors_total` and `rate_limit_fallback_active` in [Metrics](#metrics) show this.
 

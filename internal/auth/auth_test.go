@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 const (
@@ -105,11 +108,12 @@ func newTestEnvWithStore(t *testing.T, c *clock, store Store) *testEnv {
 }
 
 type req struct {
-	method  string
-	path    string
-	cookies []*http.Cookie
-	header  map[string]string
-	body    string
+	method     string
+	path       string
+	cookies    []*http.Cookie
+	header     map[string]string
+	body       string
+	remoteAddr string
 }
 
 func (e *testEnv) do(r req) *httptest.ResponseRecorder {
@@ -126,6 +130,9 @@ func (e *testEnv) do(r req) *httptest.ResponseRecorder {
 	}
 	for k, v := range r.header {
 		hr.Header.Set(k, v)
+	}
+	if r.remoteAddr != "" {
+		hr.RemoteAddr = r.remoteAddr
 	}
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, hr)
@@ -1228,5 +1235,139 @@ func TestOversizedAccessTokenIsRefused(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+type signUps struct {
+	allowed bool
+	clients []string
+}
+
+func (s *signUps) allow(_ context.Context, client string) bool {
+	s.clients = append(s.clients, client)
+	return s.allowed
+}
+
+func (e *testEnv) limitSignUps(allowed bool) *signUps {
+	s := &signUps{allowed: allowed}
+	e.svc.WithSignUpLimit(s.allow)
+	return s
+}
+
+func wantSignUpRefused(t *testing.T, e *testEnv, rec *httptest.ResponseRecorder, origin string) {
+	t.Helper()
+	if want := origin + "/sign-in?error=rate_limited"; rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+		t.Errorf("callback = %d %s, want %s", rec.Code, rec.Header().Get("Location"), want)
+	}
+	if cookie(rec, accessCookie) != nil || cookie(rec, refreshCookie) != nil {
+		t.Error("a refused sign-up set token cookies")
+	}
+	if users, identities, sessions := e.store.counts(); users != 0 || identities != 0 || sessions != 0 {
+		t.Errorf("a refused sign-up left users=%d identities=%d sessions=%d", users, identities, sessions)
+	}
+}
+
+func TestSignUpLimit(t *testing.T) {
+	e := newTestEnv(t)
+	core, logs := observer.New(zap.DebugLevel)
+	e.h.logger = zap.New(core).Sugar()
+	e.limitSignUps(false)
+
+	authURL, signIn := e.startSignIn("/queues/1")
+	wantSignUpRefused(t, e, e.callback(authURL, signIn, nil), testAppURL)
+	entries := logs.All()
+	if len(entries) != 1 || entries[0].Level != zap.InfoLevel || entries[0].ContextMap()["code"] != "rate_limited" {
+		t.Fatalf("log entries = %+v", entries)
+	}
+	if logged := fmt.Sprint(entries[0].Message, entries[0].ContextMap()); strings.Contains(logged, e.idp.email) || strings.Contains(logged, "192.0.2.1") {
+		t.Errorf("the refusal logged the email or the IP: %s", logged)
+	}
+
+	allowed := e.limitSignUps(true)
+	e.signIn()
+	e.signIn()
+	if !slices.Equal(allowed.clients, []string{"192.0.2.1"}) {
+		t.Errorf("sign-ups counted for %v, want one for 192.0.2.1", allowed.clients)
+	}
+}
+
+func TestSignUpsCountPerIPv6Subnet(t *testing.T) {
+	e := newTestEnv(t)
+	refused := e.limitSignUps(false)
+	authURL, signIn := e.startSignIn("")
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"state": {u.Query().Get("state")}, "code": {e.idp.authorize(authURL)}}
+
+	rec := e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/callback?" + q.Encode(), cookies: []*http.Cookie{signIn}, remoteAddr: "[2001:db8:1:2:aaaa::1]:1234"})
+
+	wantSignUpRefused(t, e, rec, testAppURL)
+	if want := []string{"2001:db8:1:2::/64"}; !slices.Equal(refused.clients, want) {
+		t.Errorf("sign-ups counted for %v, want %v", refused.clients, want)
+	}
+}
+
+func TestSignUpLimitIgnoresReturningUsers(t *testing.T) {
+	existing := func(e *testEnv) uuid.UUID {
+		u, err := e.store.CreateUser(t.Context(), userParams("jane@example.com"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.ID
+	}
+	link := func(e *testEnv, id uuid.UUID) {
+		if _, err := e.store.CreateIdentity(t.Context(), identityParams(id, e.idp.subject)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, tt := range map[string]struct {
+		setup func(e *testEnv)
+		want  string
+	}{
+		"known identity":                      {func(e *testEnv) { link(e, existing(e)) }, "/"},
+		"new identity for a known email":      {func(e *testEnv) { existing(e) }, "/"},
+		"disabled user":                       {func(e *testEnv) { id := existing(e); link(e, id); e.store.setStatus(id, "disabled") }, "/sign-in?error=account_disabled"},
+		"new identity for a disabled account": {func(e *testEnv) { e.store.setStatus(existing(e), "disabled") }, "/sign-in?error=account_disabled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newTestEnv(t)
+			tt.setup(e)
+			refused := e.limitSignUps(false)
+
+			authURL, signIn := e.startSignIn("")
+			rec := e.callback(authURL, signIn, nil)
+			if got, want := rec.Header().Get("Location"), testAppURL+tt.want; got != want {
+				t.Errorf("callback = %d %s, want %s", rec.Code, got, want)
+			}
+			if len(refused.clients) != 0 {
+				t.Errorf("counted as a sign-up for %v", refused.clients)
+			}
+		})
+	}
+}
+
+func TestPreviewSignUpLimit(t *testing.T) {
+	e := newTestEnv(t)
+	e.limitSignUps(false)
+	p := e.startPreviewSignIn("/queues/7")
+	wantSignUpRefused(t, e, e.callback(p.authURL, p.signIn, nil), testPreviewOrigin)
+
+	allowed := e.limitSignUps(true)
+	p = e.startPreviewSignIn("/queues/7")
+	e.finishGoogle(&p)
+	if rec := e.handoff(p.code, p.binding, previewHeader()); rec.Header().Get("Location") != testPreviewOrigin+"/queues/7" {
+		t.Fatalf("handoff = %d %s", rec.Code, rec.Header().Get("Location"))
+	}
+	if !slices.Equal(allowed.clients, []string{"192.0.2.1"}) {
+		t.Errorf("sign-ups counted for %v, want one for 192.0.2.1", allowed.clients)
+	}
+
+	refused := e.limitSignUps(false)
+	p = e.startPreviewSignIn("/queues/7")
+	e.finishGoogle(&p)
+	if len(refused.clients) != 0 {
+		t.Errorf("a returning user counted as a sign-up for %v", refused.clients)
 	}
 }

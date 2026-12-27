@@ -3,6 +3,7 @@ package ratelimiter
 import (
 	"container/list"
 	"context"
+	"maps"
 	"sync"
 	"time"
 )
@@ -13,8 +14,9 @@ const (
 )
 
 type entry struct {
-	key string
-	tat int64
+	key    string
+	until  int64
+	leases map[string]int64
 }
 
 type MemoryStore struct {
@@ -41,10 +43,7 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 
 	at := s.now()
 	now := at.UnixMicro()
-	if at.Sub(s.swept) >= sweepEvery {
-		s.sweep(now)
-		s.swept = at
-	}
+	s.sweepIfDue(at)
 
 	results := make([]Result, len(takes))
 	writes := make([]entry, 0, len(takes))
@@ -55,8 +54,8 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 		tat := now
 		if e, ok := s.entries[t.Key]; ok {
 			stored := e.Value.(*entry)
-			stored.tat = min(stored.tat, now+window)
-			tat = max(stored.tat, now)
+			stored.until = min(stored.until, now+window)
+			tat = max(stored.until, now)
 		}
 		after := tat + step
 
@@ -73,7 +72,7 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 			Remaining: min(int((window-(after-now))/step), t.Limit-1),
 			Reset:     time.Duration(after-now) * time.Microsecond,
 		}
-		writes = append(writes, entry{key: t.Key, tat: after})
+		writes = append(writes, entry{key: t.Key, until: after})
 	}
 
 	if !refused {
@@ -84,9 +83,67 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 	return results, nil
 }
 
+func (s *MemoryStore) Hold(_ context.Context, lease Lease, limit int, ttl time.Duration) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	at := s.now()
+	now := at.UnixMicro()
+	s.sweepIfDue(at)
+
+	others := 0
+	if e, ok := s.entries[lease.Key]; ok {
+		leases := e.Value.(*entry).leases
+		maps.DeleteFunc(leases, func(_ string, until int64) bool { return until <= now })
+		others = len(leases)
+		if _, held := leases[lease.ID]; held {
+			others--
+		}
+	}
+	if others >= limit {
+		return false, nil
+	}
+	s.lease(lease, now+ttl.Microseconds())
+	return true, nil
+}
+
+func (s *MemoryStore) Renew(_ context.Context, leases []Lease, ttl time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	until := s.now().Add(ttl).UnixMicro()
+	for _, lease := range leases {
+		s.lease(lease, until)
+	}
+	return nil
+}
+
+func (s *MemoryStore) Release(_ context.Context, lease Lease) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if e, ok := s.entries[lease.Key]; ok {
+		leases := e.Value.(*entry).leases
+		delete(leases, lease.ID)
+		if len(leases) == 0 {
+			s.remove(e)
+		}
+	}
+	return nil
+}
+
+func (s *MemoryStore) lease(lease Lease, until int64) {
+	leases := map[string]int64{}
+	if e, ok := s.entries[lease.Key]; ok {
+		leases = e.Value.(*entry).leases
+	}
+	leases[lease.ID] = until
+	s.set(entry{key: lease.Key, until: until, leases: leases})
+}
+
 func (s *MemoryStore) set(w entry) {
 	if e, ok := s.entries[w.key]; ok {
-		e.Value.(*entry).tat = w.tat
+		*e.Value.(*entry) = w
 		s.order.MoveToBack(e)
 		return
 	}
@@ -96,10 +153,15 @@ func (s *MemoryStore) set(w entry) {
 	}
 }
 
-func (s *MemoryStore) sweep(now int64) {
+func (s *MemoryStore) sweepIfDue(at time.Time) {
+	if at.Sub(s.swept) < sweepEvery {
+		return
+	}
+	s.swept = at
+	now := at.UnixMicro()
 	for e := s.order.Front(); e != nil; {
 		next := e.Next()
-		if e.Value.(*entry).tat <= now {
+		if e.Value.(*entry).until <= now {
 			s.remove(e)
 		}
 		e = next

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -511,5 +512,91 @@ func TestTheAPIWideLimitSendsNoJoinHeaders(t *testing.T) {
 		if got := rec.Header().Get(name); got != "" {
 			t.Errorf("%s = %s, want none", name, got)
 		}
+	}
+}
+
+type heldStreams struct {
+	opened chan struct{}
+}
+
+func (s heldStreams) Routes(r chi.Router) {
+	r.Get("/public/queues/{slug}/stream", func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case s.opened <- struct{}{}:
+			<-r.Context().Done()
+		case <-r.Context().Done():
+		}
+	})
+}
+
+func TestOpenStreamsAreCapped(t *testing.T) {
+	key := testKey(t)
+	streams := heldStreams{opened: make(chan struct{})}
+	app := signInApp(t, key, 100, 100)
+	app.streams = streams
+	app.limiter = ratelimiter.New(ratelimiter.Settings{
+		{Name: ratelimiter.Streams, Scope: ratelimiter.IP}:   {Limit: 1, Mode: ratelimiter.Enforce},
+		{Name: ratelimiter.Streams, Scope: ratelimiter.User}: {Limit: 1, Mode: ratelimiter.Enforce},
+	}, nil, zap.NewNop().Sugar())
+	app.mount()
+
+	var open sync.WaitGroup
+	defer open.Wait()
+	ctx, closeAll := context.WithCancel(t.Context())
+	defer closeAll()
+	stream := func(credential func(*http.Request)) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, apiBasePath+"/public/queues/abc/stream", nil)
+		if credential != nil {
+			credential(req)
+		}
+		rec, refused := httptest.NewRecorder(), make(chan struct{})
+		open.Go(func() {
+			defer close(refused)
+			app.mux.ServeHTTP(rec, req)
+		})
+		select {
+		case <-streams.opened:
+			return nil
+		case <-refused:
+			return rec
+		case <-time.After(10 * time.Second):
+			t.Fatal("the stream neither opened nor was refused")
+			return nil
+		}
+	}
+	signedIn := inCookie(signedToken(t, key, uuid.New(), time.Now().Add(auth.AccessTokenTTL)))
+
+	for who, credential := range map[string]func(*http.Request){"a guest": nil, "a user on that IP": signedIn} {
+		if rec := stream(credential); rec != nil {
+			t.Fatalf("first stream of %s = %d, want it open", who, rec.Code)
+		}
+		rec := stream(credential)
+		if rec == nil {
+			t.Fatalf("second stream of %s opened, want 429", who)
+		}
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "30" {
+			t.Errorf("second stream of %s = %d with Retry-After %q, want 429 with 30", who, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		if got := metaStatus(app, "192.0.2.1", credential); got != http.StatusOK {
+			t.Errorf("GET /meta of %s beside a stream = %d, want 200", who, got)
+		}
+	}
+}
+
+func TestSignUpsAreCountedPerClient(t *testing.T) {
+	id := ratelimiter.ID{Name: ratelimiter.SignUp, Scope: ratelimiter.IP}
+	limiter := ratelimiter.New(ratelimiter.Settings{id: {Limit: 1, Window: time.Hour, Mode: ratelimiter.Enforce}}, nil, zap.NewNop().Sugar())
+	allow := signUpLimit(limiter)
+	for i, want := range []struct {
+		client  string
+		allowed bool
+	}{{"192.0.2.1", true}, {"192.0.2.1", false}, {"192.0.2.2", true}} {
+		if got := allow(t.Context(), want.client); got != want.allowed {
+			t.Errorf("sign-up %d from %s allowed = %v, want %v", i, want.client, got, want.allowed)
+		}
+	}
+	if !signUpLimit(nil)(t.Context(), "192.0.2.1") {
+		t.Error("a sign-up was refused with rate limiting off")
 	}
 }
