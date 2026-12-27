@@ -2,11 +2,7 @@
 
 Go REST API for Quezen, a queue management app. The web frontend is the separate repo `Fuwad13/quezen-web` (Next.js, hosted separately and forwarding `/api` to this server), which generates its API types from this repo's Swagger spec. README.md covers setup, usage and configuration, CONTRIBUTING.md has the make targets and the step-by-step guide for adding a feature, and HOSTING.md covers production.
 
-`Fuwad13/quezen-plan` holds the product plan: requirements (`docs/01-requirements-srs.md`), system design, data model and a draft OpenAPI contract. Build features from it, but treat it as a blueprint, not a strict spec. Known, intended differences:
-
-- The queue role the plan calls `owner` is `host` here, in the database, code, API and error codes (`host_queue_limit`).
-- Display names are 3 to 80 characters (the plan says 1).
-- The plan's static export of the web app served by Go no longer applies.
+`Fuwad13/quezen-plan` holds the original product plan. It is out of date and no longer binding: use it as background only. The code, the Swagger spec and the developer's decisions come first, and new features don't need to be in the plan. The queue role it calls `owner` is `host` here, in the database, code, API and error codes (`host_queue_limit`).
 
 ## Stack and layout
 
@@ -42,7 +38,7 @@ For every new or changed handler:
 - Add `@Success` with the response type, and a `@Failure <status> {object} httpx.Problem "<codes>"` line for every error status the route can return. The description lists the `code` values for that status. Include what the middleware and shared helpers add: 429 `rate_limited` with `@Header 429 {integer} Retry-After` on rate-limited routes, 503 `timeout` and 500 `internal_error` on routes in the request-timeout group, and 400 `malformed_request` and 422 `validation_failed` on routes that read a body.
 - Document response headers the client relies on with `@Header`, for example `Set-Cookie`, `Location` and `Retry-After`.
 - Give request and response types a schema name with `//@name Name` after the struct. Fields are required unless `omitempty`. Mark fields that can be JSON null with `extensions:"x-nullable"`, and add `format` (`uuid`, `date-time`, `email`, `uri`), `enums`, `minimum`/`maximum`, `maxLength` and `example` tags where they apply. A custom type such as `queue.Field[T]` needs a `swaggertype` tag.
-- Return every error as an `httpx.Problem` with a stable snake_case `code`. Add new codes to the `enums` tag on `httpx.Problem.Code`, and prefer codes from the plan's `ErrorCode` list.
+- Return every error as an `httpx.Problem` with a stable snake_case `code`. Add new codes to the `enums` tag on `httpx.Problem.Code`, and reuse an existing code where one fits.
 - Every response is `Cache-Control: no-store` by default. A route that may be cached sets its own `Cache-Control` and says so in its description; never cache a response that depends on the caller or sets cookies.
 - Run `make gen-docs` and commit `docs/` with the change. CI fails if `docs/` is out of date. Never edit `docs/` by hand.
 - Check the result in `/api/v1/docs` or `docs/swagger.json`: required fields, nullable fields, and every status code are there.
@@ -59,7 +55,7 @@ For every new or changed handler:
 
 ## Commands that change a queue
 
-Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/service.go` does. It follows the plan's concurrency section:
+Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/service.go` does. The steps are:
 
 1. One transaction: `SET LOCAL lock_timeout = '2s'`, then take the idempotency key's advisory lock and replay a stored answer if there is one.
 2. Check the permission and lock the queue row in one query (`LockQueueWithPermission`, `FOR UPDATE OF q`). Do every other read in later statements.
@@ -101,7 +97,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 - Branch from `main` as `feat/<name>`, `fix/<name>`, `docs/<name>`, `refactor/<name>` or `test/<name>`. One feature per PR.
 - Commit messages are Conventional Commits in the imperative, lower case: `feat(queue): create and list queues`, `fix(auth): ...`, `docs: ...`. Types in use: `feat`, `fix`, `refactor`, `docs`, `test`, `ci`, `chore`.
 - Before opening a PR: `go vet ./...`, `staticcheck ./...`, `make test` with `TEST_DATABASE_URL`, `make gen-sql` and `make gen-docs` with no further changes, and the README updated for new config and CONTRIBUTING.md for new make targets. Routes are documented only in the Swagger spec, never listed in the README.
-- The PR description says what changed and why, what was checked, and what is left out or differs from the plan. Open it and wait for CI; merge only when asked.
+- The PR description says what changed and why, what was checked, and what is left out. Open it and wait for CI; merge only when asked.
 - When a merged change affects the API, leave instructions for the quezen-web agent (new routes, error codes, required headers) and remind it to run `npm run gen:api`.
 - The developer's own API usually runs on :8080. Run any live check of a built binary on another port such as :8081, and stop only the processes you started.
 
