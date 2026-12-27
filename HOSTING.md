@@ -43,6 +43,9 @@ To turn metrics on:
 | `queue_lock_wait_seconds`       |                             | Time taken by the queries that lock a queue row                       |
 | `notification_attempts_total`   | `channel`, `result`         | Stored notification attempts: `sent`, `retry` or `failed`             |
 | `notification_lag_seconds`      | `channel`                   | Time from when a message was first due to when it was sent            |
+| `rate_limit_refusals_total`     | `limit`, `scope`, `outcome` | Refusals by rate limits: `blocked`, or `would_block` in report mode   |
+| `rate_limit_redis_errors_total` |                             | Rate limit checks that failed in Redis or took too long               |
+| `rate_limit_fallback_active`    |                             | `1` while limits are counted in memory after a Redis error, else `0`  |
 | `db_pool_connections`           | `state`                     | Database connections: `in_use` or `idle`                              |
 | `db_pool_max_connections`       |                             | Most connections the pool may open                                    |
 | `db_pool_waits_total`           |                             | Times a connection had to be waited for                               |

@@ -18,19 +18,18 @@ func NewRedisClient(dsn string) (*RedisClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse redis dsn: %w", err)
 	}
-	c := redis.NewClient(opts)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := c.Ping(ctx).Err(); err != nil {
-		_ = c.Close()
-		return nil, fmt.Errorf("failed to ping redis: %w", err)
-	}
+	opts.ContextTimeoutEnabled = true
+	opts.MaxRetries = -1
+	opts.DialTimeout = time.Second
+	opts.MinIdleConns = 5
 
 	return &RedisClient{
-		client: c,
+		client: redis.NewClient(opts),
 	}, nil
+}
+
+func (rc *RedisClient) Redis() *redis.Client {
+	return rc.client
 }
 
 func (rc *RedisClient) Get(ctx context.Context, key string) ([]byte, error) {
