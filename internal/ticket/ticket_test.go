@@ -44,19 +44,19 @@ type env struct {
 	slugs  atomic.Int64
 }
 
-type limits struct {
+type envLimits struct {
 	perQueue, perIP ratelimiter.RateLimiter
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	return newEnvWithLimits(t, limits{
+	return newEnvWithLimits(t, envLimits{
 		perQueue: ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
 		perIP:    ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour),
 	})
 }
 
-func newEnvWithLimits(t *testing.T, l limits) *env {
+func newEnvWithLimits(t *testing.T, l envLimits) *env {
 	t.Helper()
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
@@ -499,7 +499,7 @@ func TestJoinValidation(t *testing.T) {
 }
 
 func TestJoinRateLimits(t *testing.T) {
-	e := newEnvWithLimits(t, limits{
+	e := newEnvWithLimits(t, envLimits{
 		perQueue: ratelimiter.NewFixedWindowRateLimiter(t.Context(), JoinsPerQueueLimit, JoinsPerQueueWindow),
 		perIP:    ratelimiter.NewFixedWindowRateLimiter(t.Context(), 6, JoinsPerIPWindow),
 	})

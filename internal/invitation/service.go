@@ -10,15 +10,14 @@ import (
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 const (
-	MaxMembers            = 20
-	MaxPendingInvitations = 20
-	InvitationTTL         = 7 * 24 * time.Hour
+	InvitationTTL = 7 * 24 * time.Hour
 
 	statusPending        = "pending"
 	onePendingConstraint = "queue_invitation_one_pending"
@@ -63,7 +62,11 @@ func (s *Service) Create(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		if err != nil {
 			return 0, nil, fmt.Errorf("count pending invitations: %w", err)
 		}
-		if open >= MaxPendingInvitations {
+		lim, err := limits.ForQueue(ctx, q, row.ID)
+		if err != nil {
+			return 0, nil, err
+		}
+		if open >= int64(lim.PendingInvitationsPerQueue) {
 			return 0, nil, errInvitationLimit
 		}
 		inv, err := q.InsertInvitation(ctx, repo.InsertInvitationParams{
@@ -242,7 +245,11 @@ func checkMemberLimit(ctx context.Context, q repo.Querier, queueID int64) error 
 	if err != nil {
 		return fmt.Errorf("count members: %w", err)
 	}
-	if members >= MaxMembers {
+	lim, err := limits.ForQueue(ctx, q, queueID)
+	if err != nil {
+		return err
+	}
+	if members >= int64(lim.MembersPerQueue) {
 		return errMemberLimit
 	}
 	return nil

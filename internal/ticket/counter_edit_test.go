@@ -168,10 +168,10 @@ func TestAddAndDeleteCounterBusyQueue(t *testing.T) {
 
 func TestAddCounterLimit(t *testing.T) {
 	e := newOffCounterEnv(t, false)
-	e.withCounters(counter.MaxCounters)
+	e.withCounters(5)
 	before := e.version()
 	e.wantProblem(e.addCounter(e.host, nil), http.StatusConflict, "counter_limit")
-	if e.version() != before || len(e.counters()) != counter.MaxCounters {
+	if e.version() != before || len(e.counters()) != 5 {
 		t.Fatal("a refused add changed the queue")
 	}
 }

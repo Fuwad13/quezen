@@ -299,7 +299,7 @@ func TestSignedInJoinsRace(t *testing.T) {
 }
 
 func TestSignedInJoinLimitsPerAccount(t *testing.T) {
-	e := newEnvWithLimits(t, limits{
+	e := newEnvWithLimits(t, envLimits{
 		perQueue: ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute),
 		perIP:    ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour),
 	})

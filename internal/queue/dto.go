@@ -69,7 +69,7 @@ type createQueueRequest struct {
 	TimeZone           *string            `json:"time_zone,omitempty" validate:"omitempty,max=64" maxLength:"64" example:"Asia/Dhaka"`
 	ShowFullPhone      *bool              `json:"show_full_phone,omitempty" extensions:"x-deprecated=true"`
 	NumberFormat       *numberFormatInput `json:"number_format,omitempty"`
-	CounterCount       *int32             `json:"counter_count,omitempty" validate:"omitempty,min=1,max=5" minimum:"1" maximum:"5" default:"1"`
+	CounterCount       *int32             `json:"counter_count,omitempty" validate:"omitempty,min=1" minimum:"1" maximum:"5" default:"1"`
 	PublicNames        *string            `json:"public_names,omitempty" validate:"omitempty,oneof=none first_name" enums:"none,first_name" default:"none"`
 	TVView             *string            `json:"tv_view,omitempty" validate:"omitempty,oneof=counters list" enums:"counters,list" default:"counters"`
 	PhoneCountry       *string            `json:"phone_country,omitempty" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`

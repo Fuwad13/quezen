@@ -8,8 +8,7 @@ const (
 	StateOpen   = "open"
 	StateClosed = "closed"
 
-	MaxCounters = 5
-	maxNameLen  = 24
+	maxNameLen = 24
 )
 
 type renameRequest struct {

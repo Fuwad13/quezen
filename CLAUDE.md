@@ -19,9 +19,12 @@ internal/httpx/          middleware, JSON and problem responses, request decodin
 internal/queuecmd/       shared queue command transaction: idempotency, queue lock, events, errors
 internal/config/         typed config from the environment, validated at startup
 internal/metrics/        Prometheus registry and the functions that record metrics
+internal/limits/         what a host or a queue may have
 internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
 docs/                    generated Swagger spec
 ```
+
+Host and queue limits come only from `internal/limits` (`ForHost`, `ForQueue`, `Default`); feature code never checks a plan name.
 
 A feature package has `dto.go` (request and response types), `errors.go`, `service.go` (logic and query calls) and `handler.go` (annotated handlers and a `Routes(r chi.Router)` method). `cmd/api/main.go` builds the service and handler; `mount()` in `cmd/api/api.go` mounts `Routes` inside the request-timeout group. Routes for signed-in users sit behind `auth.Handler.RequireUser`, and the handler reads the user with `auth.PrincipalFromContext`. The join route, open to guests and signed-in users, sits behind `auth.Handler.OptionalUser`.
 
