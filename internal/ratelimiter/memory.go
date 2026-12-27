@@ -54,7 +54,9 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 		step := max(1, window/int64(t.Limit))
 		tat := now
 		if e, ok := s.entries[t.Key]; ok {
-			tat = max(e.Value.(*entry).tat, now)
+			stored := e.Value.(*entry)
+			stored.tat = min(stored.tat, now+window)
+			tat = max(stored.tat, now)
 		}
 		after := tat + step
 

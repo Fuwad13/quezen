@@ -170,6 +170,40 @@ func TestLoweredLimitWaitsAtMostOneWindow(t *testing.T) {
 	})
 }
 
+func TestShortenedWindowWaitsAtMostTheNewWindow(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, s Store) {
+		take(t, s, enforced("a", 1, 10*time.Second))
+
+		wantRefused(t, take(t, s, enforced("a", 1, 2*time.Second))[0], 2*time.Second)
+	})
+}
+
+func TestShortenedWindowEndsAfterTheWaitItGave(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, s Store) {
+		take(t, s, enforced("a", 1, 10*time.Second))
+		refused := take(t, s, enforced("a", 1, time.Second))[0]
+		wantRefused(t, refused, time.Second)
+
+		time.Sleep(refused.RetryAfter + 50*time.Millisecond)
+
+		wantAllowed(t, take(t, s, enforced("a", 1, time.Second))[0], 0)
+	})
+}
+
+func TestLimitThatDoesNotDivideTheWindowIsExact(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, s Store) {
+		key := enforced("a", 7, time.Minute)
+		for remaining := 6; remaining >= 0; remaining-- {
+			wantAllowed(t, take(t, s, key)[0], remaining)
+		}
+
+		wantRefused(t, take(t, s, key)[0], time.Minute)
+	})
+}
+
 func TestKeysAreIndependent(t *testing.T) {
 	t.Parallel()
 	forEachStore(t, func(t *testing.T, s Store) {

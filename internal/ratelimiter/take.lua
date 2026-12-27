@@ -5,7 +5,11 @@ for i = 1, #KEYS do
 	local window = tonumber(ARGV[3 * i - 2])
 	local limit = tonumber(ARGV[3 * i - 1])
 	local step = math.max(1, math.floor(window / limit))
-	local tat = math.max(tonumber(redis.call('GET', KEYS[i]) or now), now)
+	local stored = tonumber(redis.call('GET', KEYS[i]) or now)
+	local tat = math.min(math.max(stored, now), now + window)
+	if tat < stored then
+		redis.call('SET', KEYS[i], string.format('%.0f', tat), 'PX', math.ceil(window / 1000))
+	end
 	local after = tat + step
 	local wait = after - now - window
 	if wait > 0 then
