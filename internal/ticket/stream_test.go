@@ -152,7 +152,7 @@ func (s *streamEnv) deleteQueue(id int64) {
 }
 
 type sse struct {
-	id, event, data, comment string
+	id, event, data string
 }
 
 type stream struct {
@@ -213,8 +213,6 @@ func (s *streamEnv) openWith(path string, header http.Header) *stream {
 					st.events <- e
 				}
 				e = sse{}
-			case strings.HasPrefix(line, ":"):
-				e.comment = strings.TrimSpace(line[1:])
 			case strings.HasPrefix(line, "id: "):
 				e.id = line[4:]
 			case strings.HasPrefix(line, "event: "):
