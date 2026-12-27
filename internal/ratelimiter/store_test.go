@@ -26,7 +26,7 @@ func forEachStore(t *testing.T, test func(t *testing.T, s Store)) {
 	})
 }
 
-func newTestRedisStore(t *testing.T) *RedisStore {
+func testRedisOptions(t *testing.T) *redis.Options {
 	t.Helper()
 	url := os.Getenv(envRedisURL)
 	if url == "" {
@@ -39,6 +39,12 @@ func newTestRedisStore(t *testing.T) *RedisStore {
 	if err != nil {
 		t.Fatalf("parse %s: %v", envRedisURL, err)
 	}
+	return opts
+}
+
+func newTestRedisStore(t *testing.T) *RedisStore {
+	t.Helper()
+	opts := testRedisOptions(t)
 	client := redis.NewClient(opts)
 	random := make([]byte, 8)
 	rand.Read(random)

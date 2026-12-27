@@ -3,7 +3,10 @@ package ratelimiter
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -20,7 +23,26 @@ type RedisStore struct {
 }
 
 func NewRedisStore(client *redis.Client, prefix string) *RedisStore {
+	client.AddHook(dialErrorHook{})
 	return &RedisStore{client: client, prefix: prefix}
+}
+
+type dialErrorHook struct{}
+
+func (dialErrorHook) DialHook(next redis.DialHook) redis.DialHook {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := next(ctx, network, addr)
+		if err != nil {
+			return nil, &net.OpError{Op: "dial", Net: network, Err: err}
+		}
+		return conn, nil
+	}
+}
+
+func (dialErrorHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook { return next }
+
+func (dialErrorHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
 }
 
 func (s *RedisStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
@@ -39,11 +61,28 @@ func (s *RedisStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
 		args = append(args, t.Window.Microseconds(), t.Limit, enforce)
 	}
 
-	reply, err := takeScript.Run(ctx, s.client, keys, args...).Slice()
+	reply, err := s.runTakeScript(ctx, keys, args)
 	if err != nil {
 		return nil, fmt.Errorf("run take script: %w", err)
 	}
 	return parseReply(reply, takes)
+}
+
+func (s *RedisStore) runTakeScript(ctx context.Context, keys []string, args []any) ([]any, error) {
+	for reruns := s.client.Options().PoolSize; ; reruns-- {
+		reply, err := takeScript.Run(ctx, s.client, keys, args...).Slice()
+		if err == nil || reruns <= 0 || ctx.Err() != nil || !connectionClosed(err) {
+			return reply, err
+		}
+	}
+}
+
+func connectionClosed(err error) bool {
+	var opErr *net.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Op != "dial" && !opErr.Timeout()
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
 
 func parseReply(reply []any, takes []Take) ([]Result, error) {
