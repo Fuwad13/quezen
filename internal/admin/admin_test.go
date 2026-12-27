@@ -20,6 +20,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -36,6 +37,8 @@ type env struct {
 	svc    *Service
 	router http.Handler
 	admin  uuid.UUID
+
+	settings *ratelimiter.LiveSettings
 }
 
 func newEnv(t *testing.T) *env {
@@ -51,10 +54,11 @@ func newEnv(t *testing.T) *env {
 			next.ServeHTTP(w, r.WithContext(auth.ContextWithPrincipal(r.Context(), auth.Principal{User: repo.AppUser{ID: id}})))
 		})
 	}
-	svc := NewService(postgresql.NewStore(pool), notify.NewPlanner(false))
+	settings := ratelimiter.NewLiveSettings(repo.New(pool), zap.NewNop().Sugar())
+	svc := NewService(postgresql.NewStore(pool), notify.NewPlanner(false), zap.NewNop().Sugar()).WithRateLimits(settings, nil)
 	r := chi.NewRouter()
 	r.Route("/api/v1", NewHandler(svc, requireUser, zap.NewNop().Sugar()).Routes)
-	e := &env{t: t, pool: pool, svc: svc, router: r}
+	e := &env{t: t, pool: pool, svc: svc, router: r, settings: settings}
 	e.admin = e.user("root@example.test")
 	if changed, err := svc.GrantAdmin(context.Background(), " ROOT@example.test "); err != nil || !changed {
 		t.Fatalf("grant = %v, %v", changed, err)
@@ -152,6 +156,8 @@ func TestEveryRouteNeedsInstanceManage(t *testing.T) {
 		{http.MethodPost, fmt.Sprintf("/queues/%d/close", queueID)},
 		{http.MethodGet, "/limits"},
 		{http.MethodPatch, "/limits"},
+		{http.MethodGet, "/rate-limits"},
+		{http.MethodPatch, "/rate-limits"},
 	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {

@@ -54,6 +54,10 @@ admin-revoke:
 	@if [ -z "$(email)" ]; then echo "Usage: make admin-revoke email=<email>"; exit 1; fi
 	go run ./cmd/api admin revoke "$(email)"
 
+.PHONY: admin-reset-rate-limits
+admin-reset-rate-limits:
+	go run ./cmd/api admin reset-rate-limits
+
 .PHONY: db-up
 db-up:
 	docker compose up -d

@@ -19,9 +19,11 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
+	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
+	"go.uber.org/zap"
 )
 
 const (
@@ -29,12 +31,13 @@ const (
 	statusActive   = "active"
 	statusDisabled = "disabled"
 
-	actionUserDisabled  = "user_disabled"
-	actionUserEnabled   = "user_enabled"
-	actionAdminGranted  = "admin_granted"
-	actionAdminRevoked  = "admin_revoked"
-	actionQueueClosed   = "queue_closed"
-	actionLimitsChanged = "limits_changed"
+	actionUserDisabled      = "user_disabled"
+	actionUserEnabled       = "user_enabled"
+	actionAdminGranted      = "admin_granted"
+	actionAdminRevoked      = "admin_revoked"
+	actionQueueClosed       = "queue_closed"
+	actionLimitsChanged     = "limits_changed"
+	actionRateLimitsChanged = "rate_limits_changed"
 
 	reasonAccountDisabled = "account_disabled"
 
@@ -45,12 +48,15 @@ const (
 )
 
 type Service struct {
-	store   postgresql.Store
-	planner queue.Planner
+	store    postgresql.Store
+	planner  queue.Planner
+	logger   *zap.SugaredLogger
+	settings *ratelimiter.LiveSettings
+	limiter  *ratelimiter.Limiter
 }
 
-func NewService(store postgresql.Store, planner queue.Planner) *Service {
-	return &Service{store: store, planner: planner}
+func NewService(store postgresql.Store, planner queue.Planner, logger *zap.SugaredLogger) *Service {
+	return &Service{store: store, planner: planner, logger: logger}
 }
 
 type userFilter struct {

@@ -10,20 +10,21 @@ Start with the [quick start](README.md#quick-start) to run the API locally. The 
 
 ## Make targets
 
-| Target                                                  | What it does                                                                     |
-| ------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `make run`                                              | Run the API                                                                      |
-| `make dev`                                              | Run with live reload, regenerating the Swagger docs on each rebuild              |
-| `make build`                                            | Build `bin/api`, which refuses to start on a database that is missing migrations |
-| `make test`                                             | Run the tests with the race detector                                             |
-| `make tidy`                                             | Run `go mod tidy`                                                                |
-| `make gen-sql`                                          | Generate Go code from the SQL queries                                            |
-| `make gen-docs`                                         | Generate the Swagger docs                                                        |
-| `make db-up`, `make db-down`                            | Start or stop Postgres and Redis                                                 |
-| `make migrate-up`, `make migrate-down`                  | Apply all migrations, or roll back the last one                                  |
-| `make migrate-status`                                   | Show which migrations are applied                                                |
-| `make migrate-create name=x`                            | Create a migration                                                               |
-| `make admin-grant email=x`, `make admin-revoke email=x` | Make an account an admin, or stop it being one                                   |
+| Target                                                  | What it does                                                                            |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `make run`                                              | Run the API                                                                             |
+| `make dev`                                              | Run with live reload, regenerating the Swagger docs on each rebuild                     |
+| `make build`                                            | Build `bin/api`, which refuses to start on a database that is missing migrations        |
+| `make test`                                             | Run the tests with the race detector                                                    |
+| `make tidy`                                             | Run `go mod tidy`                                                                       |
+| `make gen-sql`                                          | Generate Go code from the SQL queries                                                   |
+| `make gen-docs`                                         | Generate the Swagger docs                                                               |
+| `make db-up`, `make db-down`                            | Start or stop Postgres and Redis                                                        |
+| `make migrate-up`, `make migrate-down`                  | Apply all migrations, or roll back the last one                                         |
+| `make migrate-status`                                   | Show which migrations are applied                                                       |
+| `make migrate-create name=x`                            | Create a migration                                                                      |
+| `make admin-grant email=x`, `make admin-revoke email=x` | Make an account an admin, or stop it being one                                          |
+| `make admin-reset-rate-limits`                          | Put every rate limit back to its default; a running API follows within about 10 seconds |
 
 `make dev` also needs [Air](https://github.com/air-verse/air) and swag:
 
