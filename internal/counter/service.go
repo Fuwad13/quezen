@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -170,8 +171,12 @@ func Add(ctx context.Context, q repo.Querier, queueID int64, name string) (repo.
 	if err != nil {
 		return repo.Counter{}, fmt.Errorf("list counters: %w", err)
 	}
-	if len(counters) >= MaxCounters {
-		return repo.Counter{}, errLimit
+	lim, err := limits.ForQueue(ctx, q, queueID)
+	if err != nil {
+		return repo.Counter{}, err
+	}
+	if len(counters) >= int(lim.CountersPerQueue) {
+		return repo.Counter{}, errLimit(lim.CountersPerQueue)
 	}
 	position := len(counters) + 1
 	if name == "" {

@@ -18,6 +18,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/go-playground/validator/v10"
@@ -72,18 +73,21 @@ func (s *Service) create(ctx context.Context, q repo.Querier, userID uuid.UUID, 
 	if _, err := q.LockUserForUpdate(ctx, userID); err != nil {
 		return 0, nil, fmt.Errorf("lock user: %w", err)
 	}
-	limits, err := q.GetInstanceLimits(ctx)
+	lim, err := limits.ForHost(ctx, q, userID)
 	if err != nil {
-		return 0, nil, fmt.Errorf("get limits: %w", err)
+		return 0, nil, err
 	}
-	if in.params.Cap.Valid && in.params.Cap.Int32 > limits.ActiveTicketsPerQueue {
-		return 0, nil, capTooBig(limits.ActiveTicketsPerQueue)
+	if err := checkCounterCount(in.counters, lim.CountersPerQueue); err != nil {
+		return 0, nil, err
+	}
+	if in.params.Cap.Valid && in.params.Cap.Int32 > lim.ActiveTicketsPerQueue {
+		return 0, nil, capTooBig(lim.ActiveTicketsPerQueue)
 	}
 	hosted, err := q.CountHostedQueues(ctx, userID)
 	if err != nil {
 		return 0, nil, fmt.Errorf("count hosted queues: %w", err)
 	}
-	if hosted >= int64(limits.QueuesPerHost) {
+	if hosted >= int64(lim.QueuesPerHost) {
 		return 0, nil, errHostLimit
 	}
 	slug, err := newSlug()
@@ -186,6 +190,15 @@ func (s *Service) Update(ctx context.Context, userID uuid.UUID, idem queuecmd.Id
 		})
 	}
 	return s.command(ctx, userID, idem, queueID, access.QueueUpdate, func(q repo.Querier, row repo.Queue) (repo.Queue, string, any, error) {
+		if req.CounterCount.Set {
+			lim, err := limits.ForQueue(ctx, q, row.ID)
+			if err != nil {
+				return repo.Queue{}, "", nil, err
+			}
+			if err := checkCounterCount(req.CounterCount.Value, lim.CountersPerQueue); err != nil {
+				return repo.Queue{}, "", nil, err
+			}
+		}
 		if err := checkCap(ctx, q, row, req.Cap); err != nil {
 			return repo.Queue{}, "", nil, err
 		}
@@ -488,18 +501,25 @@ func checkCap(ctx context.Context, q repo.Querier, row repo.Queue, wanted Field[
 	if !wanted.Set || wanted.Null || (row.Cap.Valid && row.Cap.Int32 == wanted.Value) {
 		return nil
 	}
-	limits, err := q.GetInstanceLimits(ctx)
+	lim, err := limits.ForQueue(ctx, q, row.ID)
 	if err != nil {
-		return fmt.Errorf("get limits: %w", err)
+		return err
 	}
-	if wanted.Value > limits.ActiveTicketsPerQueue {
-		return capTooBig(limits.ActiveTicketsPerQueue)
+	if wanted.Value > lim.ActiveTicketsPerQueue {
+		return capTooBig(lim.ActiveTicketsPerQueue)
 	}
 	return nil
 }
 
 func capTooBig(limit int32) error {
 	return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/cap", Code: "out_of_range", Message: fmt.Sprintf("must be between 1 and %d", limit)})
+}
+
+func checkCounterCount(n, limit int32) error {
+	if n <= limit {
+		return nil
+	}
+	return queuecmd.ValidationFailed(httpx.FieldError{Pointer: "/counter_count", Code: "out_of_range", Message: fmt.Sprintf("must be between 1 and %d", limit)})
 }
 
 func checkPatch(req updateQueueRequest) error {
@@ -554,7 +574,9 @@ func checkPatch(req updateQueueRequest) error {
 	}
 	rangeCheck("/near_front_threshold", req.NearFrontThreshold, 1, 20)
 	rangeCheck("/default_service_min", req.DefaultServiceMin, 1, 240)
-	rangeCheck("/counter_count", req.CounterCount, 1, counter.MaxCounters)
+	if req.CounterCount.Set && !req.CounterCount.Null && req.CounterCount.Value < 1 {
+		fields = append(fields, httpx.FieldError{Pointer: "/counter_count", Code: "out_of_range", Message: "must be at least 1"})
+	}
 	if req.PublicNames.Set && !req.PublicNames.Null && req.PublicNames.Value != PublicNamesNone && req.PublicNames.Value != PublicNamesFirst {
 		fields = append(fields, httpx.FieldError{Pointer: "/public_names", Code: "not_allowed", Message: "must be none or first_name"})
 	}

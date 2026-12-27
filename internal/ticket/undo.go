@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/counter"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -208,11 +209,11 @@ func (s *Service) UndoEvent(ctx context.Context, userID uuid.UUID, idem queuecmd
 			if err != nil {
 				return 0, nil, fmt.Errorf("count tickets: %w", err)
 			}
-			limits, err := q.GetInstanceLimits(ctx)
+			lim, err := limits.ForQueue(ctx, q, row.ID)
 			if err != nil {
-				return 0, nil, fmt.Errorf("get limits: %w", err)
+				return 0, nil, err
 			}
-			if isFull(row, counts.Active, limits.ActiveTicketsPerQueue) {
+			if isFull(row, counts.Active, lim.ActiveTicketsPerQueue) {
 				return 0, nil, undoNotAllowed("the queue is full")
 			}
 		}

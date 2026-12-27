@@ -1,13 +1,10 @@
 package meta
 
 import (
-	"context"
-	"fmt"
 	"net/http"
 
-	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/invitation"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
@@ -15,30 +12,22 @@ import (
 
 const cacheControl = "public, max-age=300"
 
-type LimitsReader interface {
-	GetInstanceLimits(ctx context.Context) (repo.GetInstanceLimitsRow, error)
-}
-
 type Handler struct {
 	body   metaResponse
-	limits LimitsReader
+	limits limits.Reader
 	logger *zap.SugaredLogger
 }
 
-func NewHandler(apiVersion, webPushPublicKey string, limits LimitsReader, logger *zap.SugaredLogger) *Handler {
+func NewHandler(apiVersion, webPushPublicKey string, reader limits.Reader, logger *zap.SugaredLogger) *Handler {
 	body := metaResponse{
 		APIVersion: apiVersion,
 		Channels:   []string{},
-		Limits: metaLimits{
-			MembersPerQueue:            invitation.MaxMembers,
-			PendingInvitationsPerQueue: invitation.MaxPendingInvitations,
-		},
 	}
 	if webPushPublicKey != "" {
 		body.WebPushPublicKey = &webPushPublicKey
 		body.Channels = []string{"web_push"}
 	}
-	return &Handler{body: body, limits: limits, logger: logger}
+	return &Handler{body: body, limits: reader, logger: logger}
 }
 
 func (h *Handler) Routes(r chi.Router) {
@@ -59,14 +48,16 @@ func (h *Handler) Routes(r chi.Router) {
 // @Failure		503	{object}	httpx.Problem	"timeout"
 // @Router			/meta [get]
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
-	limits, err := h.limits.GetInstanceLimits(r.Context())
+	lim, err := limits.Default(r.Context(), h.limits)
 	if err != nil {
-		queuecmd.WriteError(w, r, h.logger, fmt.Errorf("get limits: %w", err))
+		queuecmd.WriteError(w, r, h.logger, err)
 		return
 	}
 	body := h.body
-	body.Limits.QueuesPerHost = int(limits.QueuesPerHost)
-	body.Limits.ActiveTicketsPerQueue = int(limits.ActiveTicketsPerQueue)
+	body.Limits.QueuesPerHost = int(lim.QueuesPerHost)
+	body.Limits.ActiveTicketsPerQueue = int(lim.ActiveTicketsPerQueue)
+	body.Limits.MembersPerQueue = int(lim.MembersPerQueue)
+	body.Limits.PendingInvitationsPerQueue = int(lim.PendingInvitationsPerQueue)
 	w.Header().Set("Cache-Control", cacheControl)
 	_ = httpx.Write(w, http.StatusOK, body)
 }

@@ -360,7 +360,7 @@ func TestInvitationLimit(t *testing.T) {
 	host := e.user("Host")
 	q := e.queue(host.id)
 	var first invitationResponse
-	for i := 0; i < MaxPendingInvitations; i++ {
+	for i := 0; i < 20; i++ {
 		inv := e.invited(host.id, q, fmt.Sprintf("p%d@example.com", i), "staff")
 		if i == 0 {
 			first = inv
@@ -376,7 +376,7 @@ func TestMemberLimitOnCreate(t *testing.T) {
 	e := newEnv(t)
 	host := e.user("Host")
 	q := e.queue(host.id)
-	e.fill(q, MaxMembers-2)
+	e.fill(q, 20-2)
 	e.invited(host.id, q, "nineteenth@example.com", "staff")
 	e.fill(q, 1)
 	expectProblem(t, "full", e.invite(host.id, q, "late@example.com", "staff"), http.StatusConflict, "member_limit")
@@ -638,7 +638,7 @@ func TestAcceptMemberLimit(t *testing.T) {
 	guest := e.user("Guest")
 	q := e.queue(host.id)
 	inv := e.invited(host.id, q, guest.email, "staff")
-	e.fill(q, MaxMembers-1)
+	e.fill(q, 20-1)
 	before := e.version(q)
 	expectProblem(t, "full", accept(e, guest.id, inv.ID, key()), http.StatusConflict, "member_limit")
 	if e.version(q) != before || e.status(inv.ID) != "pending" {
@@ -655,7 +655,7 @@ func TestConcurrentAcceptsKeepMemberLimit(t *testing.T) {
 	for i, g := range guests {
 		ids[i] = e.invited(host.id, q, g.email, "staff").ID
 	}
-	e.fill(q, MaxMembers-2)
+	e.fill(q, 20-2)
 
 	statuses := make([]int, len(guests))
 	var wg sync.WaitGroup
@@ -681,7 +681,7 @@ func TestConcurrentAcceptsKeepMemberLimit(t *testing.T) {
 	if ok != 1 || full != 2 {
 		t.Errorf("ok %d full %d", ok, full)
 	}
-	if n := e.scalar(`SELECT count(*) FROM queue_member WHERE queue_id = $1`, q).(int64); n != MaxMembers {
+	if n := e.scalar(`SELECT count(*) FROM queue_member WHERE queue_id = $1`, q).(int64); n != 20 {
 		t.Errorf("members %d", n)
 	}
 }

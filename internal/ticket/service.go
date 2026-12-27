@@ -13,6 +13,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/limits"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
@@ -49,9 +50,9 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return fmt.Errorf("count tickets: %w", err)
 		}
-		limits, err := q.GetInstanceLimits(ctx)
+		lim, err := limits.ForQueue(ctx, q, row.ID)
 		if err != nil {
-			return fmt.Errorf("get limits: %w", err)
+			return err
 		}
 		interval, _, err := s.interval(ctx, q, row)
 		if err != nil {
@@ -84,7 +85,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if row.Description.Valid {
 			view.Description = &row.Description.String
 		}
-		if reason := blockedReason(row, counts.Active, limits.ActiveTicketsPerQueue); reason != "" {
+		if reason := blockedReason(row, counts.Active, lim.ActiveTicketsPerQueue); reason != "" {
 			view.BlockedReason = &reason
 		}
 		view.AcceptsJoins = view.BlockedReason == nil
@@ -215,11 +216,11 @@ func (s *Service) addTicket(ctx context.Context, q repo.Querier, row repo.Queue,
 	if err != nil {
 		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("count tickets: %w", err)
 	}
-	limits, err := q.GetInstanceLimits(ctx)
+	lim, err := limits.ForQueue(ctx, q, row.ID)
 	if err != nil {
-		return repo.Queue{}, repo.Ticket{}, fmt.Errorf("get limits: %w", err)
+		return repo.Queue{}, repo.Ticket{}, err
 	}
-	if isFull(row, counts.Active, limits.ActiveTicketsPerQueue) {
+	if isFull(row, counts.Active, lim.ActiveTicketsPerQueue) {
 		return repo.Queue{}, repo.Ticket{}, errQueueFull
 	}
 	updated, err := q.TakeTicketNumber(ctx, row.ID)

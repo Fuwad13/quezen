@@ -21,6 +21,7 @@ import (
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.uber.org/zap"
@@ -853,4 +854,84 @@ func TestChangedLimitsApplyToQueues(t *testing.T) {
 	}
 	e.setLimits(2, 50)
 	e.createQueue(host, map[string]any{"name": "Q"})
+}
+
+func TestCreateQueueCounterCountRange(t *testing.T) {
+	e := newEnv(t)
+	host := e.user("Host")
+	if q := e.createQueue(host, map[string]any{"name": "Q", "counter_count": 5}); q.CounterCount != 5 {
+		t.Errorf("counter_count = %d, want 5", q.CounterCount)
+	}
+
+	res := e.do(call{method: http.MethodPost, path: "/queues", user: host, key: key(), body: map[string]any{"name": "Q", "counter_count": 6}})
+	if res.status != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d body %s", res.status, res.body)
+	}
+	if p := res.problem(t); p.Code != "validation_failed" || len(p.Errors) != 1 || p.Errors[0].Pointer != "/counter_count" || p.Errors[0].Code != "out_of_range" {
+		t.Errorf("problem = %+v", p)
+	}
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM queue`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("queues = %d (%v), want 1", n, err)
+	}
+}
+
+func TestHostQueueLimitHoldsForSimultaneousCreates(t *testing.T) {
+	e := newEnv(t)
+	host := e.user("Host")
+	for range 9 {
+		e.createQueue(host, map[string]any{"name": "Q"})
+	}
+	ctx := context.Background()
+	connect := func() *pgx.Conn {
+		conn, err := pgx.ConnectConfig(ctx, e.pool.Config().ConnConfig)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close(ctx) })
+		return conn
+	}
+	holder, watcher := connect(), connect()
+	tx, err := holder.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `LOCK TABLE queue IN SHARE MODE`); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	results := make([]result, 5)
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i] = e.do(call{method: http.MethodPost, path: "/queues", user: host, key: key(), body: map[string]any{"name": "Q"}})
+		}()
+	}
+	waiting, want := 0, min(len(results), int(e.pool.Config().MaxConns))
+	for deadline := time.Now().Add(1500 * time.Millisecond); waiting < want && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if err := watcher.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if waiting < want {
+		t.Fatalf("%d creates were waiting at once, want %d", waiting, want)
+	}
+	created := 0
+	for _, res := range results {
+		switch {
+		case res.status == http.StatusCreated:
+			created++
+		case res.status != http.StatusConflict || res.problem(t).Code != "host_queue_limit":
+			t.Errorf("status %d body %s", res.status, res.body)
+		}
+	}
+	var n int
+	if err := e.pool.QueryRow(context.Background(), `SELECT count(*) FROM queue`).Scan(&n); err != nil || n != 10 || created != 1 {
+		t.Errorf("created %d, queues = %d (%v), want 1 and 10", created, n, err)
+	}
 }
