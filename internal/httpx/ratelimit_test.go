@@ -143,3 +143,15 @@ func TestSetRateLimitHeaders(t *testing.T) {
 		t.Errorf("RateLimit = %s, want %s", got, want)
 	}
 }
+
+func TestRateLimitDoesNothingWithoutALimiter(t *testing.T) {
+	served := 0
+	user := func(*http.Request) (uuid.UUID, bool) {
+		t.Error("the access token was checked with rate limiting off")
+		return uuid.Nil, false
+	}
+	h := RateLimit(nil, user, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	if got := statusFor(h, ""); got != http.StatusOK || served != 1 {
+		t.Fatalf("status = %d, served = %d", got, served)
+	}
+}

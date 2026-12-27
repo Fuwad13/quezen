@@ -15,6 +15,9 @@ type UserFunc func(*http.Request) (uuid.UUID, bool)
 
 func RateLimit(l *ratelimiter.Limiter, user UserFunc, protected func(*http.Request) bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
+		if l == nil {
+			return next
+		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			check := ratelimiter.Check{
 				ID:  ratelimiter.ID{Name: ratelimiter.Requests, Scope: ratelimiter.IP},
