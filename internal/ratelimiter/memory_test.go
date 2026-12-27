@@ -53,3 +53,20 @@ func TestMemoryStoreForgetsRefilledKeys(t *testing.T) {
 		t.Fatalf("store holds %d entries and %d keys, want none", len(s.entries), s.order.Len())
 	}
 }
+
+func TestMemoryStoreWaitsAtMostOneWindowWhenTheClockStepsBack(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(10_000, 0)
+	s := NewMemoryStore()
+	s.now = func() time.Time { return now }
+	take(t, s, enforced("a", 1, time.Minute))
+
+	now = now.Add(-time.Hour)
+	refused := take(t, s, enforced("a", 1, time.Minute))[0]
+	if refused.OK || refused.RetryAfter > time.Minute {
+		t.Fatalf("after the clock stepped back = %+v, want a wait of at most a minute", refused)
+	}
+
+	now = now.Add(refused.RetryAfter)
+	wantAllowed(t, take(t, s, enforced("a", 1, time.Minute))[0], 0)
+}
