@@ -108,11 +108,12 @@ func newTestEnvWithStore(t *testing.T, c *clock, store Store) *testEnv {
 }
 
 type req struct {
-	method  string
-	path    string
-	cookies []*http.Cookie
-	header  map[string]string
-	body    string
+	method     string
+	path       string
+	cookies    []*http.Cookie
+	header     map[string]string
+	body       string
+	remoteAddr string
 }
 
 func (e *testEnv) do(r req) *httptest.ResponseRecorder {
@@ -129,6 +130,9 @@ func (e *testEnv) do(r req) *httptest.ResponseRecorder {
 	}
 	for k, v := range r.header {
 		hr.Header.Set(k, v)
+	}
+	if r.remoteAddr != "" {
+		hr.RemoteAddr = r.remoteAddr
 	}
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, hr)
@@ -1284,6 +1288,24 @@ func TestSignUpLimit(t *testing.T) {
 	e.signIn()
 	if !slices.Equal(allowed.clients, []string{"192.0.2.1"}) {
 		t.Errorf("sign-ups counted for %v, want one for 192.0.2.1", allowed.clients)
+	}
+}
+
+func TestSignUpsCountPerIPv6Subnet(t *testing.T) {
+	e := newTestEnv(t)
+	refused := e.limitSignUps(false)
+	authURL, signIn := e.startSignIn("")
+	u, err := url.Parse(authURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"state": {u.Query().Get("state")}, "code": {e.idp.authorize(authURL)}}
+
+	rec := e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/callback?" + q.Encode(), cookies: []*http.Cookie{signIn}, remoteAddr: "[2001:db8:1:2:aaaa::1]:1234"})
+
+	wantSignUpRefused(t, e, rec, testAppURL)
+	if want := []string{"2001:db8:1:2::/64"}; !slices.Equal(refused.clients, want) {
+		t.Errorf("sign-ups counted for %v, want %v", refused.clients, want)
 	}
 }
 
