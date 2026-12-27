@@ -51,11 +51,19 @@ func beforeOf(t repo.Ticket) ticketBefore {
 }
 
 func validToken(token string) bool {
-	if len(token) != tokenLen {
+	return isAlphanumeric(token, tokenLen)
+}
+
+func validSlug(slug string) bool {
+	return isAlphanumeric(slug, slugLen)
+}
+
+func isAlphanumeric(s string, length int) bool {
+	if len(s) != length {
 		return false
 	}
-	for i := 0; i < len(token); i++ {
-		if strings.IndexByte(tokenAlphabet, token[i]) < 0 {
+	for i := 0; i < len(s); i++ {
+		if strings.IndexByte(tokenAlphabet, s[i]) < 0 {
 			return false
 		}
 	}

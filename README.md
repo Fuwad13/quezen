@@ -161,32 +161,34 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 
 **Optional**
 
-| Variable                              | Default                 | Description                                                                                 |
-| ------------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------- |
-| `ENV`                                 | `dev`                   | `dev` for readable logs, `prod` for JSON logs.                                              |
-| `ADDR`                                | `:8080`                 | Address the API listens on.                                                                 |
-| `METRICS_ADDR`                        | –                       | Private address for Prometheus metrics, such as `127.0.0.1:9091`. Empty turns them off.     |
-| `API_VERSION`                         | `1.0.0`                 | Version shown in the API docs.                                                              |
-| `EXTERNAL_URL`                        | `localhost:8080`        | Host shown in the API docs.                                                                 |
-| `APP_URL`                             | `http://localhost:3000` | Main origin of the web app. Cookie requests that change data must come from an app origin.  |
-| `APP_EXTRA_ORIGINS`                   | –                       | Other web app origins, comma-separated. List only origins you control.                      |
-| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000` | Origins allowed by CORS, comma-separated.                                                   |
-| `TRUSTED_PROXIES`                     | –                       | CIDRs allowed to set `X-Forwarded-For`, comma-separated.                                    |
-| `PROXY_SECRETS`                       | –                       | Secrets the web app sends to pass on the client's IP, comma-separated, 32+ characters each. |
-| `SHUTDOWN_TIMEOUT`                    | `10s`                   | How long to wait for open requests on shutdown.                                             |
-| `DB_MAX_CONNS`                        | `25`                    | Most connections in the pool.                                                               |
-| `DB_MIN_CONNS`                        | `5`                     | Fewest connections kept open.                                                               |
-| `JWT_AUDIENCE`                        | `quezen`                | Audience of access tokens.                                                                  |
-| `JWT_ISSUER`                          | `quezen`                | Issuer of access tokens.                                                                    |
-| `VAPID_PUBLIC_KEY`                    | –                       | Web Push public key. Set all three `VAPID_*` variables, or none to run without Web Push.    |
-| `VAPID_PRIVATE_KEY`                   | –                       | Web Push private key.                                                                       |
-| `VAPID_SUBJECT`                       | –                       | `mailto:` address or `https` URL that push services can contact.                            |
-| `DELETED_QUEUE_RETENTION_DAYS`        | `7`                     | Days before a deleted queue's data is removed for good, 1 to 3650.                          |
-| `RATELIMITER_ENABLED`                 | `true`                  | Limit requests per client IP. Each API instance counts on its own.                          |
-| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                   | Requests allowed in each window.                                                            |
-| `RATELIMITER_TIMEFRAME`               | `1m`                    | Length of the window.                                                                       |
-| `REDIS_ENABLED`                       | `false`                 | Connect to Redis at startup and check it in `/ready`. Nothing is stored in it yet.          |
-| `REDIS_DSN`                           | matches Docker Compose  | Redis URL.                                                                                  |
+| Variable                              | Default                 | Description                                                                                  |
+| ------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `ENV`                                 | `dev`                   | `dev` for readable logs, `prod` for JSON logs.                                               |
+| `ADDR`                                | `:8080`                 | Address the API listens on.                                                                  |
+| `METRICS_ADDR`                        | –                       | Private address for Prometheus metrics, such as `127.0.0.1:9091`. Empty turns them off.      |
+| `API_VERSION`                         | `1.0.0`                 | Version shown in the API docs.                                                               |
+| `EXTERNAL_URL`                        | `localhost:8080`        | Host shown in the API docs.                                                                  |
+| `APP_URL`                             | `http://localhost:3000` | Main origin of the web app. Cookie requests that change data must come from an app origin.   |
+| `APP_EXTRA_ORIGINS`                   | –                       | Other web app origins, comma-separated. List only origins you control.                       |
+| `CORS_ALLOWED_ORIGINS`                | `http://localhost:3000` | Origins allowed by CORS, comma-separated.                                                    |
+| `TRUSTED_PROXIES`                     | –                       | CIDRs allowed to set `X-Forwarded-For`, comma-separated.                                     |
+| `PROXY_SECRETS`                       | –                       | Secrets the web app sends to pass on the client's IP, comma-separated, 32+ characters each.  |
+| `SHUTDOWN_TIMEOUT`                    | `10s`                   | How long to wait for open requests on shutdown.                                              |
+| `DB_MAX_CONNS`                        | `25`                    | Most connections in the pool.                                                                |
+| `DB_MIN_CONNS`                        | `5`                     | Fewest connections kept open.                                                                |
+| `JWT_AUDIENCE`                        | `quezen`                | Audience of access tokens.                                                                   |
+| `JWT_ISSUER`                          | `quezen`                | Issuer of access tokens.                                                                     |
+| `VAPID_PUBLIC_KEY`                    | –                       | Web Push public key. Set all three `VAPID_*` variables, or none to run without Web Push.     |
+| `VAPID_PRIVATE_KEY`                   | –                       | Web Push private key.                                                                        |
+| `VAPID_SUBJECT`                       | –                       | `mailto:` address or `https` URL that push services can contact.                             |
+| `DELETED_QUEUE_RETENTION_DAYS`        | `7`                     | Days before a deleted queue's data is removed for good, 1 to 3650.                           |
+| `RATELIMITER_ENABLED`                 | `true`                  | Turn on every rate limit: requests per client IP and joins per client and account.           |
+| `RATELIMITER_REQUESTS_PER_TIME_FRAME` | `100`                   | Requests allowed per client IP in each window.                                               |
+| `RATELIMITER_TIMEFRAME`               | `1m`                    | Length of the window.                                                                        |
+| `REDIS_ENABLED`                       | `false`                 | Count rate limits in Redis. The API starts without it and counts in memory until it answers. |
+| `REDIS_DSN`                           | matches Docker Compose  | Redis URL.                                                                                   |
+
+Each rate limit allows its full number at once, then refills evenly over its window.
 
 The goose command also reads `GOOSE_DRIVER` and `GOOSE_MIGRATION_DIR` from `.env`. Keep the values from `.env.example`.
 
@@ -200,6 +202,8 @@ internal/<feature>/       one package per feature, such as queue, ticket and his
 internal/live/            live updates
 internal/notify/          notifications and the Web Push worker
 internal/queuecmd/        the transaction that every queue change runs in
+internal/limits/          what a host or a queue may have
+internal/ratelimiter/     rate limits, counted in Redis or in memory
 internal/httpx/           middleware, requests and responses
 internal/metrics/         Prometheus metrics
 internal/config/          settings from the environment
@@ -223,6 +227,7 @@ Run the checks before you open a pull request:
 
 ```sh
 export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable'
+export TEST_REDIS_URL='redis://default:pass@localhost:6379/15?protocol=3'
 go mod verify
 go build ./...
 go vet ./...
@@ -231,7 +236,7 @@ make gen-sql gen-docs && git diff --exit-code
 make test
 ```
 
-The race detector in `make test` needs a C compiler. Each database test creates its own database and drops it afterwards.
+The race detector in `make test` needs a C compiler. Each database test creates its own database and drops it afterwards, and each Redis test deletes the keys it wrote.
 
 ## License
 

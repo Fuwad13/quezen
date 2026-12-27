@@ -46,14 +46,13 @@ type streamEnv struct {
 	bases    atomic.Int64
 }
 
-func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
+func newStreamEnv(t *testing.T, limiter *ratelimiter.Limiter) *streamEnv {
 	t.Helper()
 	pool := pgtest.New(t)
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
 	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(true)
-	unlimited := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute)
-	h := NewHandler(svc, logger, unlimited, unlimited).WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
+	h := NewHandler(svc, logger, nil).WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	qh := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), testAppURL), fakeAuth(pool, true), httpx.NewValidator(), logger)
 
 	hubCtx, stopHub := context.WithCancel(context.Background())
@@ -95,7 +94,7 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 			accounts.Routes(r)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(httpx.RateLimiterMiddleware(limiter, logger))
+			r.Use(httpx.RateLimit(limiter))
 			s.sh.Routes(r)
 		})
 	})
@@ -111,6 +110,12 @@ func newStreamEnv(t *testing.T, limiter ratelimiter.RateLimiter) *streamEnv {
 	waitForListener(t, pool)
 	s.host = s.user("Host")
 	return s
+}
+
+func requestsRule(limit int) ratelimiter.Settings {
+	return ratelimiter.Settings{
+		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}: {Limit: limit, Window: time.Hour, Mode: ratelimiter.Enforce},
+	}
 }
 
 func waitForListener(t *testing.T, pool *pgxpool.Pool) {
@@ -147,7 +152,7 @@ func (s *streamEnv) deleteQueue(id int64) {
 }
 
 type sse struct {
-	id, event, data, comment string
+	id, event, data string
 }
 
 type stream struct {
@@ -208,8 +213,6 @@ func (s *streamEnv) openWith(path string, header http.Header) *stream {
 					st.events <- e
 				}
 				e = sse{}
-			case strings.HasPrefix(line, ":"):
-				e.comment = strings.TrimSpace(line[1:])
 			case strings.HasPrefix(line, "id: "):
 				e.id = line[4:]
 			case strings.HasPrefix(line, "event: "):
@@ -470,7 +473,7 @@ func TestPublicStreamCoalescesABurst(t *testing.T) {
 }
 
 func TestPublicStreamOpenErrors(t *testing.T) {
-	s := newStreamEnv(t, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 3, time.Minute))
+	s := newStreamEnv(t, testLimiter(t, nil, requestsRule(3)))
 	resp := s.get("/public/queues/nosuchqueue1/stream")
 	if resp.StatusCode != http.StatusNotFound || problemCode(t, resp) != "not_found" {
 		t.Fatalf("unknown slug status = %d", resp.StatusCode)
@@ -698,7 +701,7 @@ func TestTicketStreamOnAnEndedTicket(t *testing.T) {
 }
 
 func TestTicketStreamOpenErrors(t *testing.T) {
-	s := newStreamEnv(t, ratelimiter.NewFixedWindowRateLimiter(t.Context(), 4, time.Minute))
+	s := newStreamEnv(t, testLimiter(t, nil, requestsRule(4)))
 	for _, token := range []string{"short", strings.Repeat("A", tokenLen)} {
 		resp := s.get("/tickets/" + token + "/stream")
 		if resp.StatusCode != http.StatusNotFound || problemCode(t, resp) != "not_found" {

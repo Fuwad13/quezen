@@ -98,11 +98,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 	return view, err
 }
 
-func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, req joinRequest, acct *account) (queuecmd.Response, string, error) {
-	name, err := checkJoin(req, acct)
-	if err != nil {
-		return queuecmd.Response{}, "", err
-	}
+func (s *Service) Join(ctx context.Context, slug string, idem queuecmd.Idempotency, name string, acct *account) (queuecmd.Response, string, error) {
 	if acct != nil {
 		idem.RequestHash = acct.requestHash(idem.RequestHash)
 	}

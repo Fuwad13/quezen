@@ -27,7 +27,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -84,7 +83,6 @@ func newEnv(t *testing.T) *env {
 	ah := auth.NewHandler(authService, origins, logger)
 	store := postgresql.NewStore(pool)
 	validate := httpx.NewValidator()
-	limiter := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute)
 	tickets := ticket.NewService(store, appURL, bytes.Repeat([]byte{7}, 32))
 
 	r := chi.NewRouter()
@@ -96,7 +94,7 @@ func newEnv(t *testing.T) *env {
 		invitation.NewHandler(invitation.NewService(store), ah.RequireUser, validate, logger).Routes(r)
 		counter.NewHandler(counter.NewService(store), ah.RequireUser, logger).Routes(r)
 		history.NewHandler(history.NewService(store), ah.RequireUser, logger).Routes(r)
-		ticket.NewHandler(tickets, logger, limiter, limiter).WithAuth(ah.OptionalUser, ah.RequireUser).Routes(r)
+		ticket.NewHandler(tickets, logger, nil).WithAuth(ah.OptionalUser, ah.RequireUser).Routes(r)
 		ticket.NewMemberHandler(tickets, ah.RequireUser, logger).Routes(r)
 	})
 	return &env{t: t, pool: pool, router: r}

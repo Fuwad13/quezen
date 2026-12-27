@@ -1,0 +1,49 @@
+package ratelimiter
+
+import "time"
+
+type Name string
+
+type Scope string
+
+type Mode string
+
+const (
+	Requests  Name = "requests"
+	JoinQueue Name = "join_queue"
+	JoinTotal Name = "join_total"
+
+	IP   Scope = "ip"
+	User Scope = "user"
+
+	Off     Mode = "off"
+	Report  Mode = "report"
+	Enforce Mode = "enforce"
+)
+
+type ID struct {
+	Name  Name
+	Scope Scope
+}
+
+type Rule struct {
+	Limit  int
+	Window time.Duration
+	Mode   Mode
+}
+
+type Settings map[ID]Rule
+
+func Defaults() Settings {
+	return Settings{
+		{Requests, IP}:    {Limit: 100, Window: time.Minute, Mode: Enforce},
+		{JoinQueue, IP}:   {Limit: 5, Window: time.Minute, Mode: Enforce},
+		{JoinQueue, User}: {Limit: 5, Window: time.Minute, Mode: Enforce},
+		{JoinTotal, IP}:   {Limit: 30, Window: time.Hour, Mode: Enforce},
+		{JoinTotal, User}: {Limit: 30, Window: time.Hour, Mode: Enforce},
+	}
+}
+
+func (s Settings) Current() Settings {
+	return s
+}

@@ -12,6 +12,7 @@ import (
 
 const (
 	tokenLen      = 22
+	slugLen       = 12
 	tokenAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 )
 

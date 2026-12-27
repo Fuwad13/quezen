@@ -11,7 +11,7 @@ Notes for running the API in production. The [README](README.md#configuration) l
 Two routes help with monitoring, and neither is rate limited:
 
 - `/api/v1/health` answers when the process is up.
-- `/api/v1/ready` also checks PostgreSQL, and Redis when it is enabled. It answers `503` if one is unavailable.
+- `/api/v1/ready` also checks PostgreSQL, and Redis when it is enabled. It answers `503` if PostgreSQL is unavailable. A Redis that does not answer shows as `degraded` and the answer stays `200`.
 
 ## Metrics
 
@@ -43,6 +43,9 @@ To turn metrics on:
 | `queue_lock_wait_seconds`       |                             | Time taken by the queries that lock a queue row                       |
 | `notification_attempts_total`   | `channel`, `result`         | Stored notification attempts: `sent`, `retry` or `failed`             |
 | `notification_lag_seconds`      | `channel`                   | Time from when a message was first due to when it was sent            |
+| `rate_limit_refusals_total`     | `limit`, `scope`, `outcome` | Refusals by rate limits: `blocked`, or `would_block` in report mode   |
+| `rate_limit_redis_errors_total` |                             | Rate limit checks that failed in Redis or took too long               |
+| `rate_limit_fallback_active`    |                             | `1` while limits are counted in memory after a Redis error, else `0`  |
 | `db_pool_connections`           | `state`                     | Database connections: `in_use` or `idle`                              |
 | `db_pool_max_connections`       |                             | Most connections the pool may open                                    |
 | `db_pool_waits_total`           |                             | Times a connection had to be waited for                               |
@@ -110,7 +113,7 @@ Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` together. The AP
 
 ## Client IPs
 
-The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all users would share one rate limit.
+The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all users would share the same rate limits.
 
 **With `PROXY_SECRETS`.** Use this when the web app's addresses aren't fixed, as on Vercel. The web app sends two headers from its server code:
 
@@ -121,7 +124,23 @@ To change the secret, list the new and old ones, move the web app to the new one
 
 **With `TRUSTED_PROXIES`.** Use this when a proxy with a fixed address adds the client's IP to `X-Forwarded-For`. List only proxies you control.
 
-If neither matches, the API uses the address of the connection. The rate limiter keeps its counts in memory, so each instance counts on its own.
+If neither matches, the API uses the address of the connection. Rate limits for requests and joins count against this IP, and joins by signed-in users also count against their account.
+
+## Redis
+
+Redis is optional. It holds the rate limit counts, so that several instances share them and they survive an API restart. Without it, each instance counts in memory on its own.
+
+To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service or a server next to the API. Keep it in the API's region, as each limited request waits for it, and use a `rediss://` URL when it isn't local. `REDIS_DSN` must point to the primary, through an endpoint without cluster mode: the API writes to Redis and doesn't follow cluster redirects.
+
+If the API signs in as an ACL user, allow it:
+
+- `EVALSHA`, `EVAL`, `TIME`, `GET` and `SET`, on keys starting with `{quezen:rl}:`
+- `PING`
+- the connection commands `HELLO`, `AUTH`, `SELECT` and `CLIENT`
+
+`PING` can work while the script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
+
+A `REDIS_DSN` that can't be parsed stops the API at startup. A Redis that can't be reached doesn't: the API logs a warning and counts in memory. A check that fails or takes longer than 50 ms does the same for five seconds, then Redis is tried again. `rate_limit_redis_errors_total` and `rate_limit_fallback_active` in [Metrics](#metrics) show this.
 
 ## Several web app origins
 

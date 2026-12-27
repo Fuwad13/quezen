@@ -2,7 +2,6 @@ package ticket
 
 import (
 	"net/http"
-	"time"
 
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
@@ -11,38 +10,22 @@ import (
 	"go.uber.org/zap"
 )
 
-const (
-	JoinsPerQueueLimit  = 5
-	JoinsPerQueueWindow = time.Minute
-	JoinsPerIPLimit     = 30
-	JoinsPerIPWindow    = time.Hour
-)
-
 type Handler struct {
 	svc          *Service
 	logger       *zap.SugaredLogger
-	joinPerQueue ratelimiter.RateLimiter
-	joinPerIP    ratelimiter.RateLimiter
+	limiter      *ratelimiter.Limiter
 	optionalUser func(http.Handler) http.Handler
 	requireUser  func(http.Handler) http.Handler
 }
 
-func NewHandler(svc *Service, logger *zap.SugaredLogger, joinPerQueue, joinPerIP ratelimiter.RateLimiter) *Handler {
-	return &Handler{svc: svc, logger: logger, joinPerQueue: joinPerQueue, joinPerIP: joinPerIP}
+func NewHandler(svc *Service, logger *zap.SugaredLogger, limiter *ratelimiter.Limiter) *Handler {
+	return &Handler{svc: svc, logger: logger, limiter: limiter}
 }
 
 func (h *Handler) Routes(r chi.Router) {
 	r.Route("/public/queues/{slug}", func(r chi.Router) {
 		r.Get("/", h.publicQueue)
-		r.With(
-			middlewareOr(h.optionalUser),
-			httpx.RateLimitBy(h.joinPerQueue, h.logger, func(r *http.Request) string {
-				return httpx.RemoteClientIP(r) + "|" + chi.URLParam(r, "slug")
-			}),
-			httpx.RateLimitBy(h.joinPerIP, h.logger, httpx.RemoteClientIP),
-			h.perAccount(h.joinPerQueue, func(r *http.Request) string { return "|" + chi.URLParam(r, "slug") }),
-			h.perAccount(h.joinPerIP, func(*http.Request) string { return "" }),
-		).Post("/tickets", h.join)
+		r.With(middlewareOr(h.optionalUser)).Post("/tickets", h.join)
 	})
 	r.Get("/tickets/{ticketToken}", h.ticket)
 	r.Patch("/tickets/{ticketToken}", h.setNotifications)
@@ -50,6 +33,21 @@ func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tickets/{ticketToken}/push-subscriptions", h.subscribePush)
 	r.Delete("/tickets/{ticketToken}/push-subscriptions/{subscriptionId}", h.unsubscribePush)
 	h.meRoutes(r)
+}
+
+func joinChecks(ip, slug string, acct *account) []ratelimiter.Check {
+	checks := []ratelimiter.Check{
+		{ID: ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}, Key: ip + "|" + slug},
+		{ID: ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP}, Key: ip},
+	}
+	if acct != nil {
+		id := acct.ID.String()
+		checks = append(checks,
+			ratelimiter.Check{ID: ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.User}, Key: id + "|" + slug},
+			ratelimiter.Check{ID: ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.User}, Key: id},
+		)
+	}
+	return checks
 }
 
 // @Summary		Get a queue's public page
@@ -84,7 +82,7 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
 // @Description	Sign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.
 // @Description	An access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.
-// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit.
+// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit. Each limit allows its full number at once, then refills evenly over its window. A request whose key, body or fields are refused (400, or 422 `validation_failed` or `sms_not_enabled`), or whose slug is not 12 letters or digits, does not count against these; a retry with the same key does count.
 // @Tags			public
 // @Accept			json
 // @Produce		json,application/problem+json
@@ -116,7 +114,22 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 	if !httpx.ReadBody(w, r, &req) {
 		return
 	}
-	resp, token, err := h.svc.Join(r.Context(), chi.URLParam(r, "slug"), idem, req, accountFrom(r))
+	acct := accountFrom(r)
+	name, err := checkJoin(req, acct)
+	if err != nil {
+		queuecmd.WriteError(w, r, h.logger, err)
+		return
+	}
+	slug := chi.URLParam(r, "slug")
+	if !validSlug(slug) {
+		queuecmd.WriteError(w, r, h.logger, queuecmd.ErrNotFound)
+		return
+	}
+	if d := h.limiter.Allow(r.Context(), joinChecks(httpx.RemoteClientIP(r), slug, acct)...); !d.Allowed {
+		httpx.WriteRateLimited(w, r, d)
+		return
+	}
+	resp, token, err := h.svc.Join(r.Context(), slug, idem, name, acct)
 	if err == nil {
 		w.Header().Set("Location", ticketPath+token)
 	}

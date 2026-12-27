@@ -3,11 +3,9 @@ package ticket
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 )
@@ -16,9 +14,7 @@ func newChannelEnv(t *testing.T, webPush bool) *env {
 	t.Helper()
 	pool := pgtest.New(t)
 	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush)
-	h := NewHandler(svc, zap.NewNop().Sugar(),
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour))
+	h := NewHandler(svc, zap.NewNop().Sugar(), nil)
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
 	return &env{t: t, pool: pool, router: r}

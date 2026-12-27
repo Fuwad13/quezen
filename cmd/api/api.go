@@ -67,7 +67,7 @@ type application struct {
 	admin         *admin.Handler
 	account       *account.Handler
 	streams       router
-	rateLimiter   ratelimiter.RateLimiter
+	limiter       *ratelimiter.Limiter
 }
 
 func newApplication(
@@ -85,7 +85,7 @@ func newApplication(
 	memberTicketHandler *ticket.MemberHandler,
 	channelHandler *channel.Handler,
 	streams router,
-	rateLimiter ratelimiter.RateLimiter,
+	limiter *ratelimiter.Limiter,
 ) *application {
 	return &application{
 		cfg:           cfg,
@@ -102,7 +102,7 @@ func newApplication(
 		memberTickets: memberTicketHandler,
 		channels:      channelHandler,
 		streams:       streams,
-		rateLimiter:   rateLimiter,
+		limiter:       limiter,
 	}
 }
 
@@ -134,7 +134,7 @@ func (app *application) mount() {
 		healthHandler.Routes(r)
 
 		r.Group(func(r chi.Router) {
-			r.Use(httpx.RateLimiterMiddleware(app.rateLimiter, app.logger))
+			r.Use(httpx.RateLimit(app.limiter))
 			r.Get("/docs", http.RedirectHandler(apiBasePath+"/docs/index.html", http.StatusMovedPermanently).ServeHTTP)
 			r.Get("/docs/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 

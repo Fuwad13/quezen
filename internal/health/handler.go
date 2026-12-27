@@ -10,7 +10,10 @@ import (
 	"go.uber.org/zap"
 )
 
-const readyTimeout = 2 * time.Second
+const (
+	postgresTimeout = 2 * time.Second
+	redisTimeout    = 500 * time.Millisecond
+)
 
 type Pinger interface {
 	Ping(ctx context.Context) error
@@ -51,36 +54,35 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Readiness check
-// @Description	Pings PostgreSQL, and Redis when enabled. Each check is `ok` or `unavailable`; any `unavailable` check makes the status `unavailable` with a 503.
+// @Description	Pings PostgreSQL, and Redis when enabled. The `postgres` check is `ok` or `unavailable`; `unavailable` makes the status `unavailable` with a 503. The `redis` check is `ok` or `degraded`; `degraded` leaves the status alone, as the API keeps serving without Redis.
 // @Tags			health
 // @Produce		json
 // @Success		200	{object}	readyResponse
 // @Failure		503	{object}	readyResponse
 // @Router			/ready [get]
 func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
-	defer cancel()
-
 	resp := readyResponse{Status: "ok", Checks: map[string]string{}}
 	status := http.StatusOK
 
-	check := func(name string, p Pinger) {
+	check := func(name string, p Pinger, timeout time.Duration, failed string) bool {
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
+		defer cancel()
 		if err := p.Ping(ctx); err != nil {
 			h.logger.Warnw("readiness check failed", "dependency", name, "error", err)
-			resp.Checks[name] = "unavailable"
-			status = http.StatusServiceUnavailable
-			return
+			resp.Checks[name] = failed
+			return false
 		}
 		resp.Checks[name] = "ok"
+		return true
 	}
 
-	check("postgres", h.postgres)
-	if h.redis != nil {
-		check("redis", h.redis)
-	}
-
-	if status != http.StatusOK {
+	if !check("postgres", h.postgres, postgresTimeout, "unavailable") {
 		resp.Status = "unavailable"
+		status = http.StatusServiceUnavailable
 	}
+	if h.redis != nil {
+		check("redis", h.redis, redisTimeout, "degraded")
+	}
+
 	_ = httpx.Write(w, status, resp)
 }

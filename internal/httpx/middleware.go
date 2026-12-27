@@ -5,47 +5,17 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
-	"math"
 	"net"
 	"net/http"
 	"net/netip"
 	"runtime/debug"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"go.uber.org/zap"
 )
-
-func RateLimiterMiddleware(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger) func(http.Handler) http.Handler {
-	return RateLimitBy(rl, logger, RemoteClientIP)
-}
-
-func RateLimitBy(rl ratelimiter.RateLimiter, logger *zap.SugaredLogger, key func(*http.Request) string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		if rl == nil {
-			return next
-		}
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			allow, retryAfter, err := rl.Allow(r.Context(), key(r))
-			if err != nil {
-				logger.Warnw("rate limiter failed, allowing request",
-					"error", err,
-					"request_id", middleware.GetReqID(r.Context()),
-				)
-			}
-			if !allow {
-				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retryAfter.Seconds()))))
-				_ = WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "Too many requests")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-}
 
 func Timeout(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

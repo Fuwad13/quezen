@@ -3,11 +3,25 @@ package cache
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 )
+
+var errInvalidDSN = errors.New("invalid redis dsn, want redis:// or rediss://user:password@host:port/database and no unsupported query parameters")
+
+type redisLogger struct {
+	logger *zap.SugaredLogger
+}
+
+func (l redisLogger) Printf(_ context.Context, format string, v ...any) {
+	l.logger.Debugf(format, v...)
+}
+
+func SetLogger(logger *zap.SugaredLogger) {
+	redis.SetLogger(redisLogger{logger: logger})
+}
 
 type RedisClient struct {
 	client *redis.Client
@@ -16,21 +30,21 @@ type RedisClient struct {
 func NewRedisClient(dsn string) (*RedisClient, error) {
 	opts, err := redis.ParseURL(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse redis dsn: %w", err)
+		return nil, errInvalidDSN
 	}
-	c := redis.NewClient(opts)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := c.Ping(ctx).Err(); err != nil {
-		_ = c.Close()
-		return nil, fmt.Errorf("failed to ping redis: %w", err)
-	}
+	opts.ContextTimeoutEnabled = true
+	opts.MaxRetries = -1
+	opts.DialTimeout = time.Second
+	opts.DialerRetries = 1
+	opts.MinIdleConns = 5
 
 	return &RedisClient{
-		client: c,
+		client: redis.NewClient(opts),
 	}, nil
+}
+
+func (rc *RedisClient) Redis() *redis.Client {
+	return rc.client
 }
 
 func (rc *RedisClient) Get(ctx context.Context, key string) ([]byte, error) {
