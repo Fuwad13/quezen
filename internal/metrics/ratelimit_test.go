@@ -14,6 +14,7 @@ func TestRateLimitSeriesStartAtZero(t *testing.T) {
 	_, values := scrape(t)
 	for _, rule := range [][2]string{
 		{"requests", "ip"},
+		{"requests_protected", "ip"},
 		{"join_queue", "ip"},
 		{"join_queue", "user"},
 		{"join_total", "ip"},

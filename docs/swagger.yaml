@@ -2582,7 +2582,7 @@ paths:
   /admin/rate-limits:
     get:
       description: |-
-        Every rate limit with its current and default values, always in this order: `requests` (every API request except /health and /ready, per IP), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address; scope `user` counts the joins of signed-in users per account, on top of the IP limits. A limit allows `limit` requests per `window_seconds`.
+        Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes, per IP), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address; scope `user` counts the joins of signed-in users per account, on top of the IP limits. A limit allows `limit` requests per `window_seconds`.
         `mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.
         `updated_at` and `updated_by` are null while a limit has its default values; `updated_by` is also null when that admin's account is gone. `enabled` is false when rate limiting is turned off for this instance, so no limit is applied. `store` says where this instance counts right now: `redis`, or `memory` when Redis is not configured or is failing.
         Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token.

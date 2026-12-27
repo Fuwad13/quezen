@@ -20,7 +20,7 @@ func validConfig() *Config {
 		Google:      GoogleConfig{ClientID: "id", ClientSecret: "secret", RedirectURL: "http://localhost:3000/api/v1/auth/google/callback"},
 		JWT:         JWTConfig{Issuer: "quezen", Audience: "quezen", KeyID: "k1", PrivateKey: pk, SignInCookieKey: make([]byte, 32)},
 		Ticket:      TicketConfig{TokenSecret: make([]byte, 32)},
-		RateLimiter: RateLimiterConfig{Enabled: true, RequestPerTimeFrame: 100, TimeFrame: time.Minute},
+		RateLimiter: RateLimiterConfig{Enabled: true},
 		Cleanup:     CleanupConfig{DeletedQueueRetentionDays: 7},
 	}
 }
@@ -102,14 +102,14 @@ func TestGetStringArrayTrims(t *testing.T) {
 func TestLoadReportsParseErrors(t *testing.T) {
 	setAuthEnv(t)
 	t.Setenv("DB_MAX_CONNS", "many")
-	t.Setenv("RATELIMITER_TIMEFRAME", "soon")
+	t.Setenv("SHUTDOWN_TIMEOUT", "soon")
 	t.Setenv("REDIS_ENABLED", "maybe")
 
 	_, err := Load()
 	if err == nil {
 		t.Fatal("Load() error = nil, want parse errors")
 	}
-	for _, key := range []string{"DB_MAX_CONNS", "RATELIMITER_TIMEFRAME", "REDIS_ENABLED"} {
+	for _, key := range []string{"DB_MAX_CONNS", "SHUTDOWN_TIMEOUT", "REDIS_ENABLED"} {
 		if !strings.Contains(err.Error(), key+":") {
 			t.Errorf("Load() error = %v, want mention of %s", err, key)
 		}
@@ -123,11 +123,25 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || cfg.RateLimiter.TimeFrame != time.Minute || cfg.App.ShutdownTimeout != 10*time.Second || cfg.Cleanup.DeletedQueueRetentionDays != 7 {
+	if cfg.DB.DSN != "postgres://localhost/quezen" || cfg.DB.MaxConns != 25 || !cfg.RateLimiter.Enabled || cfg.App.ShutdownTimeout != 10*time.Second || cfg.Cleanup.DeletedQueueRetentionDays != 7 {
 		t.Fatalf("Load() = %+v", cfg)
 	}
 	if len(cfg.JWT.PrivateKey) != ed25519.PrivateKeySize || cfg.App.AppURL != "http://localhost:3000" {
 		t.Fatalf("Load() JWT = %+v, AppURL = %q", cfg.JWT, cfg.App.AppURL)
+	}
+}
+
+func TestLoadIgnoresTheRemovedRateLimitSettings(t *testing.T) {
+	setAuthEnv(t)
+	t.Setenv("RATELIMITER_REQUESTS_PER_TIME_FRAME", "0")
+	t.Setenv("RATELIMITER_TIMEFRAME", "soon")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate() error = %v", err)
 	}
 }
 

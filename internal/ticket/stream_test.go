@@ -94,7 +94,7 @@ func newStreamEnv(t *testing.T, limiter *ratelimiter.Limiter) *streamEnv {
 			accounts.Routes(r)
 		})
 		r.Group(func(r chi.Router) {
-			r.Use(httpx.RateLimit(limiter))
+			r.Use(httpx.RateLimit(limiter, nil))
 			s.sh.Routes(r)
 		})
 	})

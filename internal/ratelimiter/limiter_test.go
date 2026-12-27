@@ -191,7 +191,7 @@ func TestDecisionReportsTheTightestPolicy(t *testing.T) {
 		reported: {Limit: 1, Window: time.Minute, Mode: Report},
 	}, nil)
 
-	got := l.Allow(t.Context(), Check{loose, "a"}, Check{tight, "a"}, Check{reported, "a"})
+	got := l.Allow(t.Context(), Check{loose, "a", nil}, Check{tight, "a", nil}, Check{reported, "a", nil})
 
 	if !got.Allowed || got.RetryAfter != 0 || got.Policy == nil {
 		t.Fatalf("decision = %+v, want allowed with a policy", got)
@@ -213,7 +213,7 @@ func TestRefusalReportsTheLongestWait(t *testing.T) {
 		open:     {Limit: 5, Window: time.Minute, Mode: Enforce},
 		reported: {Limit: 1, Window: 24 * time.Hour, Mode: Report},
 	}, nil)
-	checks := []Check{{short, "a"}, {long, "a"}, {open, "a"}, {reported, "a"}}
+	checks := []Check{{short, "a", nil}, {long, "a", nil}, {open, "a", nil}, {reported, "a", nil}}
 	wantDecision(t, l.Allow(t.Context(), checks...), true)
 	wouldBlock := refusals(t, reported, "would_block")
 	blocked := map[ID]float64{}
@@ -501,5 +501,30 @@ func TestMemoryFailureAllows(t *testing.T) {
 
 	if !got.Allowed || got.Policy != nil || logs.Len() != 1 {
 		t.Fatalf("decision = %+v with %d log entries, want allowed without a policy and logged once", got, logs.Len())
+	}
+}
+
+func TestFixedRuleReplacesTheSettings(t *testing.T) {
+	for name, settings := range map[string]Settings{
+		"not in the settings": {},
+		"off in the settings": {{RequestsProtected, IP}: {Limit: 1, Window: time.Minute, Mode: Off}},
+		"higher in settings":  {{RequestsProtected, IP}: {Limit: 100, Window: time.Minute, Mode: Enforce}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newTestLimiter(settings, nil)
+			check := Check{ID: ID{RequestsProtected, IP}, Key: "a", Fixed: &Rule{Limit: 1, Window: time.Minute, Mode: Enforce}}
+			wantDecision(t, l.Allow(t.Context(), check), true)
+			wantDecision(t, l.Allow(t.Context(), check), false)
+		})
+	}
+}
+
+func TestProtectedRequestsAreNotASetting(t *testing.T) {
+	if _, ok := Defaults()[ID{RequestsProtected, IP}]; ok {
+		t.Fatal("requests_protected can be changed")
+	}
+	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
+	if ProtectedRule != want {
+		t.Fatalf("ProtectedRule = %+v, want %+v", ProtectedRule, want)
 	}
 }

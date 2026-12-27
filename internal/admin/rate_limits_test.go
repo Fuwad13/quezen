@@ -244,6 +244,7 @@ func TestRateLimitsValidation(t *testing.T) {
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "mode": ""}]}`, "/limits/0/mode", "not_allowed"},
 		{`{"limits": [{"name": "requests", "scope": "user", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"name": "sign_up", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
+		{`{"limits": [{"name": "requests_protected", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"limit": 1}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [` + valid + `, ` + valid + `]}`, "/limits/1/name", "not_allowed"},
 		{`{"limits": [{"name": "join_queue", "scope": "ip"}]}`, "/limits/0", "no_fields"},
@@ -422,9 +423,10 @@ func TestRateLimitsDatabaseFailure(t *testing.T) {
 	wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, uuid.NewString(), `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`), http.StatusInternalServerError, "internal_error")
 }
 
-func TestRateLimitRoutesAreLimitedByWhatTheySave(t *testing.T) {
+func TestRateLimitRoutesKeepTheProtectedLimit(t *testing.T) {
 	e := newEnv(t)
-	limited := httpx.RateLimit(ratelimiter.New(e.settings, nil, zap.NewNop().Sugar()))(e.router)
+	limiter := ratelimiter.New(e.settings, nil, zap.NewNop().Sugar())
+	limited := httpx.RateLimit(limiter, func(*http.Request) bool { return true })(e.router)
 	send := func(method, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/v1/admin/rate-limits", strings.NewReader(body))
 		req.Header.Set("X-Test-User", e.admin.String())
@@ -433,11 +435,21 @@ func TestRateLimitRoutesAreLimitedByWhatTheySave(t *testing.T) {
 		return rec
 	}
 	e.patchRateLimits(`{"limits": [{"name": "requests", "scope": "ip", "limit": 1}]}`)
-	decode[rateLimits](t, send(http.MethodGet, ""), http.StatusOK)
-	for _, rec := range []*httptest.ResponseRecorder{
-		send(http.MethodGet, ""),
-		send(http.MethodPatch, `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`),
+	for range 3 {
+		decode[rateLimits](t, send(http.MethodGet, ""), http.StatusOK)
+	}
+	check := ratelimiter.Check{
+		ID:    ratelimiter.ID{Name: ratelimiter.RequestsProtected, Scope: ratelimiter.IP},
+		Key:   httpx.RemoteClientIP(httptest.NewRequest(http.MethodGet, "/", nil)),
+		Fixed: &ratelimiter.ProtectedRule,
+	}
+	for _, request := range []struct{ method, body string }{
+		{http.MethodGet, ""},
+		{http.MethodPatch, `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`},
 	} {
+		for limiter.Allow(context.Background(), check).Allowed {
+		}
+		rec := send(request.method, request.body)
 		wantProblem(t, rec, http.StatusTooManyRequests, "rate_limited")
 		if seconds, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || seconds < 1 {
 			t.Fatalf("Retry-After = %q", rec.Header().Get("Retry-After"))

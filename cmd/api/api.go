@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Fuwad13/quezen/docs"
@@ -134,7 +135,7 @@ func (app *application) mount() {
 		healthHandler.Routes(r)
 
 		r.Group(func(r chi.Router) {
-			r.Use(httpx.RateLimit(app.limiter))
+			r.Use(httpx.RateLimit(app.limiter, protectedRoute))
 			r.Get("/docs", http.RedirectHandler(apiBasePath+"/docs/index.html", http.StatusMovedPermanently).ServeHTTP)
 			r.Get("/docs/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 
@@ -185,6 +186,19 @@ func (app *application) mount() {
 	})
 
 	app.mux = r
+}
+
+func protectedRoute(r *http.Request) bool {
+	switch r.URL.Path {
+	case apiBasePath + "/me",
+		apiBasePath + "/auth/google/start",
+		apiBasePath + "/auth/google/callback",
+		apiBasePath + "/auth/handoff":
+		return r.Method == http.MethodGet
+	case apiBasePath + "/auth/refresh":
+		return r.Method == http.MethodPost
+	}
+	return strings.HasPrefix(r.URL.Path, apiBasePath+"/admin/")
 }
 
 func (app *application) run(ctx context.Context) error {

@@ -112,7 +112,7 @@ func newHarness(t *testing.T, timeouts time.Duration) *harness {
 	r.Use(httpx.NoStore)
 	r.Use(httpx.RequestLogger(logger))
 	r.Use(httpx.Recoverer(logger))
-	r.Use(httpx.RateLimit(nil))
+	r.Use(httpx.RateLimit(nil, nil))
 	r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
 		h.st.ServeUntil(w, r, h.sub, h.done, Session{Until: h.until, Ended: h.ended}, h.first, func(n int64) (Frame, error) { return h.reload(n) }, func(m Message) any {
 			out := map[string]any{"type": m.Type, "version": m.Version}

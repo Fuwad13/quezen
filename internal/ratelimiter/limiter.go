@@ -19,8 +19,9 @@ type Source interface {
 }
 
 type Check struct {
-	ID  ID
-	Key string
+	ID    ID
+	Key   string
+	Fixed *Rule
 }
 
 type PolicyState struct {
@@ -71,6 +72,9 @@ func (l *Limiter) Allow(ctx context.Context, checks ...Check) Decision {
 	takes := make([]Take, 0, len(checks))
 	for _, c := range checks {
 		rule, ok := settings[c.ID]
+		if c.Fixed != nil {
+			rule, ok = *c.Fixed, true
+		}
 		if !ok || rule.Mode == Off {
 			continue
 		}

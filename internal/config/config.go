@@ -78,9 +78,7 @@ type TicketConfig struct {
 }
 
 type RateLimiterConfig struct {
-	Enabled             bool
-	RequestPerTimeFrame int
-	TimeFrame           time.Duration
+	Enabled bool
 }
 
 type RedisConfig struct {
@@ -148,9 +146,7 @@ func Load() (*Config, error) {
 			TokenSecret: read(&errs, "TICKET_TOKEN_SECRET", nil, GetBase64),
 		},
 		RateLimiter: RateLimiterConfig{
-			Enabled:             read(&errs, "RATELIMITER_ENABLED", true, GetBool),
-			RequestPerTimeFrame: read(&errs, "RATELIMITER_REQUESTS_PER_TIME_FRAME", 100, GetInt),
-			TimeFrame:           read(&errs, "RATELIMITER_TIMEFRAME", time.Minute, GetDuration),
+			Enabled: read(&errs, "RATELIMITER_ENABLED", true, GetBool),
 		},
 		Redis: RedisConfig{
 			Enabled: read(&errs, "REDIS_ENABLED", false, GetBool),
@@ -233,14 +229,6 @@ func (c *Config) Validate() error {
 	}
 	if len(c.Ticket.TokenSecret) != ticketSecretLen {
 		errs = append(errs, fmt.Errorf("TICKET_TOKEN_SECRET must be %d bytes, base64 encoded", ticketSecretLen))
-	}
-	if c.RateLimiter.Enabled {
-		if c.RateLimiter.RequestPerTimeFrame < 1 {
-			errs = append(errs, errors.New("RATELIMITER_REQUESTS_PER_TIME_FRAME must be at least 1"))
-		}
-		if c.RateLimiter.TimeFrame <= 0 {
-			errs = append(errs, errors.New("RATELIMITER_TIMEFRAME must be a positive duration"))
-		}
 	}
 	if c.Redis.Enabled && c.Redis.DSN == "" {
 		errs = append(errs, errors.New("REDIS_DSN is required when REDIS_ENABLED is true"))
