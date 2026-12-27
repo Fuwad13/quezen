@@ -415,3 +415,38 @@ func TestASignedInUserHasOneBucketAndLeavesTheIPAlone(t *testing.T) {
 	wantMeta(t, app, http.StatusOK, "192.0.2.1", nil, "a guest on the first IP")
 	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", nil, "the guest again")
 }
+
+func TestProtectedRoutesCountASignedInUserByAccount(t *testing.T) {
+	key := testKey(t)
+	later := time.Now().Add(auth.AccessTokenTTL)
+	app := signInApp(t, key, 1000, 1000)
+	refresh := func(credential func(*http.Request)) int {
+		req := httptest.NewRequest(http.MethodPost, apiBasePath+"/auth/refresh", nil)
+		req.RemoteAddr = "192.0.2.1:1234"
+		if credential != nil {
+			credential(req)
+		}
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	spent := inHeader(signedToken(t, key, uuid.New(), later))
+
+	refused := false
+	for range 2 * ratelimiter.ProtectedRule.Limit {
+		if refused = refresh(spent) == http.StatusTooManyRequests; refused {
+			break
+		}
+	}
+	if !refused {
+		t.Fatal("the signed-in user was never refused")
+	}
+	for who, credential := range map[string]func(*http.Request){
+		"another user on that IP": inHeader(signedToken(t, key, uuid.New(), later)),
+		"a guest on that IP":      nil,
+	} {
+		if got := refresh(credential); got == http.StatusTooManyRequests || got == http.StatusNotFound || got == http.StatusInternalServerError {
+			t.Errorf("%s = %d", who, got)
+		}
+	}
+}
