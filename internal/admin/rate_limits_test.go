@@ -167,7 +167,10 @@ func TestRateLimitNullRestoresTheDefault(t *testing.T) {
 
 func TestUpdateRateLimitsDropsRowsThatNowMatchTheDefault(t *testing.T) {
 	e := newEnv(t)
-	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('join_queue', 'ip', 5)`)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count, updated_by) VALUES ('join_queue', 'ip', 5, $1)`, e.admin)
+	if read := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip"); read.UpdatedAt != nil || read.UpdatedBy != nil {
+		t.Fatalf("leftover row = %+v", read)
+	}
 	got := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 5}]}`), "join_queue", "ip")
 	if got.UpdatedAt != nil || got.UpdatedBy != nil || e.rateLimitRows() != 0 {
 		t.Fatalf("stale row = %+v, %d rows", got, e.rateLimitRows())

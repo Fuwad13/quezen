@@ -86,7 +86,6 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 		}
 		current, defaults := ratelimiter.Merge(rows), ratelimiter.Defaults()
 		changes := map[string]map[string]any{}
-		dropped := false
 		for _, c := range req.Limits {
 			id := c.id()
 			was, def := current[id], defaults[id]
@@ -96,7 +95,6 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 					if err := saveRateLimit(ctx, q, actor, id, next, def); err != nil {
 						return err
 					}
-					dropped = true
 				}
 				continue
 			}
@@ -120,8 +118,6 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 			if err := record(ctx, q, repo.InsertAdminActionParams{Action: actionRateLimitsChanged, ActorUserID: &actor, Details: details}); err != nil {
 				return err
 			}
-		}
-		if len(changes) > 0 || dropped {
 			if rows, err = q.ListRateLimits(ctx); err != nil {
 				return fmt.Errorf("list rate limits: %w", err)
 			}
@@ -173,7 +169,7 @@ func (s *Service) rateLimitsOf(rows []repo.RateLimit) rateLimits {
 			seconds := int(rule.Window / time.Second)
 			item.WindowSeconds = &seconds
 		}
-		if i := storedRateLimit(rows, id); i >= 0 {
+		if i := storedRateLimit(rows, id); i >= 0 && rule != def {
 			at := rows[i].UpdatedAt.UTC()
 			item.UpdatedAt, item.UpdatedBy = &at, rows[i].UpdatedBy
 		}
