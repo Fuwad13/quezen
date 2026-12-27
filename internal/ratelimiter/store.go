@@ -21,6 +21,14 @@ type Result struct {
 	Reset      time.Duration
 }
 
+type Lease struct {
+	Key string
+	ID  string
+}
+
 type Store interface {
 	Take(ctx context.Context, takes []Take) ([]Result, error)
+	Hold(ctx context.Context, lease Lease, limit int, enforce bool, ttl time.Duration) (bool, error)
+	Renew(ctx context.Context, leases []Lease, ttl time.Duration) error
+	Release(ctx context.Context, lease Lease) error
 }

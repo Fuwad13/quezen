@@ -21,6 +21,8 @@ func TestRateLimitSeriesStartAtZero(t *testing.T) {
 		{"join_queue", "user"},
 		{"join_total", "ip"},
 		{"join_total", "user"},
+		{"streams", "ip"},
+		{"streams", "user"},
 	} {
 		for _, outcome := range []string{"blocked", "would_block"} {
 			series := refusalSeries(rule[0], rule[1], outcome)

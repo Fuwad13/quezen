@@ -13,10 +13,18 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-//go:embed take.lua
-var takeSource string
+var (
+	//go:embed take.lua
+	takeSource string
+	//go:embed hold.lua
+	holdSource string
+	//go:embed renew.lua
+	renewSource string
 
-var takeScript = redis.NewScript(takeSource)
+	takeScript  = redis.NewScript(takeSource)
+	holdScript  = redis.NewScript(holdSource)
+	renewScript = redis.NewScript(renewSource)
+)
 
 type RedisStore struct {
 	client *redis.Client
@@ -54,28 +62,75 @@ func (s *RedisStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
 	keys := make([]string, 0, len(takes))
 	args := make([]any, 0, 3*len(takes))
 	for _, t := range takes {
-		enforce := 0
-		if t.Enforce {
-			enforce = 1
-		}
 		keys = append(keys, s.prefix+t.Key)
-		args = append(args, t.Window.Microseconds(), t.Limit, enforce)
+		args = append(args, t.Window.Microseconds(), t.Limit, flag(t.Enforce))
 	}
 
-	reply, err := s.runTakeScript(ctx, keys, args)
+	var reply []any
+	err := s.rerunWhenClosed(ctx, func() (err error) {
+		reply, err = takeScript.Run(ctx, s.client, keys, args...).Slice()
+		return err
+	})
 	if err != nil {
 		return nil, fmt.Errorf("run take script: %w", err)
 	}
 	return parseReply(reply, takes)
 }
 
-func (s *RedisStore) runTakeScript(ctx context.Context, keys []string, args []any) ([]any, error) {
+func (s *RedisStore) Hold(ctx context.Context, lease Lease, limit int, enforce bool, ttl time.Duration) (bool, error) {
+	var room int
+	err := s.rerunWhenClosed(ctx, func() (err error) {
+		room, err = holdScript.Run(ctx, s.client, []string{s.prefix + lease.Key}, lease.ID, limit, flag(enforce), ttl.Milliseconds()).Int()
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("run hold script: %w", err)
+	}
+	return room == 1, nil
+}
+
+func (s *RedisStore) Renew(ctx context.Context, leases []Lease, ttl time.Duration) error {
+	keys := make([]string, 0, len(leases))
+	args := make([]any, 0, 1+len(leases))
+	args = append(args, ttl.Milliseconds())
+	for _, lease := range leases {
+		keys = append(keys, s.prefix+lease.Key)
+		args = append(args, lease.ID)
+	}
+
+	err := s.rerunWhenClosed(ctx, func() error {
+		return renewScript.Run(ctx, s.client, keys, args...).Err()
+	})
+	if err != nil {
+		return fmt.Errorf("run renew script: %w", err)
+	}
+	return nil
+}
+
+func (s *RedisStore) Release(ctx context.Context, lease Lease) error {
+	err := s.rerunWhenClosed(ctx, func() error {
+		return s.client.ZRem(ctx, s.prefix+lease.Key, lease.ID).Err()
+	})
+	if err != nil {
+		return fmt.Errorf("remove lease: %w", err)
+	}
+	return nil
+}
+
+func (s *RedisStore) rerunWhenClosed(ctx context.Context, run func() error) error {
 	for reruns := s.client.Options().PoolSize; ; reruns-- {
-		reply, err := takeScript.Run(ctx, s.client, keys, args...).Slice()
+		err := run()
 		if err == nil || reruns <= 0 || ctx.Err() != nil || !connectionClosed(err) {
-			return reply, err
+			return err
 		}
 	}
+}
+
+func flag(on bool) int {
+	if on {
+		return 1
+	}
+	return 0
 }
 
 func connectionClosed(err error) bool {

@@ -57,7 +57,7 @@ func keys(out rateLimits) []string {
 	return got
 }
 
-var listedRateLimits = []string{"requests:ip", "requests:user", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user"}
+var listedRateLimits = []string{"requests:ip", "requests:user", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user", "streams:ip", "streams:user"}
 
 func TestRateLimitsDefaults(t *testing.T) {
 	e := newEnv(t)
@@ -77,12 +77,15 @@ func TestRateLimitsDefaults(t *testing.T) {
 		if it.Limit != rule.Limit || it.DefaultLimit != rule.Limit || it.Mode != string(rule.Mode) || it.DefaultMode != string(rule.Mode) {
 			t.Errorf("%v = %+v, want %+v", id, it, rule)
 		}
-		if it.WindowSeconds == nil || *it.WindowSeconds != int(rule.Window/time.Second) || it.UpdatedAt != nil || it.UpdatedBy != nil {
+		if rule.Window == 0 && it.WindowSeconds != nil || rule.Window > 0 && (it.WindowSeconds == nil || *it.WindowSeconds != int(rule.Window/time.Second)) {
+			t.Errorf("%v window = %v, want %v", id, it.WindowSeconds, rule.Window)
+		}
+		if it.UpdatedAt != nil || it.UpdatedBy != nil {
 			t.Errorf("%v = %+v", id, it)
 		}
 	}
 	raw := e.do(http.MethodGet, "/rate-limits", e.admin, "", "").Body.String()
-	for _, want := range []string{`"updated_at":null`, `"updated_by":null`} {
+	for _, want := range []string{`"window_seconds":null`, `"updated_at":null`, `"updated_by":null`} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("body has no %s: %s", want, raw)
 		}
@@ -140,6 +143,24 @@ func TestUpdateRateLimits(t *testing.T) {
 	read := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip")
 	if read.Limit != 50 || read.Mode != "off" || read.UpdatedAt == nil || !read.UpdatedAt.Equal(*both.UpdatedAt) {
 		t.Fatalf("get = %+v", read)
+	}
+}
+
+func TestUpdateStreamLimits(t *testing.T) {
+	e := newEnv(t)
+
+	got := e.patchRateLimits(`{"limits": [{"name": "streams", "scope": "ip", "limit": 7}, {"name": "streams", "scope": "user", "mode": "enforce"}]}`)
+
+	perIP, perUser := item(t, got, "streams", "ip"), item(t, got, "streams", "user")
+	if perIP.Limit != 7 || perIP.DefaultLimit != 300 || perIP.Mode != "report" || perIP.WindowSeconds != nil {
+		t.Errorf("streams per ip = %+v", perIP)
+	}
+	if perUser.Limit != 20 || perUser.Mode != "enforce" || perUser.DefaultMode != "report" || perUser.WindowSeconds != nil {
+		t.Errorf("streams per user = %+v", perUser)
+	}
+	current := e.settings.Current()
+	if current[ratelimiter.ID{Name: ratelimiter.Streams, Scope: ratelimiter.IP}].Limit != 7 || current[ratelimiter.ID{Name: ratelimiter.Streams, Scope: ratelimiter.User}].Mode != ratelimiter.Enforce {
+		t.Errorf("settings were not read again: %v", current)
 	}
 }
 

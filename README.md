@@ -182,11 +182,11 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 | `VAPID_PRIVATE_KEY`            | –                       | Web Push private key.                                                                        |
 | `VAPID_SUBJECT`                | –                       | `mailto:` address or `https` URL that push services can contact.                             |
 | `DELETED_QUEUE_RETENTION_DAYS` | `7`                     | Days before a deleted queue's data is removed for good, 1 to 3650.                           |
-| `RATELIMITER_ENABLED`          | `true`                  | Turn on every rate limit: requests and joins, per client IP and account.                     |
+| `RATELIMITER_ENABLED`          | `true`                  | Turn on every rate limit: requests, joins and open streams, per client IP and account.       |
 | `REDIS_ENABLED`                | `false`                 | Count rate limits in Redis. The API starts without it and counts in memory until it answers. |
 | `REDIS_DSN`                    | matches Docker Compose  | Redis URL.                                                                                   |
 
-Each rate limit allows its full number at once, then refills evenly over its window. Admins change the limits and their modes on the web app's admin page, not with environment variables; see [Rate limits](HOSTING.md#rate-limits).
+Each limit on requests or joins allows its full number at once, then refills evenly over its window. Admins change the limits and their modes on the web app's admin page, not with environment variables; see [Rate limits](HOSTING.md#rate-limits).
 
 The goose command also reads `GOOSE_DRIVER` and `GOOSE_MIGRATION_DIR` from `.env`. Keep the values from `.env.example`.
 

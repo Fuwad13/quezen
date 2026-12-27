@@ -171,6 +171,7 @@ func main() {
 		workerWG.Go(func() { worker.Run(ctx) })
 	}
 	workerWG.Go(func() { settings.Run(ctx) })
+	workerWG.Go(func() { limiter.Run(ctx) })
 	cleaner := cleanup.NewJob(store, cfg.Cleanup.DeletedQueueRetentionDays, logger)
 	workerWG.Go(func() { cleaner.Run(ctx) })
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)

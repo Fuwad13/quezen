@@ -70,3 +70,44 @@ func TestMemoryStoreWaitsAtMostOneWindowWhenTheClockStepsBack(t *testing.T) {
 	now = now.Add(refused.RetryAfter)
 	wantAllowed(t, take(t, s, enforced("a", 1, time.Minute))[0], 0)
 }
+
+func TestMemoryStoreForgetsLeases(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_000, 0)
+	s := NewMemoryStore()
+	s.now = func() time.Time { return now }
+	wantKeys := func(want int) {
+		t.Helper()
+		if len(s.entries) != want || s.order.Len() != want {
+			t.Fatalf("store holds %d entries and %d keys, want %d", len(s.entries), s.order.Len(), want)
+		}
+	}
+
+	first, second := Lease{Key: "a", ID: "1"}, Lease{Key: "a", ID: "2"}
+	hold(t, s, first, 2, time.Minute)
+	hold(t, s, second, 2, time.Minute)
+	release(t, s, first)
+	wantKeys(1)
+	release(t, s, second)
+	wantKeys(0)
+	release(t, s, second)
+
+	hold(t, s, first, 1, time.Minute)
+	now = now.Add(time.Minute)
+	hold(t, s, Lease{Key: "b", ID: "3"}, 1, time.Minute)
+	wantKeys(1)
+}
+
+func TestMemoryStoreCapsLeaseKeys(t *testing.T) {
+	t.Parallel()
+	s := NewMemoryStore()
+	s.capacity = 3
+	for _, key := range []string{"a", "b", "c", "d"} {
+		hold(t, s, Lease{Key: key, ID: "1"}, 1, time.Minute)
+	}
+
+	if len(s.entries) != 3 || s.order.Len() != 3 {
+		t.Fatalf("store holds %d entries and %d keys, want 3", len(s.entries), s.order.Len())
+	}
+	wantNoRoom(t, s, Lease{Key: "d", ID: "2"}, 1)
+}

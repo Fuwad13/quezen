@@ -30,7 +30,7 @@ func (c *attemptCounter) DialHook(next redis.DialHook) redis.DialHook { return n
 
 func (c *attemptCounter) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
 	return func(ctx context.Context, cmd redis.Cmder) error {
-		if cmd.Name() == "evalsha" {
+		if name := cmd.Name(); name == "evalsha" || name == "zrem" {
 			c.attempts.Add(1)
 		}
 		return next(ctx, cmd)
@@ -57,7 +57,7 @@ func newCountedStore(t *testing.T, opts *redis.Options, prefix string) (*RedisSt
 func wantAttempts(t *testing.T, c *attemptCounter, want int64) {
 	t.Helper()
 	if got := c.attempts.Load(); got != want {
-		t.Errorf("script run %d times, want %d", got, want)
+		t.Errorf("command run %d times, want %d", got, want)
 	}
 }
 
@@ -181,6 +181,21 @@ func fillPool(t *testing.T, client *redis.Client) {
 	}
 }
 
+func newStoreWithClosedConns(t *testing.T, closeConn func(*tls.Conn)) (store, direct *RedisStore, counter *attemptCounter) {
+	t.Helper()
+	direct = newTestRedisStore(t)
+	opts := testRedisOptions(t)
+	proxy := newTLSProxy(t, opts.Addr)
+	opts.Addr = proxy.addr
+	opts.TLSConfig = &tls.Config{RootCAs: proxy.roots, ServerName: "127.0.0.1"}
+	store, counter = newCountedStore(t, opts, direct.prefix)
+	fillPool(t, store.client)
+	if closed := proxy.closeAll(closeConn); closed != testPoolSize {
+		t.Fatalf("proxy closed %d connections, want %d", closed, testPoolSize)
+	}
+	return store, direct, counter
+}
+
 func TestTakeSkipsClosedConnections(t *testing.T) {
 	t.Parallel()
 	closers := map[string]func(*tls.Conn){
@@ -195,16 +210,7 @@ func TestTakeSkipsClosedConnections(t *testing.T) {
 	for name, closeConn := range closers {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			direct := newTestRedisStore(t)
-			opts := testRedisOptions(t)
-			proxy := newTLSProxy(t, opts.Addr)
-			opts.Addr = proxy.addr
-			opts.TLSConfig = &tls.Config{RootCAs: proxy.roots, ServerName: "127.0.0.1"}
-			store, counter := newCountedStore(t, opts, direct.prefix)
-			fillPool(t, store.client)
-			if closed := proxy.closeAll(closeConn); closed != testPoolSize {
-				t.Fatalf("proxy closed %d connections, want %d", closed, testPoolSize)
-			}
+			store, direct, counter := newStoreWithClosedConns(t, closeConn)
 			key := enforced("a", 5, time.Minute)
 
 			wantAllowed(t, take(t, store, key)[0], 4)
@@ -213,6 +219,61 @@ func TestTakeSkipsClosedConnections(t *testing.T) {
 			wantAllowed(t, take(t, direct, key)[0], 3)
 		})
 	}
+}
+
+func TestLeaseCallsSkipClosedConnections(t *testing.T) {
+	t.Parallel()
+	open, closing := Lease{Key: "a", ID: "open"}, Lease{Key: "a", ID: "closing"}
+	calls := map[string]struct {
+		call func(ctx context.Context, s Store) error
+		left int64
+	}{
+		"hold": {left: 2, call: func(ctx context.Context, s Store) error {
+			room, err := s.Hold(ctx, open, 2, true, time.Minute)
+			if err == nil && !room {
+				return errors.New("no room")
+			}
+			return err
+		}},
+		"renew":   {left: 2, call: func(ctx context.Context, s Store) error { return s.Renew(ctx, []Lease{open}, time.Minute) }},
+		"release": {left: 0, call: func(ctx context.Context, s Store) error { return s.Release(ctx, closing) }},
+	}
+
+	for name, tt := range calls {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, direct, counter := newStoreWithClosedConns(t, func(conn *tls.Conn) { conn.Close() })
+			hold(t, direct, closing, 1, time.Minute)
+
+			if err := tt.call(t.Context(), store); err != nil {
+				t.Fatalf("%s error = %v", name, err)
+			}
+
+			wantAttempts(t, counter, testPoolSize+1)
+			if left := direct.client.ZCard(t.Context(), direct.prefix+"a").Val(); left != tt.left {
+				t.Fatalf("%d leases in redis, want %d", left, tt.left)
+			}
+		})
+	}
+}
+
+func TestLeaseKeysExpire(t *testing.T) {
+	t.Parallel()
+	s := newTestRedisStore(t)
+	wantTTL := func(key string, ttl time.Duration) {
+		t.Helper()
+		if got := s.client.PTTL(t.Context(), s.prefix+key).Val(); got <= 0 || got > ttl {
+			t.Fatalf("%s expires in %v, want in (0, %v]", key, got, ttl)
+		}
+	}
+
+	hold(t, s, Lease{Key: "held", ID: "1"}, 1, time.Minute)
+	wantTTL("held", time.Minute)
+	if err := s.Renew(t.Context(), []Lease{{Key: "held", ID: "1"}, {Key: "restored", ID: "2"}}, time.Hour); err != nil {
+		t.Fatalf("Renew() error = %v", err)
+	}
+	wantTTL("held", time.Hour)
+	wantTTL("restored", time.Hour)
 }
 
 func TestTakeGivesUpWhenEveryConnectionCloses(t *testing.T) {

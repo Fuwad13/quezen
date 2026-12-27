@@ -50,6 +50,9 @@ type Limiter struct {
 	mu       sync.Mutex
 	fallback bool
 	retryAt  time.Time
+
+	streamsMu sync.Mutex
+	streams   map[Lease]Scope
 }
 
 func New(source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
@@ -60,6 +63,7 @@ func New(source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
 		logger:  logger,
 		timeout: storeTimeout,
 		now:     time.Now,
+		streams: make(map[Lease]Scope),
 	}
 }
 
@@ -91,7 +95,11 @@ func (l *Limiter) Allow(ctx context.Context, checks ...Check) Decision {
 		return Decision{Allowed: true}
 	}
 
-	results, err := l.take(ctx, takes)
+	var results []Result
+	err := l.withStore(ctx, func(ctx context.Context, s Store) (err error) {
+		results, err = s.Take(ctx, takes)
+		return err
+	})
 	if err != nil {
 		l.logger.Errorw("rate limits not checked, request allowed", "error", err)
 		return Decision{Allowed: true}
@@ -112,23 +120,22 @@ func (l *Limiter) StoreName() string {
 	return "redis"
 }
 
-func (l *Limiter) take(ctx context.Context, takes []Take) ([]Result, error) {
+func (l *Limiter) withStore(ctx context.Context, call func(ctx context.Context, s Store) error) error {
 	usePrimary, retry := l.choose()
 	if !usePrimary {
-		return l.memory.Take(ctx, takes)
+		return call(ctx, l.memory)
 	}
 
 	primaryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.timeout)
 	defer cancel()
-	results, err := l.primary.Take(primaryCtx, takes)
-	if err != nil {
+	if err := call(primaryCtx, l.primary); err != nil {
 		l.primaryFailed(err)
-		return l.memory.Take(ctx, takes)
+		return call(ctx, l.memory)
 	}
 	if retry {
 		l.primaryRecovered()
 	}
-	return results, nil
+	return nil
 }
 
 func (l *Limiter) choose() (usePrimary, retry bool) {
@@ -174,15 +181,18 @@ func (l *Limiter) primaryRecovered() {
 
 func recordRefusals(ids []ID, takes []Take, results []Result) {
 	for i, r := range results {
-		if r.OK {
-			continue
+		if !r.OK {
+			recordRefusal(ids[i], takes[i].Enforce)
 		}
-		outcome := "would_block"
-		if takes[i].Enforce {
-			outcome = "blocked"
-		}
-		metrics.RateLimitRefused(string(ids[i].Name), string(ids[i].Scope), outcome)
 	}
+}
+
+func recordRefusal(id ID, enforced bool) {
+	outcome := "would_block"
+	if enforced {
+		outcome = "blocked"
+	}
+	metrics.RateLimitRefused(string(id.Name), string(id.Scope), outcome)
 }
 
 func decide(ids []ID, takes []Take, results []Result) Decision {

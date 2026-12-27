@@ -128,7 +128,7 @@ If neither matches, the API uses the address of the connection. Rate limits coun
 
 ## Rate limits
 
-Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone.
+Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone, except for open streams.
 
 Each limit has one of three modes:
 
@@ -142,6 +142,8 @@ Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests p
 
 Joins also have their own limits, per queue (`join_queue`) and across all queues (`join_total`). By default an IP address gets 20 a minute to one queue and 200 an hour in total, so a venue's customers can join over one Wi-Fi, and a signed-in account gets 5 and 30. A signed-in join counts against both.
 
+The `streams` limit caps how many live streams are open at once: 300 per IP and 20 per account, both in `report` mode by default. A stream counts like a request: against the account when it has a valid access token, and against the IP otherwise. In `enforce` mode a stream over the limit gets `429` with a wait of 30 seconds. Lowering the limit closes no open stream. After a crash, the streams that were open stop counting within 45 seconds.
+
 Wherever a limit counts by IP, IPv6 addresses count per /64, because one connection usually has a whole /64 and could otherwise use a new address for every request. The request log keeps the full address.
 
 `api admin reset-rate-limits` puts every limit back to its default, for when the admin page can't be used. `RATELIMITER_ENABLED=false` turns all of them off.
@@ -154,11 +156,11 @@ To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service 
 
 If the API signs in as an ACL user, allow it:
 
-- `EVALSHA`, `EVAL`, `TIME`, `GET` and `SET`, on keys starting with `{quezen:rl}:`
+- `EVALSHA`, `EVAL`, `TIME`, `GET`, `SET`, `PEXPIRE`, `ZADD`, `ZCARD`, `ZREM`, `ZREMRANGEBYSCORE` and `ZSCORE`, on keys starting with `{quezen:rl}:`
 - `PING`
 - the connection commands `HELLO`, `AUTH`, `SELECT` and `CLIENT`
 
-`PING` can work while the script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
+`PING` can work while a script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
 
 A `REDIS_DSN` that can't be parsed stops the API at startup. A Redis that can't be reached doesn't: the API logs a warning and counts in memory. A check that fails or takes longer than 50 ms does the same for five seconds, then Redis is tried again. `rate_limit_redis_errors_total` and `rate_limit_fallback_active` in [Metrics](#metrics) show this.
 

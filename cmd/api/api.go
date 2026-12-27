@@ -184,7 +184,7 @@ func (app *application) mount() {
 			})
 
 			if app.streams != nil {
-				app.streams.Routes(r)
+				app.streams.Routes(r.With(httpx.LimitStreams(app.limiter, user)))
 			}
 		})
 	})
