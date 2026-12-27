@@ -15,6 +15,7 @@ import (
 
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
+	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -164,6 +165,25 @@ func TestRateLimitNullRestoresTheDefault(t *testing.T) {
 	}
 }
 
+func TestUpdateRateLimitsDropsRowsThatNowMatchTheDefault(t *testing.T) {
+	e := newEnv(t)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('join_queue', 'ip', 5)`)
+	got := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 5}]}`), "join_queue", "ip")
+	if got.UpdatedAt != nil || got.UpdatedBy != nil || e.rateLimitRows() != 0 {
+		t.Fatalf("stale row = %+v, %d rows", got, e.rateLimitRows())
+	}
+	if actions := e.actions(); !slices.Equal(actions, []string{"admin_granted"}) {
+		t.Fatalf("actions = %v", actions)
+	}
+
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('join_queue', 'ip', 5)`)
+	mixed := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "mode": null}, {"name": "requests", "scope": "ip", "limit": 7}]}`)
+	if it := item(t, mixed, "join_queue", "ip"); it.UpdatedAt != nil || e.rateLimitRows() != 1 {
+		t.Fatalf("stale row beside a change = %+v, %d rows", it, e.rateLimitRows())
+	}
+	e.lastRateLimitChange(`{"requests:ip": {"limit": {"from": 100, "to": 7}}}`)
+}
+
 func (e *env) lastRateLimitChange(want string) {
 	e.t.Helper()
 	var details string
@@ -235,8 +255,11 @@ func TestRateLimitsValidation(t *testing.T) {
 			t.Errorf("%s = %+v", tt.body, p.Errors)
 		}
 	}
-	wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, "", `{"limits": [{"name": "requests", "scope": "ip", "window_seconds": 5}]}`), http.StatusUnprocessableEntity, "validation_failed")
-	for _, body := range []string{"", `{`, `{"limits": {}}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": "7"}]}`} {
+	p := wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, "", `{"limits": [{"name": "requests", "scope": "ip", "window_seconds": 5}]}`), http.StatusUnprocessableEntity, "validation_failed")
+	if len(p.Errors) != 1 || p.Errors[0].Code != "unknown_field" {
+		t.Errorf("unknown field = %+v", p.Errors)
+	}
+	for _, body := range []string{"", `{`, `{"limits": {}}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": "7"}]}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": 1.5}]}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": 9223372036854775808}]}`} {
 		wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, "", body), http.StatusBadRequest, "malformed_request")
 	}
 	if n := e.rateLimitRows(); n != 0 {
@@ -293,6 +316,32 @@ func TestUpdateRateLimitsLeavesUnknownRows(t *testing.T) {
 	}
 }
 
+type cancellingReader struct {
+	cancel context.CancelFunc
+	err    *error
+}
+
+func (r cancellingReader) ListRateLimits(ctx context.Context) ([]repo.RateLimit, error) {
+	r.cancel()
+	*r.err = ctx.Err()
+	return nil, nil
+}
+
+func TestRefreshOutlivesTheRequest(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var refreshErr error
+	e.svc.WithRateLimits(ratelimiter.NewLiveSettings(cancellingReader{cancel, &refreshErr}, zap.NewNop().Sugar()), nil)
+	req := updateRateLimitsRequest{Limits: []rateLimitChange{{Name: "requests", Scope: "ip", Limit: queue.Field[int64]{Set: true, Value: 7}}}}
+	if _, err := e.svc.UpdateRateLimits(ctx, e.admin, req); err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil || refreshErr != nil {
+		t.Fatalf("request = %v, refresh = %v", ctx.Err(), refreshErr)
+	}
+}
+
 type brokenReader struct{}
 
 func (brokenReader) ListRateLimits(context.Context) ([]repo.RateLimit, error) {
@@ -338,6 +387,31 @@ func TestRateLimitChangesWaitForEachOther(t *testing.T) {
 	e.scan(`SELECT max_count = 9 FROM rate_limit`, &kept)
 	if !kept {
 		t.Fatal("a change went ahead while another held the lock")
+	}
+
+	answered := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		answered <- e.do(http.MethodPatch, "/rate-limits", e.admin, "", `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`)
+	}()
+	for waited := time.Now(); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		e.scan(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`, &waiting)
+		if waiting {
+			break
+		}
+		if time.Since(waited) > 5*time.Second {
+			t.Fatal("the change never waited for the lock")
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE rate_limit SET mode = 'report' WHERE name = 'requests'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := item(t, decode[rateLimits](t, <-answered, http.StatusOK), "requests", "ip")
+	if got.Limit != 7 || got.Mode != "report" {
+		t.Fatalf("a change was lost: %+v", got)
 	}
 }
 

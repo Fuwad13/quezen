@@ -55,7 +55,7 @@ type rateLimitChange struct {
 } //@name AdminRateLimitChange
 
 type updateRateLimitsRequest struct {
-	Limits []rateLimitChange `json:"limits" minItems:"1"`
+	Limits []rateLimitChange `json:"limits"`
 } //@name AdminRateLimitsUpdate
 
 func (s *Service) WithRateLimits(settings *ratelimiter.LiveSettings, limiter *ratelimiter.Limiter) *Service {
@@ -86,11 +86,18 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 		}
 		current, defaults := ratelimiter.Merge(rows), ratelimiter.Defaults()
 		changes := map[string]map[string]any{}
+		dropped := false
 		for _, c := range req.Limits {
 			id := c.id()
 			was, def := current[id], defaults[id]
 			next := c.apply(was, def)
 			if next == was {
+				if next == def && storedRateLimit(rows, id) >= 0 {
+					if err := saveRateLimit(ctx, q, actor, id, next, def); err != nil {
+						return err
+					}
+					dropped = true
+				}
 				continue
 			}
 			change := map[string]any{}
@@ -113,6 +120,8 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 			if err := record(ctx, q, repo.InsertAdminActionParams{Action: actionRateLimitsChanged, ActorUserID: &actor, Details: details}); err != nil {
 				return err
 			}
+		}
+		if len(changes) > 0 || dropped {
 			if rows, err = q.ListRateLimits(ctx); err != nil {
 				return fmt.Errorf("list rate limits: %w", err)
 			}
@@ -123,7 +132,7 @@ func (s *Service) UpdateRateLimits(ctx context.Context, actor uuid.UUID, req upd
 	if err != nil {
 		return rateLimits{}, err
 	}
-	if err := s.settings.Refresh(ctx); err != nil {
+	if err := s.settings.Refresh(context.WithoutCancel(ctx)); err != nil {
 		s.logger.Warnw("rate limits saved but not read again, the timer will", "error", err)
 	}
 	return out, nil
@@ -164,15 +173,19 @@ func (s *Service) rateLimitsOf(rows []repo.RateLimit) rateLimits {
 			seconds := int(rule.Window / time.Second)
 			item.WindowSeconds = &seconds
 		}
-		if i := slices.IndexFunc(rows, func(row repo.RateLimit) bool {
-			return row.Name == item.Name && row.Scope == item.Scope
-		}); i >= 0 {
+		if i := storedRateLimit(rows, id); i >= 0 {
 			at := rows[i].UpdatedAt.UTC()
 			item.UpdatedAt, item.UpdatedBy = &at, rows[i].UpdatedBy
 		}
 		out.Items = append(out.Items, item)
 	}
 	return out
+}
+
+func storedRateLimit(rows []repo.RateLimit, id ratelimiter.ID) int {
+	return slices.IndexFunc(rows, func(row repo.RateLimit) bool {
+		return row.Name == string(id.Name) && row.Scope == string(id.Scope)
+	})
 }
 
 func saveRateLimit(ctx context.Context, q repo.Querier, actor uuid.UUID, id ratelimiter.ID, rule, def ratelimiter.Rule) error {
@@ -279,7 +292,7 @@ func (h *Handler) getRateLimits(w http.ResponseWriter, r *http.Request) {
 // @Summary		Change the rate limits
 // @Description	Changes the limits listed in `limits`, each named by `name` and `scope`; limits left out stay as they are. Send `limit` (1 to 1000000), `mode` or both: an absent field is unchanged and null returns it to the default. The windows cannot be changed.
 // @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.
-// @Description	Nothing is saved when any item is refused with 422 `validation_failed`: `/limits` `required` for an empty list, `/limits/{i}/name` `not_allowed` for a name and scope that are not a limit or are listed twice, `/limits/{i}/limit` `out_of_range`, `/limits/{i}/mode` `not_allowed`, `/limits/{i}` `no_fields` when an item has neither field.
+// @Description	Nothing is saved when any item is refused with 422 `validation_failed`: `/limits` `required` when the list is empty, missing or null, `/limits/{i}/name` `not_allowed` for a name and scope that are not a limit or are listed twice, `/limits/{i}/limit` `out_of_range`, `/limits/{i}/mode` `not_allowed`, `/limits/{i}` `no_fields` when an item has neither field. An unknown field is 422 `unknown_field`. A `limit` that is not a whole number or does not fit in 64 bits is 400 `malformed_request`.
 // @Description	Answers with every limit after the change, as GET does. The instance that answers applies it at once, other instances within about 10 seconds. Sending the current values changes nothing, so the request is safe to repeat and needs no `Idempotency-Key`. It works when rate limiting is turned off for this instance.
 // @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.
 // @Tags			admin
