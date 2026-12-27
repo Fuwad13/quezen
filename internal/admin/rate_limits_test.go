@@ -257,7 +257,7 @@ func TestRateLimitsValidation(t *testing.T) {
 		}
 	}
 	p := wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, "", `{"limits": [{"name": "requests", "scope": "ip", "window_seconds": 5}]}`), http.StatusUnprocessableEntity, "validation_failed")
-	if len(p.Errors) != 1 || p.Errors[0].Code != "unknown_field" {
+	if len(p.Errors) != 1 || p.Errors[0].Pointer != "/window_seconds" || p.Errors[0].Code != "unknown_field" {
 		t.Errorf("unknown field = %+v", p.Errors)
 	}
 	for _, body := range []string{"", `{`, `{"limits": {}}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": "7"}]}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": 1.5}]}`, `{"limits": [{"name": "requests", "scope": "ip", "limit": 9223372036854775808}]}`} {
@@ -388,6 +388,20 @@ func TestRateLimitChangesWaitForEachOther(t *testing.T) {
 	e.scan(`SELECT max_count = 9 FROM rate_limit`, &kept)
 	if !kept {
 		t.Fatal("a change went ahead while another held the lock")
+	}
+}
+
+func TestRateLimitChangeKeepsWhatItWaitedFor(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('requests', 'ip', 9)`)
+	tx, err := e.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT id FROM instance_limit FOR UPDATE`); err != nil {
+		t.Fatal(err)
 	}
 
 	answered := make(chan *httptest.ResponseRecorder, 1)
