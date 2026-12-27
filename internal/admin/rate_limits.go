@@ -23,6 +23,7 @@ var rateLimitModes = []ratelimiter.Mode{ratelimiter.Off, ratelimiter.Report, rat
 
 var rateLimitOrder = []ratelimiter.ID{
 	{Name: ratelimiter.Requests, Scope: ratelimiter.IP},
+	{Name: ratelimiter.Requests, Scope: ratelimiter.User},
 	{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP},
 	{Name: ratelimiter.JoinQueue, Scope: ratelimiter.User},
 	{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP},
@@ -33,7 +34,7 @@ type rateLimit struct {
 	Name          string     `json:"name" enums:"requests,join_queue,join_total" example:"join_queue"`
 	Scope         string     `json:"scope" enums:"ip,user" example:"ip"`
 	Limit         int        `json:"limit" minimum:"1" maximum:"1000000" example:"20"`
-	DefaultLimit  int        `json:"default_limit" minimum:"1" maximum:"1000000" example:"5"`
+	DefaultLimit  int        `json:"default_limit" minimum:"1" maximum:"1000000" example:"20"`
 	WindowSeconds *int       `json:"window_seconds" minimum:"1" extensions:"x-nullable" example:"60"`
 	Mode          string     `json:"mode" enums:"off,report,enforce" example:"enforce"`
 	DefaultMode   string     `json:"default_mode" enums:"off,report,enforce" example:"enforce"`
@@ -261,7 +262,7 @@ func checkRateLimits(req updateRateLimitsRequest) error {
 }
 
 // @Summary		Get the rate limits
-// @Description	Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes, per IP), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address; scope `user` counts the joins of signed-in users per account, on top of the IP limits. A limit allows `limit` requests per `window_seconds`.
+// @Description	Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address, an IPv6 address by its /64, and scope `user` per account. A request with a valid access token (cookie or Bearer) counts against `requests` scope `user` only, any other against scope `ip` only. A join by a signed-in user counts against both the `user` and the `ip` join limits. The admin, sign-in, token refresh and GET /me routes have a fixed limit of 300 per minute instead, counted per account or per IP the same way, which is not listed here. /health and /ready are not limited. A limit allows `limit` requests per `window_seconds`.
 // @Description	`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.
 // @Description	`updated_at` and `updated_by` are null while a limit has its default values; `updated_by` is also null when that admin's account is gone. `enabled` is false when rate limiting is turned off for this instance, so no limit is applied. `store` says where this instance counts right now: `redis`, or `memory` when Redis is not configured or is failing.
 // @Description	Needs the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token.

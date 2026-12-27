@@ -120,7 +120,7 @@ func (app *application) mount() {
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"},
-		ExposedHeaders:   []string{"Link", "Location", "Retry-After"},
+		ExposedHeaders:   []string{"Link", "Location", "RateLimit", "RateLimit-Policy", "Retry-After"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))
@@ -135,7 +135,11 @@ func (app *application) mount() {
 		healthHandler.Routes(r)
 
 		r.Group(func(r chi.Router) {
-			r.Use(httpx.RateLimit(app.limiter, protectedRoute))
+			var user httpx.UserFunc
+			if app.auth != nil {
+				user = app.auth.TokenUser
+			}
+			r.Use(httpx.RateLimit(app.limiter, user, protectedRoute))
 			r.Get("/docs", http.RedirectHandler(apiBasePath+"/docs/index.html", http.StatusMovedPermanently).ServeHTTP)
 			r.Get("/docs/*", httpSwagger.Handler(httpSwagger.URL("doc.json")))
 

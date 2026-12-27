@@ -25,6 +25,7 @@ const (
 	refreshTokenBytes  = 32
 	refreshTokenLength = 43
 	refreshKeyInfo     = "quezen refresh token"
+	maxAccessTokenLen  = 4096
 )
 
 type accessClaims struct {
@@ -77,6 +78,9 @@ func (s *Signer) issue(userID uuid.UUID, sessionID int64, now time.Time) (string
 }
 
 func (s *Signer) parse(raw string, now time.Time, allowExpired bool) (accessToken, error) {
+	if len(raw) > maxAccessTokenLen {
+		return accessToken{}, ErrUnauthenticated
+	}
 	opts := []jwt.ParserOption{
 		jwt.WithValidMethods([]string{jwt.SigningMethodEdDSA.Alg()}),
 		jwt.WithIssuer(s.issuer),

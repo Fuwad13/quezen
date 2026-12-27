@@ -57,6 +57,7 @@ type testEnv struct {
 	idp    *fakeIDP
 	svc    *Service
 	signer *Signer
+	h      *Handler
 	router http.Handler
 }
 
@@ -100,7 +101,7 @@ func newTestEnvWithStore(t *testing.T, c *clock, store Store) *testEnv {
 	r := chi.NewRouter()
 	r.Route("/api/v1", h.Routes)
 	r.With(h.OptionalUser).HandleFunc("/optional", optionalProbe)
-	return &testEnv{t: t, clock: c, idp: idp, svc: svc, signer: signer, router: r}
+	return &testEnv{t: t, clock: c, idp: idp, svc: svc, signer: signer, h: h, router: r}
 }
 
 type req struct {
@@ -1104,5 +1105,128 @@ func TestAuthenticateReportsTheAccessTokenExpiry(t *testing.T) {
 	want := issued.Add(AccessTokenTTL).Truncate(time.Second)
 	if !p.AccessExpiresAt.Equal(want) {
 		t.Fatalf("access expires at %s, want %s", p.AccessExpiresAt, want)
+	}
+}
+
+func TestTokenUser(t *testing.T) {
+	bearer := func(token string) map[string]string { return map[string]string{"Authorization": "Bearer " + token} }
+	tests := []struct {
+		name    string
+		prepare func(e *testEnv, s session, user uuid.UUID) req
+		want    bool
+	}{
+		{"bearer", func(e *testEnv, s session, _ uuid.UUID) req {
+			return req{header: bearer(s.access.Value)}
+		}, true},
+		{"cookie", func(e *testEnv, s session, _ uuid.UUID) req {
+			return req{cookies: []*http.Cookie{s.access}}
+		}, true},
+		{"expired", func(e *testEnv, s session, _ uuid.UUID) req {
+			e.clock.advance(AccessTokenTTL + time.Second)
+			return req{header: bearer(s.access.Value)}
+		}, false},
+		{"signed by another key, naming a real user", func(e *testEnv, s session, user uuid.UUID) req {
+			_, key, _ := ed25519.GenerateKey(rand.Reader)
+			token, _, _ := NewSigner(key, testKeyID, testIssuer, testAudience).issue(user, 1, e.clock.now())
+			return req{header: bearer(token)}
+		}, false},
+		{"no token", func(e *testEnv, s session, _ uuid.UUID) req {
+			return req{}
+		}, false},
+		{"malformed authorization header beside a valid cookie", func(e *testEnv, s session, _ uuid.UUID) req {
+			return req{header: map[string]string{"Authorization": "Basic " + s.access.Value}, cookies: []*http.Cookie{s.access}}
+		}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			s := e.signIn()
+			p, err := e.svc.Authenticate(t.Context(), s.access.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := tt.prepare(e, s, p.User.ID)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			for _, c := range in.cookies {
+				r.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+			}
+			for k, v := range in.header {
+				r.Header.Set(k, v)
+			}
+			reads := e.store.userReads
+
+			got, ok := e.h.TokenUser(r)
+
+			want := uuid.Nil
+			if tt.want {
+				want = p.User.ID
+			}
+			if got != want || ok != tt.want {
+				t.Fatalf("TokenUser = %v, %v, want %v, %v", got, ok, want, tt.want)
+			}
+			if e.store.userReads != reads {
+				t.Fatal("TokenUser read the user from the database")
+			}
+		})
+	}
+}
+
+func paddedToken(t *testing.T, e *testEnv, access string, pad int) string {
+	t.Helper()
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(access, claims); err != nil {
+		t.Fatal(err)
+	}
+	claims["pad"] = strings.Repeat("a", pad)
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
+	token.Header["kid"] = testKeyID
+	signed, err := token.SignedString(e.signer.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func TestOversizedAccessTokenIsRefused(t *testing.T) {
+	e := newTestEnv(t)
+	access := e.signIn().access.Value
+	short := paddedToken(t, e, access, 100)
+	long := paddedToken(t, e, access, maxAccessTokenLen)
+	if len(short) > maxAccessTokenLen || len(long) <= maxAccessTokenLen {
+		t.Fatalf("token lengths = %d, %d, want one each side of %d", len(short), len(long), maxAccessTokenLen)
+	}
+	protected := e.h.RequireUser(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	for _, tt := range []struct {
+		name     string
+		token    string
+		accepted bool
+	}{
+		{"within the limit", short, true},
+		{"over the limit", long, false},
+	} {
+		for carrier, set := range map[string]func(*http.Request, string){
+			"header": func(r *http.Request, token string) { r.Header.Set("Authorization", "Bearer "+token) },
+			"cookie": func(r *http.Request, token string) { r.AddCookie(&http.Cookie{Name: accessCookie, Value: token}) },
+		} {
+			t.Run(tt.name+" in the "+carrier, func(t *testing.T) {
+				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				set(r, tt.token)
+				if _, ok := e.h.TokenUser(r); ok != tt.accepted {
+					t.Errorf("TokenUser ok = %v, want %v", ok, tt.accepted)
+				}
+				rec := httptest.NewRecorder()
+				protected.ServeHTTP(rec, r)
+				if tt.accepted {
+					if rec.Code != http.StatusOK {
+						t.Errorf("RequireUser = %d %s, want 200", rec.Code, rec.Body)
+					}
+					return
+				}
+				if rec.Code != http.StatusUnauthorized || problemCode(t, rec) != "unauthenticated" {
+					t.Errorf("RequireUser = %d %s, want 401 unauthenticated", rec.Code, rec.Body)
+				}
+			})
+		}
 	}
 }

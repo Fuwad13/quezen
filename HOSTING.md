@@ -113,7 +113,7 @@ Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` together. The AP
 
 ## Client IPs
 
-The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all users would share the same rate limits.
+The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all signed-out requests and everyone's joins would share the same per-IP limits.
 
 **With `PROXY_SECRETS`.** Use this when the web app's addresses aren't fixed, as on Vercel. The web app sends two headers from its server code:
 
@@ -124,7 +124,7 @@ To change the secret, list the new and old ones, move the web app to the new one
 
 **With `TRUSTED_PROXIES`.** Use this when a proxy with a fixed address adds the client's IP to `X-Forwarded-For`. List only proxies you control.
 
-If neither matches, the API uses the address of the connection. Rate limits for requests and joins count against this IP, and joins by signed-in users also count against their account.
+If neither matches, the API uses the address of the connection. Rate limits count against this IP, with two exceptions for signed-in users: a request with a valid access token counts against their account instead, and their joins count against the join limits for both.
 
 ## Rate limits
 
@@ -136,7 +136,13 @@ Each limit has one of three modes:
 - `report`: requests over the limit are counted in `rate_limit_refusals_total` as `would_block`, and still answered.
 - `enforce`: requests over the limit get `429`.
 
-Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute per IP that settings can't change, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
+The `requests` limit counts a request against the account when it has a valid access token, so people on one network don't use up each other's quota, and against the IP otherwise. Both start at 300 per minute.
+
+Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute, counted the same way. Settings can't change it, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
+
+Joins also have their own limits, per queue (`join_queue`) and across all queues (`join_total`). By default an IP address gets 20 a minute to one queue and 200 an hour in total, so a venue's customers can join over one Wi-Fi, and a signed-in account gets 5 and 30. A signed-in join counts against both.
+
+Wherever a limit counts by IP, IPv6 addresses count per /64, because one connection usually has a whole /64 and could otherwise use a new address for every request. The request log keeps the full address.
 
 `api admin reset-rate-limits` puts every limit back to its default, for when the admin page can't be used. `RATELIMITER_ENABLED=false` turns all of them off.
 

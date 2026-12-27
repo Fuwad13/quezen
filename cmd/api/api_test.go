@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +23,10 @@ import (
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
@@ -54,6 +61,45 @@ func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://example.com" {
 		t.Fatalf("Access-Control-Allow-Origin = %q, want http://example.com", got)
+	}
+	exposed := strings.Split(strings.ToLower(rec.Header().Get("Access-Control-Expose-Headers")), ", ")
+	for _, name := range []string{"retry-after", "ratelimit", "ratelimit-policy"} {
+		if !slices.Contains(exposed, name) {
+			t.Errorf("Access-Control-Expose-Headers = %q, want %s in it", exposed, name)
+		}
+	}
+}
+
+func TestIPv6ClientsAreLimitedPerSubnetAndLoggedInFull(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	app := newApplication(&config.Config{}, zap.New(core).Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, limitRequests(t, 1))
+	app.mount()
+
+	requests := []struct {
+		ip     string
+		status int
+	}{
+		{"2001:db8:1:2:aaaa::1", http.StatusOK},
+		{"2001:db8:1:2:bbbb::9", http.StatusTooManyRequests},
+		{"2001:db8:1:3::1", http.StatusOK},
+	}
+	for _, request := range requests {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/docs/doc.json", nil)
+		req.RemoteAddr = net.JoinHostPort(request.ip, "1234")
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, req)
+		if rec.Code != request.status {
+			t.Errorf("%s = %d, want %d", request.ip, rec.Code, request.status)
+		}
+	}
+
+	var logged []string
+	for _, entry := range logs.FilterMessage("request").All() {
+		logged = append(logged, fmt.Sprint(entry.ContextMap()["remote_ip"]))
+	}
+	want := []string{requests[0].ip, requests[1].ip, requests[2].ip}
+	if !slices.Equal(logged, want) {
+		t.Errorf("logged remote_ip = %q, want %q", logged, want)
 	}
 }
 
@@ -291,6 +337,179 @@ func TestOtherMeRoutesAreNotProtected(t *testing.T) {
 	for _, request := range []string{"GET /me/tickets", "PATCH /me", "POST /auth/logout", "POST /auth/logout-all"} {
 		if got := status(app, request); got != http.StatusTooManyRequests {
 			t.Errorf("%s = %d, want 429", request, got)
+		}
+	}
+}
+
+const (
+	testKeyID    = "test-key"
+	testIssuer   = "quezen-test"
+	testAudience = "quezen-test-aud"
+)
+
+func testKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func signedToken(t *testing.T, key ed25519.PrivateKey, user uuid.UUID, expires time.Time) string {
+	t.Helper()
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": testIssuer,
+		"aud": testAudience,
+		"sub": user.String(),
+		"sid": "1",
+		"jti": uuid.NewString(),
+		"iat": expires.Add(-auth.AccessTokenTTL).Unix(),
+		"exp": expires.Unix(),
+	})
+	token.Header["kid"] = testKeyID
+	signed, err := token.SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func signInApp(t *testing.T, key ed25519.PrivateKey, perIP, perUser int) *application {
+	t.Helper()
+	logger := zap.NewNop().Sugar()
+	signer := auth.NewSigner(key, testKeyID, testIssuer, testAudience)
+	service, err := auth.NewService(nil, nil, signer, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origins, err := httpx.NewOrigins("http://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter := ratelimiter.New(ratelimiter.Settings{
+		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}:   {Limit: perIP, Window: time.Minute, Mode: ratelimiter.Enforce},
+		{Name: ratelimiter.Requests, Scope: ratelimiter.User}: {Limit: perUser, Window: time.Minute, Mode: ratelimiter.Enforce},
+	}, nil, logger)
+	app := newApplication(&config.Config{}, logger, nil, &cache.NoOpCacheClient{}, nil, auth.NewHandler(service, origins, logger), nil, nil, meta.NewHandler("1.2.3", "", fakeLimits{}, logger), nil, nil, nil, nil, nil, limiter)
+	app.mount()
+	return app
+}
+
+func metaStatus(app *application, ip string, credential func(*http.Request)) int {
+	req := httptest.NewRequest(http.MethodGet, apiBasePath+"/meta", nil)
+	req.RemoteAddr = ip + ":1234"
+	if credential != nil {
+		credential(req)
+	}
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func inHeader(token string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
+}
+
+func inCookie(token string) func(*http.Request) {
+	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-qa_at", Value: token}) }
+}
+
+func wantMeta(t *testing.T, app *application, want int, ip string, credential func(*http.Request), what string) {
+	t.Helper()
+	if got := metaStatus(app, ip, credential); got != want {
+		t.Fatalf("%s = %d, want %d", what, got, want)
+	}
+}
+
+func TestForgedAndExpiredTokensCountAgainstTheIP(t *testing.T) {
+	key, user := testKey(t), uuid.New()
+	later := time.Now().Add(auth.AccessTokenTTL)
+	for name, token := range map[string]string{
+		"forged":  signedToken(t, testKey(t), user, later),
+		"expired": signedToken(t, key, user, time.Now().Add(-time.Minute)),
+	} {
+		for way, credential := range map[string]func(string) func(*http.Request){"header": inHeader, "cookie": inCookie} {
+			t.Run(name+" in the "+way, func(t *testing.T) {
+				app := signInApp(t, key, 1, 1)
+				valid := credential(signedToken(t, key, user, later))
+
+				wantMeta(t, app, http.StatusOK, "192.0.2.1", credential(token), "the bad token")
+				wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", nil, "a guest on that IP")
+				wantMeta(t, app, http.StatusOK, "192.0.2.2", valid, "the named user")
+				wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.3", valid, "the named user again")
+			})
+		}
+	}
+}
+
+func TestASignedInUserHasOneBucketAndLeavesTheIPAlone(t *testing.T) {
+	key, user := testKey(t), uuid.New()
+	later := time.Now().Add(auth.AccessTokenTTL)
+	app := signInApp(t, key, 1, 2)
+	token := signedToken(t, key, user, later)
+
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", inHeader(token), "header from the first IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.2", inCookie(token), "cookie from the second IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", inCookie(token), "cookie from the first IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.3", inHeader(token), "header from a third IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", inHeader(signedToken(t, key, uuid.New(), later)), "another user on the first IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", nil, "a guest on the first IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", nil, "the guest again")
+}
+
+func TestProtectedRoutesCountASignedInUserByAccount(t *testing.T) {
+	key := testKey(t)
+	later := time.Now().Add(auth.AccessTokenTTL)
+	app := signInApp(t, key, 1000, 1000)
+	refresh := func(credential func(*http.Request)) int {
+		req := httptest.NewRequest(http.MethodPost, apiBasePath+"/auth/refresh", nil)
+		req.RemoteAddr = "192.0.2.1:1234"
+		if credential != nil {
+			credential(req)
+		}
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	spent := inHeader(signedToken(t, key, uuid.New(), later))
+
+	refused := false
+	for range 2 * ratelimiter.ProtectedRule.Limit {
+		if refused = refresh(spent) == http.StatusTooManyRequests; refused {
+			break
+		}
+	}
+	if !refused {
+		t.Fatal("the signed-in user was never refused")
+	}
+	for who, credential := range map[string]func(*http.Request){
+		"another user on that IP": inHeader(signedToken(t, key, uuid.New(), later)),
+		"a guest on that IP":      nil,
+	} {
+		if got := refresh(credential); got == http.StatusTooManyRequests || got == http.StatusNotFound || got == http.StatusInternalServerError {
+			t.Errorf("%s = %d", who, got)
+		}
+	}
+}
+
+func TestTheAPIWideLimitSendsNoJoinHeaders(t *testing.T) {
+	app := limitedApp(t, limitRequests(t, 1))
+	wantNotRefused(t, app, "GET /meta")
+
+	req := httptest.NewRequest(http.MethodPost, apiBasePath+"/public/queues/tq0000000001/tickets", nil)
+	if !app.mux.(*chi.Mux).Match(chi.NewRouteContext(), req.Method, req.URL.Path) {
+		t.Fatal("the join route does not resolve")
+	}
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("join = %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	for _, name := range []string{"RateLimit", "RateLimit-Policy"} {
+		if got := rec.Header().Get(name); got != "" {
+			t.Errorf("%s = %s, want none", name, got)
 		}
 	}
 }

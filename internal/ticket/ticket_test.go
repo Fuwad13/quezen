@@ -521,9 +521,9 @@ func (s *countingStore) Take(ctx context.Context, takes []ratelimiter.Take) ([]r
 func TestJoinRateLimits(t *testing.T) {
 	rules := ratelimiter.Defaults()
 	total := ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP}
-	rules[total] = ratelimiter.Rule{Limit: 6, Window: time.Hour, Mode: ratelimiter.Enforce}
 	joinQueue := ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}
 	perQueue := rules[joinQueue].Limit
+	rules[total] = ratelimiter.Rule{Limit: perQueue + 1, Window: time.Hour, Mode: ratelimiter.Enforce}
 	e := newEnvWithLimits(t, testLimiter(t, nil, rules, joinRule(joinQueue.Name, joinQueue.Scope, perQueue)))
 	a, b := e.queue(0), e.queue(0)
 
@@ -532,9 +532,9 @@ func TestJoinRateLimits(t *testing.T) {
 			t.Fatalf("join %d: status %d body %s", i+1, res.status, res.body)
 		}
 	}
-	sixth := e.join(a.Slug, uuid.NewString(), map[string]any{"display_name": "Guest"})
-	if sixth.status != http.StatusTooManyRequests || sixth.problem(t).Code != "rate_limited" || sixth.header.Get("Retry-After") == "" {
-		t.Fatalf("6th join to one queue: status %d retry-after %q body %s", sixth.status, sixth.header.Get("Retry-After"), sixth.body)
+	over := e.join(a.Slug, uuid.NewString(), map[string]any{"display_name": "Guest"})
+	if over.status != http.StatusTooManyRequests || over.problem(t).Code != "rate_limited" || over.header.Get("Retry-After") == "" {
+		t.Fatalf("join past the queue limit: status %d retry-after %q body %s", over.status, over.header.Get("Retry-After"), over.body)
 	}
 
 	if res := e.join(b.Slug, uuid.NewString(), map[string]any{"display_name": "Guest"}); res.status != http.StatusCreated {
@@ -607,6 +607,148 @@ func TestInvalidJoinUsesNoQuota(t *testing.T) {
 		t.Fatalf("blank name: status %d body %s", res.status, res.body)
 	}
 	e.joined(q.Slug, "Guest")
+}
+
+func wantRateLimitHeaders(t *testing.T, res result, policy, state string) {
+	t.Helper()
+	if got := res.header.Get("RateLimit-Policy"); got != policy {
+		t.Errorf("status %d: RateLimit-Policy = %s, want %s", res.status, got, policy)
+	}
+	if got := res.header.Get("RateLimit"); got != state {
+		t.Errorf("status %d: RateLimit = %s, want %s", res.status, got, state)
+	}
+}
+
+func TestJoinSendsRateLimitHeaders(t *testing.T) {
+	guest := map[string]any{"display_name": "Guest"}
+
+	t.Run("first join", func(t *testing.T) {
+		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		res := e.join(e.queue(0).Slug, uuid.NewString(), guest)
+		if res.status != http.StatusCreated {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		wantRateLimitHeaders(t, res, `"join_queue_ip";q=20;w=60`, `"join_queue_ip";r=19;t=3`)
+	})
+
+	t.Run("refused", func(t *testing.T) {
+		rules := ratelimiter.Defaults()
+		rules[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}] = ratelimiter.Rule{Limit: 1, Window: time.Minute, Mode: ratelimiter.Enforce}
+		e := newEnvWithLimits(t, testLimiter(t, nil, rules))
+		q := e.queue(0)
+		e.joined(q.Slug, "Guest")
+		res := e.join(q.Slug, uuid.NewString(), guest)
+		if res.status != http.StatusTooManyRequests {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		wantRateLimitHeaders(t, res, `"join_queue_ip";q=1;w=60`, `"join_queue_ip";r=0;t=`+res.header.Get("Retry-After"))
+	})
+
+	t.Run("signed in", func(t *testing.T) {
+		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		res := e.joinAs(e.user("Rahim Mia"), e.queue(0).Slug, uuid.NewString(), map[string]any{})
+		if res.status != http.StatusCreated {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		wantRateLimitHeaders(t, res, `"join_queue_user";q=5;w=60`, `"join_queue_user";r=4;t=12`)
+	})
+
+	t.Run("every answer after the check", func(t *testing.T) {
+		rules := ratelimiter.Defaults()
+		rules[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}] = ratelimiter.Rule{Limit: 20, Window: time.Hour, Mode: ratelimiter.Enforce}
+		e := newEnvWithLimits(t, testLimiter(t, nil, rules))
+		q := e.queue(1)
+		key := uuid.NewString()
+		const policy = `"join_queue_ip";q=20;w=3600`
+		for _, want := range []struct {
+			key    string
+			status int
+			state  string
+		}{
+			{key, http.StatusCreated, `"join_queue_ip";r=19;t=`},
+			{key, http.StatusOK, `"join_queue_ip";r=18;t=`},
+			{uuid.NewString(), http.StatusConflict, `"join_queue_ip";r=17;t=`},
+		} {
+			res := e.join(q.Slug, want.key, guest)
+			if res.status != want.status {
+				t.Fatalf("status %d body %s, want %d", res.status, res.body, want.status)
+			}
+			if got := res.header.Get("RateLimit-Policy"); got != policy {
+				t.Errorf("status %d: RateLimit-Policy = %s, want %s", res.status, got, policy)
+			}
+			if got := res.header.Get("RateLimit"); !strings.HasPrefix(got, want.state) {
+				t.Errorf("status %d: RateLimit = %s, want %s...", res.status, got, want.state)
+			}
+		}
+	})
+
+	t.Run("deleted queue", func(t *testing.T) {
+		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		q := e.queue(0)
+		if _, err := repo.New(e.pool).SoftDeleteQueue(context.Background(), q.ID); err != nil {
+			t.Fatal(err)
+		}
+		res := e.join(q.Slug, uuid.NewString(), guest)
+		if res.status != http.StatusGone {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		wantRateLimitHeaders(t, res, `"join_queue_ip";q=20;w=60`, `"join_queue_ip";r=19;t=3`)
+	})
+
+	t.Run("answers before the check", func(t *testing.T) {
+		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		q := e.queue(0)
+		for _, tt := range []struct {
+			res    result
+			status int
+		}{
+			{e.join(q.Slug, "", guest), http.StatusBadRequest},
+			{e.join(q.Slug, uuid.NewString(), map[string]any{"display_name": " "}), http.StatusUnprocessableEntity},
+			{e.join("short", uuid.NewString(), guest), http.StatusNotFound},
+		} {
+			if tt.res.status != tt.status {
+				t.Fatalf("status %d body %s, want %d", tt.res.status, tt.res.body, tt.status)
+			}
+			wantRateLimitHeaders(t, tt.res, "", "")
+		}
+	})
+
+	t.Run("no join limit enforced", func(t *testing.T) {
+		withMode := func(mode ratelimiter.Mode) *ratelimiter.Limiter {
+			rules := ratelimiter.Defaults()
+			for id, rule := range rules {
+				rule.Mode = mode
+				rules[id] = rule
+			}
+			return testLimiter(t, nil, rules)
+		}
+		for _, limiter := range []*ratelimiter.Limiter{nil, withMode(ratelimiter.Off), withMode(ratelimiter.Report)} {
+			e := newEnvWithLimits(t, limiter)
+			res := e.joinAs(e.user("Rahim Mia"), e.queue(0).Slug, uuid.NewString(), map[string]any{})
+			if res.status != http.StatusCreated {
+				t.Fatalf("status %d body %s", res.status, res.body)
+			}
+			wantRateLimitHeaders(t, res, "", "")
+		}
+	})
+}
+
+func TestJoinCountsAnIPv6SubnetAsOneClient(t *testing.T) {
+	e := newEnvWithLimits(t, testLimiter(t, nil, joinRule(ratelimiter.JoinQueue, ratelimiter.IP, 1)))
+	path := "/public/queues/" + e.queue(0).Slug + "/tickets"
+	for _, attempt := range []struct {
+		ip     string
+		status int
+	}{
+		{"[2001:db8:1:2:aaaa::1]", http.StatusCreated},
+		{"[2001:db8:1:2:bbbb::9]", http.StatusTooManyRequests},
+		{"[2001:db8:1:3::1]", http.StatusCreated},
+	} {
+		res := e.doAs(caller{ip: attempt.ip}, http.MethodPost, path, uuid.NewString(), map[string]any{"display_name": "Guest"})
+		if res.status != attempt.status {
+			t.Errorf("%s: status %d body %s, want %d", attempt.ip, res.status, res.body, attempt.status)
+		}
+	}
 }
 
 func TestJoinWithAMalformedSlug(t *testing.T) {

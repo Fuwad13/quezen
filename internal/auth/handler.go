@@ -497,6 +497,18 @@ func (h *Handler) authenticate(w http.ResponseWriter, r *http.Request, token str
 	return Principal{}, false
 }
 
+func (h *Handler) TokenUser(r *http.Request) (uuid.UUID, bool) {
+	raw, _, ok := accessTokenFrom(r)
+	if !ok {
+		return uuid.Nil, false
+	}
+	token, err := h.svc.signer.parse(raw, h.svc.now(), false)
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return token.UserID, true
+}
+
 func accessTokenFrom(r *http.Request) (token string, fromCookie, ok bool) {
 	if header := r.Header.Get("Authorization"); header != "" {
 		scheme, token, found := strings.Cut(header, " ")

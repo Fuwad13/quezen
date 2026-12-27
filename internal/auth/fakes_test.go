@@ -60,6 +60,7 @@ type fakeStore struct {
 	fakeState
 	now       func() time.Time
 	updateErr error
+	userReads int
 }
 
 func newFakeStore(now func() time.Time) *fakeStore {
@@ -135,6 +136,7 @@ func (f *fakeStore) TouchIdentity(_ context.Context, arg repo.TouchIdentityParam
 func (f *fakeStore) GetUserByID(_ context.Context, id uuid.UUID) (repo.AppUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.userReads++
 	u, ok := f.users[id]
 	if !ok {
 		return repo.AppUser{}, pgx.ErrNoRows

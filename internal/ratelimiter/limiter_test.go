@@ -520,8 +520,10 @@ func TestFixedRuleReplacesTheSettings(t *testing.T) {
 }
 
 func TestProtectedRequestsAreNotASetting(t *testing.T) {
-	if _, ok := Defaults()[ID{RequestsProtected, IP}]; ok {
-		t.Fatal("requests_protected can be changed")
+	for _, scope := range []Scope{IP, User} {
+		if _, ok := Defaults()[ID{RequestsProtected, scope}]; ok {
+			t.Fatalf("requests_protected per %s can be changed", scope)
+		}
 	}
 	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
 	if ProtectedRule != want {
@@ -571,4 +573,26 @@ func TestChangingTheLimitStartsTheCountAgain(t *testing.T) {
 		take("reported", false, 0)
 		wantStoreName(t, l, "redis")
 	})
+}
+
+func TestRequestDefaults(t *testing.T) {
+	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
+	for _, scope := range []Scope{IP, User} {
+		if got := Defaults()[ID{Requests, scope}]; got != want {
+			t.Errorf("requests per %s = %+v, want %+v", scope, got, want)
+		}
+	}
+}
+
+func TestJoinDefaults(t *testing.T) {
+	for id, want := range map[ID]Rule{
+		{JoinQueue, IP}:   {Limit: 20, Window: time.Minute, Mode: Enforce},
+		{JoinQueue, User}: {Limit: 5, Window: time.Minute, Mode: Enforce},
+		{JoinTotal, IP}:   {Limit: 200, Window: time.Hour, Mode: Enforce},
+		{JoinTotal, User}: {Limit: 30, Window: time.Hour, Mode: Enforce},
+	} {
+		if got := Defaults()[id]; got != want {
+			t.Errorf("%s per %s = %+v, want %+v", id.Name, id.Scope, got, want)
+		}
+	}
 }
