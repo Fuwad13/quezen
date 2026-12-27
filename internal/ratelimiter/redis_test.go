@@ -8,12 +8,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
 	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -105,13 +107,17 @@ func serve(t *testing.T, handle func(net.Conn)) string {
 	return listener.Addr().String()
 }
 
+type proxiedConn struct {
+	conn *tls.Conn
+	done chan struct{}
+}
+
 type tlsProxy struct {
 	addr  string
 	roots *x509.CertPool
 
 	mu    sync.Mutex
-	conns []*tls.Conn
-	open  sync.WaitGroup
+	conns []proxiedConn
 }
 
 func newTLSProxy(t *testing.T, upstream string) *tlsProxy {
@@ -126,11 +132,11 @@ func newTLSProxy(t *testing.T, upstream string) *tlsProxy {
 			conn.Close()
 			return
 		}
+		done := make(chan struct{})
+		defer close(done)
 		p.mu.Lock()
-		p.conns = append(p.conns, conn)
-		p.open.Add(1)
+		p.conns = append(p.conns, proxiedConn{conn: conn, done: done})
 		p.mu.Unlock()
-		defer p.open.Done()
 		go func() {
 			io.Copy(conn, server)
 			conn.Close()
@@ -147,10 +153,12 @@ func (p *tlsProxy) closeAll(closeConn func(*tls.Conn)) int {
 	conns := p.conns
 	p.conns = nil
 	p.mu.Unlock()
-	for _, conn := range conns {
-		closeConn(conn)
+	for _, c := range conns {
+		closeConn(c.conn)
 	}
-	p.open.Wait()
+	for _, c := range conns {
+		<-c.done
+	}
 	return len(conns)
 }
 
@@ -209,32 +217,48 @@ func TestTakeSkipsClosedConnections(t *testing.T) {
 
 func TestTakeGivesUpWhenEveryConnectionCloses(t *testing.T) {
 	t.Parallel()
-	tests := map[string]struct {
-		linger int
-		closed func(error) bool
-	}{
-		"closed during setup": {linger: -1, closed: func(err error) bool { return errors.Is(err, io.EOF) }},
-		"reset during setup": {linger: 0, closed: func(err error) bool {
-			var sysErr *os.SyscallError
-			return errors.As(err, &sysErr)
-		}},
-	}
-
-	for name, tt := range tests {
+	for name, linger := range map[string]int{"closed during setup": -1, "reset during setup": 0} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			addr := serve(t, func(conn net.Conn) {
 				conn.Read(make([]byte, 4096))
-				conn.(*net.TCPConn).SetLinger(tt.linger)
+				conn.(*net.TCPConn).SetLinger(linger)
 				conn.Close()
 			})
 			store, counter := newCountedStore(t, &redis.Options{Addr: addr}, KeyPrefix)
 
-			if _, err := store.Take(t.Context(), []Take{enforced("a", 1, time.Minute)}); !tt.closed(err) {
-				t.Fatalf("Take() error = %v, want a closed connection", err)
+			if _, err := store.Take(t.Context(), []Take{enforced("a", 1, time.Minute)}); err == nil {
+				t.Fatal("Take() succeeded without a redis")
 			}
 			wantAttempts(t, counter, testPoolSize+1)
 		})
+	}
+}
+
+func TestConnectionClosed(t *testing.T) {
+	t.Parallel()
+	reset := os.NewSyscallError("read", syscall.ECONNRESET)
+	timeout := os.NewSyscallError("read", syscall.ETIMEDOUT)
+	tests := map[string]struct {
+		err  error
+		want bool
+	}{
+		"eof":                    {io.EOF, true},
+		"cut off":                {io.ErrUnexpectedEOF, true},
+		"closed by us":           {net.ErrClosed, true},
+		"reset":                  {&net.OpError{Op: "read", Err: reset}, true},
+		"reset during setup":     {reset, true},
+		"timeout":                {&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
+		"timeout during setup":   {timeout, false},
+		"failed dial":            {&net.OpError{Op: "dial", Err: reset}, false},
+		"handshake closed early": {&net.OpError{Op: "dial", Err: io.EOF}, false},
+		"deadline":               {context.DeadlineExceeded, false},
+		"other":                  {errors.New("ERR unknown command"), false},
+	}
+	for name, tt := range tests {
+		if got := connectionClosed(fmt.Errorf("wrapped: %w", tt.err)); got != tt.want {
+			t.Errorf("%s: connectionClosed() = %v, want %v", name, got, tt.want)
+		}
 	}
 }
 
