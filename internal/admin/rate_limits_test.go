@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -344,4 +346,30 @@ func TestRateLimitsDatabaseFailure(t *testing.T) {
 	e.exec(`ALTER TABLE rate_limit RENAME TO rate_limit_gone`)
 	wantProblem(t, e.do(http.MethodGet, "/rate-limits", e.admin, "", ""), http.StatusInternalServerError, "internal_error")
 	wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, uuid.NewString(), `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`), http.StatusInternalServerError, "internal_error")
+}
+
+func TestRateLimitRoutesAreLimitedByWhatTheySave(t *testing.T) {
+	e := newEnv(t)
+	limited := httpx.RateLimit(ratelimiter.New(e.settings, nil, zap.NewNop().Sugar()))(e.router)
+	send := func(method, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/api/v1/admin/rate-limits", strings.NewReader(body))
+		req.Header.Set("X-Test-User", e.admin.String())
+		rec := httptest.NewRecorder()
+		limited.ServeHTTP(rec, req)
+		return rec
+	}
+	e.patchRateLimits(`{"limits": [{"name": "requests", "scope": "ip", "limit": 1}]}`)
+	decode[rateLimits](t, send(http.MethodGet, ""), http.StatusOK)
+	for _, rec := range []*httptest.ResponseRecorder{
+		send(http.MethodGet, ""),
+		send(http.MethodPatch, `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`),
+	} {
+		wantProblem(t, rec, http.StatusTooManyRequests, "rate_limited")
+		if seconds, err := strconv.Atoi(rec.Header().Get("Retry-After")); err != nil || seconds < 1 {
+			t.Fatalf("Retry-After = %q", rec.Header().Get("Retry-After"))
+		}
+	}
+	if got := item(t, e.rateLimits(http.MethodGet, ""), "requests", "ip"); got.Limit != 1 {
+		t.Fatalf("a refused request saved %+v", got)
+	}
 }
