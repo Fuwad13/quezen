@@ -229,7 +229,7 @@ func TestLeaseCallsSkipClosedConnections(t *testing.T) {
 		left int64
 	}{
 		"hold": {left: 2, call: func(ctx context.Context, s Store) error {
-			room, err := s.Hold(ctx, open, 2, true, time.Minute)
+			room, err := s.Hold(ctx, open, 2, time.Minute)
 			if err == nil && !room {
 				return errors.New("no room")
 			}

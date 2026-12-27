@@ -83,7 +83,7 @@ func (s *MemoryStore) Take(_ context.Context, takes []Take) ([]Result, error) {
 	return results, nil
 }
 
-func (s *MemoryStore) Hold(_ context.Context, lease Lease, limit int, enforce bool, ttl time.Duration) (bool, error) {
+func (s *MemoryStore) Hold(_ context.Context, lease Lease, limit int, ttl time.Duration) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -100,11 +100,11 @@ func (s *MemoryStore) Hold(_ context.Context, lease Lease, limit int, enforce bo
 			others--
 		}
 	}
-	room := others < limit
-	if room || !enforce {
-		s.lease(lease, now+ttl.Microseconds())
+	if others >= limit {
+		return false, nil
 	}
-	return room, nil
+	s.lease(lease, now+ttl.Microseconds())
+	return true, nil
 }
 
 func (s *MemoryStore) Renew(_ context.Context, leases []Lease, ttl time.Duration) error {

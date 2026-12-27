@@ -52,7 +52,7 @@ type Limiter struct {
 	retryAt  time.Time
 
 	streamsMu sync.Mutex
-	streams   map[Lease]Scope
+	streams   map[Lease]streamState
 }
 
 func New(source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
@@ -63,7 +63,7 @@ func New(source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
 		logger:  logger,
 		timeout: storeTimeout,
 		now:     time.Now,
-		streams: make(map[Lease]Scope),
+		streams: make(map[Lease]streamState),
 	}
 }
 

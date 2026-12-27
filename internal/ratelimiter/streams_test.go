@@ -12,9 +12,9 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
-func tryHold(t *testing.T, s Store, lease Lease, limit int, enforce bool, ttl time.Duration) bool {
+func tryHold(t *testing.T, s Store, lease Lease, limit int, ttl time.Duration) bool {
 	t.Helper()
-	room, err := s.Hold(t.Context(), lease, limit, enforce, ttl)
+	room, err := s.Hold(t.Context(), lease, limit, ttl)
 	if err != nil {
 		t.Fatalf("Hold() error = %v", err)
 	}
@@ -23,14 +23,14 @@ func tryHold(t *testing.T, s Store, lease Lease, limit int, enforce bool, ttl ti
 
 func hold(t *testing.T, s Store, lease Lease, limit int, ttl time.Duration) {
 	t.Helper()
-	if !tryHold(t, s, lease, limit, true, ttl) {
+	if !tryHold(t, s, lease, limit, ttl) {
 		t.Fatalf("no room for %v with limit %d", lease, limit)
 	}
 }
 
 func wantNoRoom(t *testing.T, s Store, lease Lease, limit int) {
 	t.Helper()
-	if tryHold(t, s, lease, limit, true, time.Minute) {
+	if tryHold(t, s, lease, limit, time.Minute) {
 		t.Fatalf("room for %v with limit %d, want none", lease, limit)
 	}
 }
@@ -61,20 +61,6 @@ func TestHoldStopsAtTheLimit(t *testing.T) {
 	})
 }
 
-func TestHoldReportOnlyStoresTheLease(t *testing.T) {
-	t.Parallel()
-	forEachStore(t, func(t *testing.T, s Store) {
-		if !tryHold(t, s, onKeyA("1"), 1, false, time.Minute) {
-			t.Fatal("no room for the first lease")
-		}
-		if tryHold(t, s, onKeyA("2"), 1, false, time.Minute) {
-			t.Fatal("room for a second lease with limit 1")
-		}
-
-		wantNoRoom(t, s, onKeyA("3"), 2)
-	})
-}
-
 func TestRepeatedHoldDoesNotCountItself(t *testing.T) {
 	t.Parallel()
 	forEachStore(t, func(t *testing.T, s Store) {
@@ -95,7 +81,7 @@ func TestLeaseExpires(t *testing.T) {
 		start := time.Now()
 		hold(t, s, onKeyA("1"), 1, 200*time.Millisecond)
 
-		for !tryHold(t, s, onKeyA("2"), 1, true, time.Minute) {
+		for !tryHold(t, s, onKeyA("2"), 1, time.Minute) {
 			if time.Since(start) > 10*time.Second {
 				t.Fatal("the lease never expired")
 			}
@@ -145,7 +131,7 @@ func TestConcurrentHoldsNeverExceedTheLimit(t *testing.T) {
 		)
 		for i := range 50 {
 			wg.Go(func() {
-				room, err := s.Hold(t.Context(), onKeyA(string(rune('A'+i))), 10, true, time.Minute)
+				room, err := s.Hold(t.Context(), onKeyA(string(rune('A'+i))), 10, time.Minute)
 				if err != nil {
 					t.Errorf("Hold() error = %v", err)
 					return
@@ -182,14 +168,14 @@ func newFakeLeaseStore() *fakeLeaseStore {
 	return &fakeLeaseStore{MemoryStore: NewMemoryStore(), onHold: nothing, onRenew: nothing, onRelease: nothing}
 }
 
-func (s *fakeLeaseStore) Hold(ctx context.Context, lease Lease, limit int, enforce bool, ttl time.Duration) (bool, error) {
+func (s *fakeLeaseStore) Hold(ctx context.Context, lease Lease, limit int, ttl time.Duration) (bool, error) {
 	s.mu.Lock()
 	s.held = append(s.held, lease)
 	s.mu.Unlock()
 	if err := s.onHold(ctx); err != nil {
 		return false, err
 	}
-	return s.MemoryStore.Hold(ctx, lease, limit, enforce, ttl)
+	return s.MemoryStore.Hold(ctx, lease, limit, ttl)
 }
 
 func (s *fakeLeaseStore) Renew(ctx context.Context, leases []Lease, ttl time.Duration) error {
@@ -246,7 +232,7 @@ func TestStreamModes(t *testing.T) {
 		blocked, wouldBlock float64
 	}{
 		Enforce: {refused: true, held: 2, renewed: 1, blocked: 1},
-		Report:  {held: 2, renewed: 2, wouldBlock: 1},
+		Report:  {held: 2, renewed: 1, wouldBlock: 1},
 		Off:     {},
 	} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -405,6 +391,80 @@ func TestStreamsAreCountedAfterTheModeIsTurnedOn(t *testing.T) {
 	l.renewStreams(t.Context())
 
 	wantStreamRefused(t, l)
+}
+
+func TestReportCountsTheRefusalsOfEnforce(t *testing.T) {
+	const limit, rounds = 20, 5
+	id := ID{Streams, IP}
+	for name, newStore := range map[string]func(t *testing.T) Store{
+		"memory": func(*testing.T) Store { return NewMemoryStore() },
+		"redis":  func(t *testing.T) Store { return newTestRedisStore(t) },
+	} {
+		for mode, outcome := range map[Mode]string{Report: "would_block", Enforce: "blocked"} {
+			t.Run(name+" "+string(mode), func(t *testing.T) {
+				l := newTestLimiter(streamsRule(limit, mode), newStore(t))
+				l.timeout = 2 * time.Second
+				before := refusals(t, id, outcome)
+
+				tabs := make([]func(), limit+1)
+				for i := range tabs {
+					tabs[i], _ = l.HoldStream(t.Context(), IP, "a")
+				}
+				for range rounds {
+					for i := range tabs {
+						tabs[i]()
+						tabs[i], _ = l.HoldStream(t.Context(), IP, "a")
+						l.renewStreams(t.Context())
+					}
+				}
+
+				if rose := refusals(t, id, outcome) - before; rose != rounds+1 {
+					t.Errorf("%s rose by %v, want %d", outcome, rose, rounds+1)
+				}
+				wantStoreName(t, l, "redis")
+			})
+		}
+	}
+}
+
+func TestReportedStreamCountsOnceEnforced(t *testing.T) {
+	t.Parallel()
+	forEachStore(t, func(t *testing.T, s Store) {
+		settings := streamsRule(1, Report)
+		l := newTestLimiter(settings, s)
+		l.timeout = 2 * time.Second
+		closeFirst, closeOver := openStream(t, l), openStream(t, l)
+
+		settings[ID{Streams, IP}] = Rule{Limit: 1, Mode: Enforce}
+		l.renewStreams(t.Context())
+		closeFirst()
+		wantStreamRefused(t, l)
+
+		closeOver()
+		openStream(t, l)
+		wantStoreName(t, l, "redis")
+	})
+}
+
+func TestReportedStreamClosedDuringARenewalStaysClosed(t *testing.T) {
+	t.Parallel()
+	store := newFakeLeaseStore()
+	settings := streamsRule(1, Report)
+	l := newTestLimiter(settings, store)
+	closeFirst, closeOver := openStream(t, l), openStream(t, l)
+	settings[ID{Streams, IP}] = Rule{Limit: 1, Mode: Enforce}
+	store.onRenew = func(context.Context) error {
+		closeOver()
+		return nil
+	}
+
+	l.renewStreams(t.Context())
+	closeFirst()
+
+	if len(store.renewed[0]) != 2 {
+		t.Fatalf("renewed = %v, want both streams", store.renewed[0])
+	}
+	openStream(t, l)
 }
 
 func TestStreamClosedDuringARenewalStaysClosed(t *testing.T) {

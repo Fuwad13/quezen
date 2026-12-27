@@ -62,8 +62,12 @@ func (s *RedisStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
 	keys := make([]string, 0, len(takes))
 	args := make([]any, 0, 3*len(takes))
 	for _, t := range takes {
+		enforce := 0
+		if t.Enforce {
+			enforce = 1
+		}
 		keys = append(keys, s.prefix+t.Key)
-		args = append(args, t.Window.Microseconds(), t.Limit, flag(t.Enforce))
+		args = append(args, t.Window.Microseconds(), t.Limit, enforce)
 	}
 
 	var reply []any
@@ -77,10 +81,10 @@ func (s *RedisStore) Take(ctx context.Context, takes []Take) ([]Result, error) {
 	return parseReply(reply, takes)
 }
 
-func (s *RedisStore) Hold(ctx context.Context, lease Lease, limit int, enforce bool, ttl time.Duration) (bool, error) {
+func (s *RedisStore) Hold(ctx context.Context, lease Lease, limit int, ttl time.Duration) (bool, error) {
 	var room int
 	err := s.rerunWhenClosed(ctx, func() (err error) {
-		room, err = holdScript.Run(ctx, s.client, []string{s.prefix + lease.Key}, lease.ID, limit, flag(enforce), ttl.Milliseconds()).Int()
+		room, err = holdScript.Run(ctx, s.client, []string{s.prefix + lease.Key}, lease.ID, limit, ttl.Milliseconds()).Int()
 		return err
 	})
 	if err != nil {
@@ -124,13 +128,6 @@ func (s *RedisStore) rerunWhenClosed(ctx context.Context, run func() error) erro
 			return err
 		}
 	}
-}
-
-func flag(on bool) int {
-	if on {
-		return 1
-	}
-	return 0
 }
 
 func connectionClosed(err error) bool {
