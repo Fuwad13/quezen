@@ -8,7 +8,9 @@ import (
 var (
 	rateLimitRefusals = newRateLimitRefusals([][2]string{
 		{"requests", "ip"},
+		{"requests", "user"},
 		{"requests_protected", "ip"},
+		{"requests_protected", "user"},
 		{"join_queue", "ip"},
 		{"join_queue", "user"},
 		{"join_total", "ip"},

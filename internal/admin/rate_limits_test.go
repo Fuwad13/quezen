@@ -57,7 +57,7 @@ func keys(out rateLimits) []string {
 	return got
 }
 
-var listedRateLimits = []string{"requests:ip", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user"}
+var listedRateLimits = []string{"requests:ip", "requests:user", "join_queue:ip", "join_queue:user", "join_total:ip", "join_total:user"}
 
 func TestRateLimitsDefaults(t *testing.T) {
 	e := newEnv(t)
@@ -117,7 +117,7 @@ func TestUpdateRateLimits(t *testing.T) {
 	if reported.Mode != "report" || reported.DefaultMode != "enforce" || reported.Limit != 30 || reported.UpdatedBy == nil {
 		t.Fatalf("reported = %+v", reported)
 	}
-	for _, key := range []string{"requests:ip", "join_queue:user", "join_total:ip"} {
+	for _, key := range []string{"requests:ip", "requests:user", "join_queue:user", "join_total:ip"} {
 		name, scope, _ := strings.Cut(key, ":")
 		if it := item(t, got, name, scope); it.Limit != it.DefaultLimit || it.Mode != it.DefaultMode || it.UpdatedAt != nil {
 			t.Errorf("%s changed: %+v", key, it)
@@ -184,7 +184,7 @@ func TestUpdateRateLimitsDropsRowsThatNowMatchTheDefault(t *testing.T) {
 	if it := item(t, mixed, "join_queue", "ip"); it.UpdatedAt != nil || e.rateLimitRows() != 1 {
 		t.Fatalf("stale row beside a change = %+v, %d rows", it, e.rateLimitRows())
 	}
-	e.lastRateLimitChange(`{"requests:ip": {"limit": {"from": 100, "to": 7}}}`)
+	e.lastRateLimitChange(`{"requests:ip": {"limit": {"from": 300, "to": 7}}}`)
 }
 
 func (e *env) lastRateLimitChange(want string) {
@@ -245,7 +245,7 @@ func TestRateLimitsValidation(t *testing.T) {
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 1000001}]}`, "/limits/0/limit", "out_of_range"},
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "mode": "loud"}]}`, "/limits/0/mode", "not_allowed"},
 		{`{"limits": [{"name": "join_queue", "scope": "ip", "mode": ""}]}`, "/limits/0/mode", "not_allowed"},
-		{`{"limits": [{"name": "requests", "scope": "user", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
+		{`{"limits": [{"name": "requests", "scope": "device", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"name": "sign_up", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"name": "requests_protected", "scope": "ip", "limit": 5}]}`, "/limits/0/name", "not_allowed"},
 		{`{"limits": [{"limit": 1}]}`, "/limits/0/name", "not_allowed"},
@@ -440,10 +440,41 @@ func TestRateLimitsDatabaseFailure(t *testing.T) {
 	wantProblem(t, e.do(http.MethodPatch, "/rate-limits", e.admin, uuid.NewString(), `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`), http.StatusInternalServerError, "internal_error")
 }
 
+func TestAnAdminCanLimitSignedInRequests(t *testing.T) {
+	e := newEnv(t)
+	limiter := ratelimiter.New(e.settings, nil, zap.NewNop().Sugar())
+	user := func(r *http.Request) (uuid.UUID, bool) {
+		id, err := uuid.Parse(r.Header.Get("X-Test-User"))
+		return id, err == nil
+	}
+	limited := httpx.RateLimit(limiter, user, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	send := func(who string) int {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Header.Set("X-Test-User", who)
+		rec := httptest.NewRecorder()
+		limited.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	got := item(t, e.patchRateLimits(`{"limits": [{"name": "requests", "scope": "user", "limit": 1}]}`), "requests", "user")
+	if got.Limit != 1 || got.DefaultLimit != 300 || got.UpdatedBy == nil {
+		t.Fatalf("saved = %+v", got)
+	}
+	signedIn := e.admin.String()
+	if first, second := send(signedIn), send(signedIn); first != http.StatusOK || second != http.StatusTooManyRequests {
+		t.Fatalf("signed-in requests = %d, %d, want 200, 429", first, second)
+	}
+	for range 2 {
+		if status := send(""); status != http.StatusOK {
+			t.Fatalf("guest = %d, want 200", status)
+		}
+	}
+}
+
 func TestRateLimitRoutesKeepTheProtectedLimit(t *testing.T) {
 	e := newEnv(t)
 	limiter := ratelimiter.New(e.settings, nil, zap.NewNop().Sugar())
-	limited := httpx.RateLimit(limiter, func(*http.Request) bool { return true })(e.router)
+	limited := httpx.RateLimit(limiter, nil, func(*http.Request) bool { return true })(e.router)
 	send := func(method, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/v1/admin/rate-limits", strings.NewReader(body))
 		req.Header.Set("X-Test-User", e.admin.String())

@@ -520,8 +520,10 @@ func TestFixedRuleReplacesTheSettings(t *testing.T) {
 }
 
 func TestProtectedRequestsAreNotASetting(t *testing.T) {
-	if _, ok := Defaults()[ID{RequestsProtected, IP}]; ok {
-		t.Fatal("requests_protected can be changed")
+	for _, scope := range []Scope{IP, User} {
+		if _, ok := Defaults()[ID{RequestsProtected, scope}]; ok {
+			t.Fatalf("requests_protected per %s can be changed", scope)
+		}
 	}
 	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
 	if ProtectedRule != want {
@@ -571,4 +573,13 @@ func TestChangingTheLimitStartsTheCountAgain(t *testing.T) {
 		take("reported", false, 0)
 		wantStoreName(t, l, "redis")
 	})
+}
+
+func TestRequestDefaults(t *testing.T) {
+	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
+	for _, scope := range []Scope{IP, User} {
+		if got := Defaults()[ID{Requests, scope}]; got != want {
+			t.Errorf("requests per %s = %+v, want %+v", scope, got, want)
+		}
+	}
 }

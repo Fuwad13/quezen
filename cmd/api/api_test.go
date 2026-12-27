@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +21,8 @@ import (
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
 	"github.com/go-chi/chi/v5"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -293,4 +297,121 @@ func TestOtherMeRoutesAreNotProtected(t *testing.T) {
 			t.Errorf("%s = %d, want 429", request, got)
 		}
 	}
+}
+
+const (
+	testKeyID    = "test-key"
+	testIssuer   = "quezen-test"
+	testAudience = "quezen-test-aud"
+)
+
+func testKey(t *testing.T) ed25519.PrivateKey {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func signedToken(t *testing.T, key ed25519.PrivateKey, user uuid.UUID, expires time.Time) string {
+	t.Helper()
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": testIssuer,
+		"aud": testAudience,
+		"sub": user.String(),
+		"sid": "1",
+		"jti": uuid.NewString(),
+		"iat": expires.Add(-auth.AccessTokenTTL).Unix(),
+		"exp": expires.Unix(),
+	})
+	token.Header["kid"] = testKeyID
+	signed, err := token.SignedString(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func signInApp(t *testing.T, key ed25519.PrivateKey, perIP, perUser int) *application {
+	t.Helper()
+	logger := zap.NewNop().Sugar()
+	signer := auth.NewSigner(key, testKeyID, testIssuer, testAudience)
+	service, err := auth.NewService(nil, nil, signer, make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	origins, err := httpx.NewOrigins("http://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limiter := ratelimiter.New(ratelimiter.Settings{
+		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}:   {Limit: perIP, Window: time.Minute, Mode: ratelimiter.Enforce},
+		{Name: ratelimiter.Requests, Scope: ratelimiter.User}: {Limit: perUser, Window: time.Minute, Mode: ratelimiter.Enforce},
+	}, nil, logger)
+	app := newApplication(&config.Config{}, logger, nil, &cache.NoOpCacheClient{}, nil, auth.NewHandler(service, origins, logger), nil, nil, meta.NewHandler("1.2.3", "", fakeLimits{}, logger), nil, nil, nil, nil, nil, limiter)
+	app.mount()
+	return app
+}
+
+func metaStatus(app *application, ip string, credential func(*http.Request)) int {
+	req := httptest.NewRequest(http.MethodGet, apiBasePath+"/meta", nil)
+	req.RemoteAddr = ip + ":1234"
+	if credential != nil {
+		credential(req)
+	}
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func inHeader(token string) func(*http.Request) {
+	return func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }
+}
+
+func inCookie(token string) func(*http.Request) {
+	return func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "__Host-qa_at", Value: token}) }
+}
+
+func wantMeta(t *testing.T, app *application, want int, ip string, credential func(*http.Request), what string) {
+	t.Helper()
+	if got := metaStatus(app, ip, credential); got != want {
+		t.Fatalf("%s = %d, want %d", what, got, want)
+	}
+}
+
+func TestForgedAndExpiredTokensCountAgainstTheIP(t *testing.T) {
+	key, user := testKey(t), uuid.New()
+	later := time.Now().Add(auth.AccessTokenTTL)
+	for name, token := range map[string]string{
+		"forged":  signedToken(t, testKey(t), user, later),
+		"expired": signedToken(t, key, user, time.Now().Add(-time.Minute)),
+	} {
+		for way, credential := range map[string]func(string) func(*http.Request){"header": inHeader, "cookie": inCookie} {
+			t.Run(name+" in the "+way, func(t *testing.T) {
+				app := signInApp(t, key, 1, 1)
+				valid := credential(signedToken(t, key, user, later))
+
+				wantMeta(t, app, http.StatusOK, "192.0.2.1", credential(token), "the bad token")
+				wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", nil, "a guest on that IP")
+				wantMeta(t, app, http.StatusOK, "192.0.2.2", valid, "the named user")
+				wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.3", valid, "the named user again")
+			})
+		}
+	}
+}
+
+func TestASignedInUserHasOneBucketAndLeavesTheIPAlone(t *testing.T) {
+	key, user := testKey(t), uuid.New()
+	later := time.Now().Add(auth.AccessTokenTTL)
+	app := signInApp(t, key, 1, 2)
+	token := signedToken(t, key, user, later)
+
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", inHeader(token), "header from the first IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.2", inCookie(token), "cookie from the second IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", inCookie(token), "cookie from the first IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.3", inHeader(token), "header from a third IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", inHeader(signedToken(t, key, uuid.New(), later)), "another user on the first IP")
+	wantMeta(t, app, http.StatusOK, "192.0.2.1", nil, "a guest on the first IP")
+	wantMeta(t, app, http.StatusTooManyRequests, "192.0.2.1", nil, "the guest again")
 }

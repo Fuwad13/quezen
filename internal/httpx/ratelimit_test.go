@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
+	"github.com/google/uuid"
 	"go.uber.org/zap"
 )
 
@@ -16,7 +17,7 @@ func TestRateLimitRefuses(t *testing.T) {
 	}
 	limiter := ratelimiter.New(rules, nil, zap.NewNop().Sugar())
 	served := 0
-	h := RateLimit(limiter, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	h := RateLimit(limiter, nil, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)
@@ -41,5 +42,64 @@ func TestRetryAfterIsAtLeastOneSecond(t *testing.T) {
 		if got := rec.Header().Get("Retry-After"); got != "1" {
 			t.Errorf("wait %v: Retry-After = %q, want 1", wait, got)
 		}
+	}
+}
+
+func testUser(r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.Header.Get("X-Test-User"))
+	return id, err == nil
+}
+
+func statusFor(h http.Handler, user string) int {
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Header.Set("X-Test-User", user)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+func TestSignedInRequestsUseTheUserBucket(t *testing.T) {
+	rules := ratelimiter.Settings{
+		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}:   {Limit: 1, Window: time.Minute, Mode: ratelimiter.Enforce},
+		{Name: ratelimiter.Requests, Scope: ratelimiter.User}: {Limit: 1, Window: time.Minute, Mode: ratelimiter.Enforce},
+	}
+	limiter := ratelimiter.New(rules, nil, zap.NewNop().Sugar())
+	h := RateLimit(limiter, testUser, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	first, second := uuid.NewString(), uuid.NewString()
+	for _, who := range []string{first, second, ""} {
+		if got := statusFor(h, who); got != http.StatusOK {
+			t.Fatalf("first request of %q = %d, want 200", who, got)
+		}
+	}
+	for _, who := range []string{first, second, ""} {
+		if got := statusFor(h, who); got != http.StatusTooManyRequests {
+			t.Errorf("second request of %q = %d, want 429", who, got)
+		}
+	}
+}
+
+func TestProtectedRoutesCountByUserWhenSignedIn(t *testing.T) {
+	limiter := ratelimiter.New(ratelimiter.Settings{}, nil, zap.NewNop().Sugar())
+	h := RateLimit(limiter, testUser, func(*http.Request) bool { return true })(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	drain := func(who string) {
+		t.Helper()
+		for range 2 * ratelimiter.ProtectedRule.Limit {
+			if statusFor(h, who) == http.StatusTooManyRequests {
+				return
+			}
+		}
+		t.Fatalf("%q was never refused", who)
+	}
+
+	drain(uuid.NewString())
+	for _, who := range []string{uuid.NewString(), ""} {
+		if got := statusFor(h, who); got != http.StatusOK {
+			t.Errorf("%q beside a drained user = %d, want 200", who, got)
+		}
+	}
+	drain("")
+	if got := statusFor(h, uuid.NewString()); got != http.StatusOK {
+		t.Errorf("a user beside a drained IP = %d, want 200", got)
 	}
 }

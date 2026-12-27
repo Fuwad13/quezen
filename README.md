@@ -182,7 +182,7 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 | `VAPID_PRIVATE_KEY`            | –                       | Web Push private key.                                                                        |
 | `VAPID_SUBJECT`                | –                       | `mailto:` address or `https` URL that push services can contact.                             |
 | `DELETED_QUEUE_RETENTION_DAYS` | `7`                     | Days before a deleted queue's data is removed for good, 1 to 3650.                           |
-| `RATELIMITER_ENABLED`          | `true`                  | Turn on every rate limit: requests per client IP and joins per client and account.           |
+| `RATELIMITER_ENABLED`          | `true`                  | Turn on every rate limit: requests and joins, per client IP and account.                     |
 | `REDIS_ENABLED`                | `false`                 | Count rate limits in Redis. The API starts without it and counts in memory until it answers. |
 | `REDIS_DSN`                    | matches Docker Compose  | Redis URL.                                                                                   |
 

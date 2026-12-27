@@ -40,7 +40,8 @@ var ProtectedRule = Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
 
 func Defaults() Settings {
 	return Settings{
-		{Requests, IP}:    {Limit: 100, Window: time.Minute, Mode: Enforce},
+		{Requests, IP}:    {Limit: 300, Window: time.Minute, Mode: Enforce},
+		{Requests, User}:  {Limit: 300, Window: time.Minute, Mode: Enforce},
 		{JoinQueue, IP}:   {Limit: 5, Window: time.Minute, Mode: Enforce},
 		{JoinQueue, User}: {Limit: 5, Window: time.Minute, Mode: Enforce},
 		{JoinTotal, IP}:   {Limit: 30, Window: time.Hour, Mode: Enforce},
