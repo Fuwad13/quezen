@@ -5,12 +5,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/admin"
+	"github.com/Fuwad13/quezen/internal/auth"
 	"github.com/Fuwad13/quezen/internal/config"
 	"github.com/Fuwad13/quezen/internal/db/cache"
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
+	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/meta"
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/Fuwad13/quezen/internal/ticket"
@@ -194,5 +198,99 @@ func TestStreamsSitOutsideTheRequestTimeoutButBehindTheRateLimiter(t *testing.T)
 	app.mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/public/queues/abc/stream", nil))
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("second open status = %d, want 429", rec.Code)
+	}
+}
+
+var protectedRequests = []string{
+	"GET /me",
+	"POST /auth/refresh",
+	"GET /auth/google/start",
+	"GET /auth/google/callback",
+	"GET /auth/handoff",
+	"GET /admin/rate-limits",
+	"PATCH /admin/rate-limits",
+	"GET /admin/users",
+	"GET /admin/limits",
+}
+
+func limitedApp(t *testing.T, limiter *ratelimiter.Limiter) *application {
+	t.Helper()
+	logger := zap.NewNop().Sugar()
+	origins, err := httpx.NewOrigins("http://example.com", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn := auth.NewHandler(nil, origins, logger)
+	tickets := ticket.NewHandler(nil, logger, nil).WithAuth(signIn.OptionalUser, signIn.RequireUser)
+	app := newApplication(&config.Config{}, logger, nil, &cache.NoOpCacheClient{}, nil, signIn, nil, tickets, meta.NewHandler("1.2.3", "", fakeLimits{}, logger), nil, nil, nil, nil, nil, limiter)
+	app.admin = admin.NewHandler(nil, signIn.RequireUser, logger)
+	app.mount()
+	return app
+}
+
+func status(app *application, request string) int {
+	method, path, _ := strings.Cut(request, " ")
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, httptest.NewRequest(method, apiBasePath+path, nil))
+	return rec.Code
+}
+
+func wantNotRefused(t *testing.T, app *application, requests ...string) {
+	t.Helper()
+	for _, request := range requests {
+		if got := status(app, request); got == http.StatusNotFound || got == http.StatusMethodNotAllowed || got == http.StatusTooManyRequests {
+			t.Errorf("%s = %d", request, got)
+		}
+	}
+}
+
+func TestProtectedRoutesIgnoreTheRequestLimit(t *testing.T) {
+	app := limitedApp(t, limitRequests(t, 1))
+
+	wantNotRefused(t, app, protectedRequests...)
+	wantNotRefused(t, app, "GET /meta")
+	if got := status(app, "GET /meta"); got != http.StatusTooManyRequests {
+		t.Fatalf("second GET /meta = %d, want 429", got)
+	}
+	wantNotRefused(t, app, protectedRequests...)
+}
+
+func TestProtectedRoutesHaveTheirOwnLimit(t *testing.T) {
+	app := limitedApp(t, limitRequests(t, 1000))
+
+	refused := 0
+	for i := range 400 {
+		if status(app, "GET /me") != http.StatusTooManyRequests {
+			continue
+		}
+		if i < 300 {
+			t.Fatalf("request %d was refused", i+1)
+		}
+		refused++
+	}
+	if refused == 0 {
+		t.Fatal("none of 400 requests was refused")
+	}
+	wantNotRefused(t, app, "GET /meta")
+}
+
+func TestProtectedRoutesAreUnlimitedWithoutALimiter(t *testing.T) {
+	app := limitedApp(t, nil)
+
+	for range 400 {
+		if got := status(app, "GET /me"); got == http.StatusTooManyRequests {
+			t.Fatal("GET /me was refused")
+		}
+	}
+}
+
+func TestOtherMeRoutesAreNotProtected(t *testing.T) {
+	app := limitedApp(t, limitRequests(t, 1))
+
+	wantNotRefused(t, app, "GET /meta")
+	for _, request := range []string{"GET /me/tickets", "PATCH /me", "POST /auth/logout", "POST /auth/logout-all"} {
+		if got := status(app, request); got != http.StatusTooManyRequests {
+			t.Errorf("%s = %d, want 429", request, got)
+		}
 	}
 }

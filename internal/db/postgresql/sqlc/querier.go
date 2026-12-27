@@ -54,6 +54,8 @@ type Querier interface {
 	DeleteQueueAnswers(ctx context.Context, queueIds []int64) error
 	DeleteQueueMember(ctx context.Context, arg DeleteQueueMemberParams) (int64, error)
 	DeleteQueues(ctx context.Context, queueIds []int64) error
+	DeleteRateLimit(ctx context.Context, arg DeleteRateLimitParams) error
+	DeleteRateLimits(ctx context.Context) (int64, error)
 	EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, error)
 	ExpireLapsedInvitations(ctx context.Context, queueID int64) error
 	FinishNotificationJob(ctx context.Context, arg FinishNotificationJobParams) (int64, error)
@@ -120,6 +122,7 @@ type Querier interface {
 	ListQueueInvitations(ctx context.Context, queueID int64) ([]ListQueueInvitationsRow, error)
 	ListQueueMembers(ctx context.Context, queueID int64) ([]ListQueueMembersRow, error)
 	ListRailNumbers(ctx context.Context, arg ListRailNumbersParams) ([]ListRailNumbersRow, error)
+	ListRateLimits(ctx context.Context) ([]RateLimit, error)
 	ListRolePermissions(ctx context.Context, role access.QueueRole) ([]access.Permission, error)
 	ListStreamTickets(ctx context.Context, queueID int64) ([]Ticket, error)
 	ListTicketPushSubscriptions(ctx context.Context, ticketID int64) ([]ListTicketPushSubscriptionsRow, error)
@@ -192,6 +195,7 @@ type Querier interface {
 	UpdateUserLastLogin(ctx context.Context, id uuid.UUID) error
 	UpsertNotificationText(ctx context.Context, arg UpsertNotificationTextParams) error
 	UpsertPushSubscription(ctx context.Context, arg UpsertPushSubscriptionParams) (UpsertPushSubscriptionRow, error)
+	UpsertRateLimit(ctx context.Context, arg UpsertRateLimitParams) error
 	UpsertWebPushSetting(ctx context.Context, arg UpsertWebPushSettingParams) (UpsertWebPushSettingRow, error)
 	WaitingKeyAround(ctx context.Context, arg WaitingKeyAroundParams) (WaitingKeyAroundRow, error)
 }

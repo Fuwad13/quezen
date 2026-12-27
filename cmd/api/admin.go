@@ -8,16 +8,27 @@ import (
 	"github.com/Fuwad13/quezen/internal/admin"
 )
 
-var errAdminUsage = errors.New("usage: api admin grant|revoke <email>")
+var errAdminUsage = errors.New("usage: api admin grant|revoke <email>, or api admin reset-rate-limits")
 
 type adminRoles interface {
 	GrantAdmin(ctx context.Context, email string) (bool, error)
 	RevokeAdmin(ctx context.Context, email string) (bool, error)
+	ResetRateLimits(ctx context.Context) (bool, error)
 }
 
 var _ adminRoles = (*admin.Service)(nil)
 
 func runAdmin(ctx context.Context, svc adminRoles, args []string) (string, error) {
+	if len(args) == 1 && args[0] == "reset-rate-limits" {
+		changed, err := svc.ResetRateLimits(ctx)
+		if err != nil {
+			return "", fmt.Errorf("reset rate limits: %w", err)
+		}
+		if !changed {
+			return "rate limits already have their defaults", nil
+		}
+		return "rate limits are back to their defaults", nil
+	}
 	if len(args) != 2 {
 		return "", errAdminUsage
 	}

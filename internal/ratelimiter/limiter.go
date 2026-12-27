@@ -2,6 +2,7 @@ package ratelimiter
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -19,8 +20,9 @@ type Source interface {
 }
 
 type Check struct {
-	ID  ID
-	Key string
+	ID    ID
+	Key   string
+	Fixed *Rule
 }
 
 type PolicyState struct {
@@ -71,12 +73,15 @@ func (l *Limiter) Allow(ctx context.Context, checks ...Check) Decision {
 	takes := make([]Take, 0, len(checks))
 	for _, c := range checks {
 		rule, ok := settings[c.ID]
+		if c.Fixed != nil {
+			rule, ok = *c.Fixed, true
+		}
 		if !ok || rule.Mode == Off {
 			continue
 		}
 		ids = append(ids, c.ID)
 		takes = append(takes, Take{
-			Key:     string(c.ID.Name) + ":" + string(c.ID.Scope) + ":" + c.Key,
+			Key:     string(c.ID.Name) + ":" + string(c.ID.Scope) + ":" + strconv.Itoa(rule.Limit) + ":" + c.Key,
 			Limit:   rule.Limit,
 			Window:  rule.Window,
 			Enforce: rule.Mode == Enforce,

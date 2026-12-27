@@ -33,6 +33,8 @@ func (h *Handler) Routes(r chi.Router) {
 		r.Post("/queues/{queueId}/close", h.closeQueue)
 		r.Get("/limits", h.getLimits)
 		r.Patch("/limits", h.updateLimits)
+		r.Get("/rate-limits", h.getRateLimits)
+		r.Patch("/rate-limits", h.updateRateLimits)
 	})
 }
 

@@ -270,6 +270,154 @@
                 }
             }
         },
+        "/admin/rate-limits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every rate limit with its current and default values, always in this order: `requests` (every API request except /health, /ready and the admin, sign-in, token refresh and GET /me routes, per IP), `join_queue` (joins to one queue) and `join_total` (joins across all queues). Scope `ip` counts per IP address; scope `user` counts the joins of signed-in users per account, on top of the IP limits. A limit allows `limit` requests per `window_seconds`.\n`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.\n`updated_at` and `updated_by` are null while a limit has its default values; `updated_by` is also null when that admin's account is gone. `enabled` is false when rate limiting is turned off for this instance, so no limit is applied. `store` says where this instance counts right now: `redis`, or `memory` when Redis is not configured or is failing.\nNeeds the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token.",
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Get the rate limits",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminRateLimits"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission)",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Changes the limits listed in `limits`, each named by `name` and `scope`; limits left out stay as they are. Send `limit` (1 to 1000000), `mode` or both: an absent field is unchanged and null returns it to the default. The windows cannot be changed. Changing a limit's number starts its count again for everyone.\n`mode` says what happens: `off` does not count, `report` counts and records requests over the limit in the metrics but lets them through, `enforce` refuses them with 429 `rate_limited`.\nNothing is saved when any item is refused with 422 `validation_failed`: `/limits` `required` when the list is empty, missing or null, `/limits/{i}/name` `not_allowed` for a name and scope that are not a limit or are listed twice, `/limits/{i}/limit` `out_of_range`, `/limits/{i}/mode` `not_allowed`, `/limits/{i}` `no_fields` when an item has neither field. An unknown field is also 422 `validation_failed`, with `unknown_field` at `/{field}`. A `limit` that is not a whole number or does not fit in 64 bits is 400 `malformed_request`.\nAnswers with every limit after the change, as GET does. The instance that answers applies it at once, other instances within about 10 seconds. Sending the current values changes nothing, so the request is safe to repeat and needs no `Idempotency-Key`. It works when rate limiting is turned off for this instance.\nNeeds the platform permission `instance.manage` (admin), else 403 `forbidden` with `required_permission`. Authenticates with the `__Host-qa_at` cookie or a Bearer access token; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json",
+                    "application/problem+json"
+                ],
+                "tags": [
+                    "admin"
+                ],
+                "summary": "Change the rate limits",
+                "parameters": [
+                    {
+                        "description": "Limits to change",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/AdminRateLimitsUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/AdminRateLimits"
+                        }
+                    },
+                    "400": {
+                        "description": "malformed_request",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "401": {
+                        "description": "unauthenticated, token_expired, account_disabled",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "403": {
+                        "description": "forbidden (with required_permission), origin_mismatch",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "422": {
+                        "description": "validation_failed",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "429": {
+                        "description": "rate_limited",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        },
+                        "headers": {
+                            "Retry-After": {
+                                "type": "integer",
+                                "description": "Seconds to wait before retrying"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "internal_error",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    },
+                    "503": {
+                        "description": "timeout",
+                        "schema": {
+                            "$ref": "#/definitions/Problem"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/users": {
             "get": {
                 "security": [
@@ -8357,6 +8505,168 @@
                 "version": {
                     "type": "integer",
                     "minimum": 1
+                }
+            }
+        },
+        "AdminRateLimit": {
+            "type": "object",
+            "required": [
+                "default_limit",
+                "default_mode",
+                "limit",
+                "mode",
+                "name",
+                "scope",
+                "updated_at",
+                "updated_by",
+                "window_seconds"
+            ],
+            "properties": {
+                "default_limit": {
+                    "type": "integer",
+                    "maximum": 1000000,
+                    "minimum": 1,
+                    "example": 5
+                },
+                "default_mode": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "report",
+                        "enforce"
+                    ],
+                    "example": "enforce"
+                },
+                "limit": {
+                    "type": "integer",
+                    "maximum": 1000000,
+                    "minimum": 1,
+                    "example": 20
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "report",
+                        "enforce"
+                    ],
+                    "example": "enforce"
+                },
+                "name": {
+                    "type": "string",
+                    "enum": [
+                        "requests",
+                        "join_queue",
+                        "join_total"
+                    ],
+                    "example": "join_queue"
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "ip",
+                        "user"
+                    ],
+                    "example": "ip"
+                },
+                "updated_at": {
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "updated_by": {
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "window_seconds": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "x-nullable": true,
+                    "example": 60
+                }
+            }
+        },
+        "AdminRateLimitChange": {
+            "type": "object",
+            "required": [
+                "name",
+                "scope"
+            ],
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "maximum": 1000000,
+                    "minimum": 1,
+                    "x-nullable": true,
+                    "example": 20
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": [
+                        "off",
+                        "report",
+                        "enforce"
+                    ],
+                    "x-nullable": true,
+                    "example": "enforce"
+                },
+                "name": {
+                    "type": "string",
+                    "enum": [
+                        "requests",
+                        "join_queue",
+                        "join_total"
+                    ],
+                    "example": "join_queue"
+                },
+                "scope": {
+                    "type": "string",
+                    "enum": [
+                        "ip",
+                        "user"
+                    ],
+                    "example": "ip"
+                }
+            }
+        },
+        "AdminRateLimits": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "items",
+                "store"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "items": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AdminRateLimit"
+                    }
+                },
+                "store": {
+                    "type": "string",
+                    "enum": [
+                        "redis",
+                        "memory"
+                    ]
+                }
+            }
+        },
+        "AdminRateLimitsUpdate": {
+            "type": "object",
+            "required": [
+                "limits"
+            ],
+            "properties": {
+                "limits": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/AdminRateLimitChange"
+                    }
                 }
             }
         },

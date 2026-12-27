@@ -16,7 +16,7 @@ func TestRateLimitRefuses(t *testing.T) {
 	}
 	limiter := ratelimiter.New(rules, nil, zap.NewNop().Sugar())
 	served := 0
-	h := RateLimit(limiter)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
+	h := RateLimit(limiter, nil)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	h.ServeHTTP(httptest.NewRecorder(), req)

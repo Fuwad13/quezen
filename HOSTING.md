@@ -126,6 +126,20 @@ To change the secret, list the new and old ones, move the web app to the new one
 
 If neither matches, the API uses the address of the connection. Rate limits for requests and joins count against this IP, and joins by signed-in users also count against their account.
 
+## Rate limits
+
+Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone.
+
+Each limit has one of three modes:
+
+- `off`: requests are not counted.
+- `report`: requests over the limit are counted in `rate_limit_refusals_total` as `would_block`, and still answered.
+- `enforce`: requests over the limit get `429`.
+
+Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute per IP that settings can't change, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
+
+`api admin reset-rate-limits` puts every limit back to its default, for when the admin page can't be used. `RATELIMITER_ENABLED=false` turns all of them off.
+
 ## Redis
 
 Redis is optional. It holds the rate limit counts, so that several instances share them and they survive an API restart. Without it, each instance counts in memory on its own.

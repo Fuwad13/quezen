@@ -87,7 +87,7 @@ func main() {
 	store := postgresql.NewStore(pool)
 
 	planner := notify.NewPlanner(cfg.VAPID.Enabled())
-	adminService := admin.NewService(store, planner)
+	adminService := admin.NewService(store, planner, logger)
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		message, err := runAdmin(ctx, adminService, os.Args[2:])
 		if err != nil {
@@ -139,14 +139,12 @@ func main() {
 	}
 	authHandler := auth.NewHandler(authService, origins, logger)
 
+	settings := ratelimiter.NewLiveSettings(store.Queries(), logger)
+	if err := settings.Refresh(ctx); err != nil {
+		logger.Warnw("rate limit settings not read, starting with the defaults", "error", err)
+	}
 	var limiter *ratelimiter.Limiter
 	if cfg.RateLimiter.Enabled {
-		settings := ratelimiter.Defaults()
-		settings[ratelimiter.ID{Name: ratelimiter.Requests, Scope: ratelimiter.IP}] = ratelimiter.Rule{
-			Limit:  cfg.RateLimiter.RequestPerTimeFrame,
-			Window: cfg.RateLimiter.TimeFrame,
-			Mode:   ratelimiter.Enforce,
-		}
 		limiter = ratelimiter.New(settings, limitStore, logger)
 	}
 
@@ -172,6 +170,7 @@ func main() {
 		broadcaster = worker.WakeOn(hub)
 		workerWG.Go(func() { worker.Run(ctx) })
 	}
+	workerWG.Go(func() { settings.Run(ctx) })
 	cleaner := cleanup.NewJob(store, cfg.Cleanup.DeletedQueueRetentionDays, logger)
 	workerWG.Go(func() { cleaner.Run(ctx) })
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
@@ -180,7 +179,7 @@ func main() {
 	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, store.Queries(), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, limiter)
 	app.counters = counter.NewHandler(counter.NewService(store), authHandler.RequireUser, logger)
 	app.history = history.NewHandler(history.NewService(store), authHandler.RequireUser, logger)
-	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
+	app.admin = admin.NewHandler(adminService.WithRateLimits(settings, limiter), authHandler.RequireUser, logger)
 	app.account = account.NewHandler(account.NewService(store), authHandler.RequireUser, authHandler.ClearTokenCookies, logger)
 	app.mount()
 

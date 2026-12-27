@@ -13,6 +13,8 @@ const (
 	JoinQueue Name = "join_queue"
 	JoinTotal Name = "join_total"
 
+	RequestsProtected Name = "requests_protected"
+
 	IP   Scope = "ip"
 	User Scope = "user"
 
@@ -33,6 +35,8 @@ type Rule struct {
 }
 
 type Settings map[ID]Rule
+
+var ProtectedRule = Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
 
 func Defaults() Settings {
 	return Settings{

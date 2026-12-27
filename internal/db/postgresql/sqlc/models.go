@@ -208,6 +208,15 @@ type QueueMember struct {
 	CreatedAt time.Time        `json:"created_at"`
 }
 
+type RateLimit struct {
+	Name      string      `json:"name"`
+	Scope     string      `json:"scope"`
+	MaxCount  pgtype.Int4 `json:"max_count"`
+	Mode      pgtype.Text `json:"mode"`
+	UpdatedBy *uuid.UUID  `json:"updated_by"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
 type RefreshToken struct {
 	ID        int64      `json:"id"`
 	SessionID int64      `json:"session_id"`

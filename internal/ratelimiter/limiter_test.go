@@ -164,7 +164,7 @@ func TestUnknownIDIsNotChecked(t *testing.T) {
 	}
 }
 
-func TestStoreKeyHoldsTheNameAndScope(t *testing.T) {
+func TestStoreKeyHoldsTheNameScopeAndLimit(t *testing.T) {
 	t.Parallel()
 	var keys []string
 	store := newFakeStore()
@@ -177,8 +177,8 @@ func TestStoreKeyHoldsTheNameAndScope(t *testing.T) {
 
 	newTestLimiter(Defaults(), store).Allow(t.Context(), Check{ID: ID{JoinQueue, User}, Key: "7:u1"})
 
-	if len(keys) != 1 || keys[0] != "join_queue:user:7:u1" {
-		t.Fatalf("store keys = %q, want join_queue:user:7:u1", keys)
+	if len(keys) != 1 || keys[0] != "join_queue:user:5:7:u1" {
+		t.Fatalf("store keys = %q, want join_queue:user:5:7:u1", keys)
 	}
 }
 
@@ -191,7 +191,7 @@ func TestDecisionReportsTheTightestPolicy(t *testing.T) {
 		reported: {Limit: 1, Window: time.Minute, Mode: Report},
 	}, nil)
 
-	got := l.Allow(t.Context(), Check{loose, "a"}, Check{tight, "a"}, Check{reported, "a"})
+	got := l.Allow(t.Context(), Check{loose, "a", nil}, Check{tight, "a", nil}, Check{reported, "a", nil})
 
 	if !got.Allowed || got.RetryAfter != 0 || got.Policy == nil {
 		t.Fatalf("decision = %+v, want allowed with a policy", got)
@@ -213,7 +213,7 @@ func TestRefusalReportsTheLongestWait(t *testing.T) {
 		open:     {Limit: 5, Window: time.Minute, Mode: Enforce},
 		reported: {Limit: 1, Window: 24 * time.Hour, Mode: Report},
 	}, nil)
-	checks := []Check{{short, "a"}, {long, "a"}, {open, "a"}, {reported, "a"}}
+	checks := []Check{{short, "a", nil}, {long, "a", nil}, {open, "a", nil}, {reported, "a", nil}}
 	wantDecision(t, l.Allow(t.Context(), checks...), true)
 	wouldBlock := refusals(t, reported, "would_block")
 	blocked := map[ID]float64{}
@@ -502,4 +502,73 @@ func TestMemoryFailureAllows(t *testing.T) {
 	if !got.Allowed || got.Policy != nil || logs.Len() != 1 {
 		t.Fatalf("decision = %+v with %d log entries, want allowed without a policy and logged once", got, logs.Len())
 	}
+}
+
+func TestFixedRuleReplacesTheSettings(t *testing.T) {
+	for name, settings := range map[string]Settings{
+		"not in the settings": {},
+		"off in the settings": {{RequestsProtected, IP}: {Limit: 1, Window: time.Minute, Mode: Off}},
+		"higher in settings":  {{RequestsProtected, IP}: {Limit: 100, Window: time.Minute, Mode: Enforce}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newTestLimiter(settings, nil)
+			check := Check{ID: ID{RequestsProtected, IP}, Key: "a", Fixed: &Rule{Limit: 1, Window: time.Minute, Mode: Enforce}}
+			wantDecision(t, l.Allow(t.Context(), check), true)
+			wantDecision(t, l.Allow(t.Context(), check), false)
+		})
+	}
+}
+
+func TestProtectedRequestsAreNotASetting(t *testing.T) {
+	if _, ok := Defaults()[ID{RequestsProtected, IP}]; ok {
+		t.Fatal("requests_protected can be changed")
+	}
+	want := Rule{Limit: 300, Window: time.Minute, Mode: Enforce}
+	if ProtectedRule != want {
+		t.Fatalf("ProtectedRule = %+v, want %+v", ProtectedRule, want)
+	}
+}
+
+func TestChangingTheLimitStartsTheCountAgain(t *testing.T) {
+	id := ID{JoinTotal, IP}
+	rule := func(limit int, mode Mode) Rule { return Rule{Limit: limit, Window: time.Hour, Mode: mode} }
+	forEachStore(t, func(t *testing.T, s Store) {
+		settings := Settings{id: rule(3, Enforce)}
+		l := newTestLimiter(settings, s)
+		l.timeout = 2 * time.Second
+		take := func(client string, allowed bool, remaining int) {
+			t.Helper()
+			got := l.Allow(t.Context(), Check{ID: id, Key: client})
+			wantDecision(t, got, allowed)
+			if got.Policy == nil || got.Policy.Remaining != remaining {
+				t.Fatalf("policy = %+v, want %d remaining", got.Policy, remaining)
+			}
+		}
+
+		for remaining := 2; remaining >= 0; remaining-- {
+			take("raised", true, remaining)
+		}
+		take("raised", false, 0)
+		settings[id] = rule(10, Enforce)
+		take("raised", true, 9)
+
+		take("lowered", true, 9)
+		settings[id] = rule(2, Enforce)
+		take("lowered", true, 1)
+		take("lowered", true, 0)
+		take("lowered", false, 0)
+
+		take("kept", true, 1)
+		settings[id] = rule(2, Enforce)
+		take("kept", true, 0)
+		take("kept", false, 0)
+
+		settings[id] = rule(2, Report)
+		for range 2 {
+			wantDecision(t, l.Allow(t.Context(), Check{ID: id, Key: "reported"}), true)
+		}
+		settings[id] = rule(2, Enforce)
+		take("reported", false, 0)
+		wantStoreName(t, l, "redis")
+	})
 }
