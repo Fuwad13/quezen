@@ -2,6 +2,7 @@ package ratelimiter
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 
@@ -80,7 +81,7 @@ func (l *Limiter) Allow(ctx context.Context, checks ...Check) Decision {
 		}
 		ids = append(ids, c.ID)
 		takes = append(takes, Take{
-			Key:     string(c.ID.Name) + ":" + string(c.ID.Scope) + ":" + c.Key,
+			Key:     string(c.ID.Name) + ":" + string(c.ID.Scope) + ":" + strconv.Itoa(rule.Limit) + ":" + c.Key,
 			Limit:   rule.Limit,
 			Window:  rule.Window,
 			Enforce: rule.Mode == Enforce,

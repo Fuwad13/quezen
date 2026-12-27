@@ -128,7 +128,7 @@ If neither matches, the API uses the address of the connection. Rate limits for 
 
 ## Rate limits
 
-Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds.
+Change the limits on the web app's admin page, or with `PATCH /api/v1/admin/rate-limits`. Each limit and its mode can go back to its default. A change reaches every instance within about 10 seconds. Changing a limit's number starts its count again for everyone.
 
 Each limit has one of three modes:
 

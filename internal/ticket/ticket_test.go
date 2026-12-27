@@ -570,7 +570,7 @@ func TestRefusedJoinUsesNoOtherQuota(t *testing.T) {
 	}
 	takeOne := func(slug string) ratelimiter.Result {
 		t.Helper()
-		got, err := store.Take(t.Context(), []ratelimiter.Take{{Key: "join_queue:ip:" + ip + "|" + slug, Limit: 2, Window: time.Hour, Enforce: true}})
+		got, err := store.Take(t.Context(), []ratelimiter.Take{{Key: "join_queue:ip:2:" + ip + "|" + slug, Limit: 2, Window: time.Hour, Enforce: true}})
 		if err != nil {
 			t.Fatal(err)
 		}

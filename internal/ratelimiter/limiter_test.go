@@ -164,7 +164,7 @@ func TestUnknownIDIsNotChecked(t *testing.T) {
 	}
 }
 
-func TestStoreKeyHoldsTheNameAndScope(t *testing.T) {
+func TestStoreKeyHoldsTheNameScopeAndLimit(t *testing.T) {
 	t.Parallel()
 	var keys []string
 	store := newFakeStore()
@@ -177,8 +177,8 @@ func TestStoreKeyHoldsTheNameAndScope(t *testing.T) {
 
 	newTestLimiter(Defaults(), store).Allow(t.Context(), Check{ID: ID{JoinQueue, User}, Key: "7:u1"})
 
-	if len(keys) != 1 || keys[0] != "join_queue:user:7:u1" {
-		t.Fatalf("store keys = %q, want join_queue:user:7:u1", keys)
+	if len(keys) != 1 || keys[0] != "join_queue:user:5:7:u1" {
+		t.Fatalf("store keys = %q, want join_queue:user:5:7:u1", keys)
 	}
 }
 
@@ -527,4 +527,48 @@ func TestProtectedRequestsAreNotASetting(t *testing.T) {
 	if ProtectedRule != want {
 		t.Fatalf("ProtectedRule = %+v, want %+v", ProtectedRule, want)
 	}
+}
+
+func TestChangingTheLimitStartsTheCountAgain(t *testing.T) {
+	id := ID{JoinTotal, IP}
+	rule := func(limit int, mode Mode) Rule { return Rule{Limit: limit, Window: time.Hour, Mode: mode} }
+	forEachStore(t, func(t *testing.T, s Store) {
+		settings := Settings{id: rule(3, Enforce)}
+		l := newTestLimiter(settings, s)
+		l.timeout = 2 * time.Second
+		take := func(client string, allowed bool, remaining int) {
+			t.Helper()
+			got := l.Allow(t.Context(), Check{ID: id, Key: client})
+			wantDecision(t, got, allowed)
+			if got.Policy == nil || got.Policy.Remaining != remaining {
+				t.Fatalf("policy = %+v, want %d remaining", got.Policy, remaining)
+			}
+		}
+
+		for remaining := 2; remaining >= 0; remaining-- {
+			take("raised", true, remaining)
+		}
+		take("raised", false, 0)
+		settings[id] = rule(10, Enforce)
+		take("raised", true, 9)
+
+		take("lowered", true, 9)
+		settings[id] = rule(2, Enforce)
+		take("lowered", true, 1)
+		take("lowered", true, 0)
+		take("lowered", false, 0)
+
+		take("kept", true, 1)
+		settings[id] = rule(2, Enforce)
+		take("kept", true, 0)
+		take("kept", false, 0)
+
+		settings[id] = rule(2, Report)
+		for range 2 {
+			wantDecision(t, l.Allow(t.Context(), Check{ID: id, Key: "reported"}), true)
+		}
+		settings[id] = rule(2, Enforce)
+		take("reported", false, 0)
+		wantStoreName(t, l, "redis")
+	})
 }
