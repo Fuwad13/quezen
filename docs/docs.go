@@ -2619,6 +2619,14 @@ const docTemplate = `{
                             "$ref": "#/definitions/Problem"
                         },
                         "headers": {
+                            "RateLimit": {
+                                "type": "string",
+                                "description": "What is left of that limit, as join_queue_ip;r=19;t=3 with the name in double quotes: r joins left now, t seconds until the whole quota is back. On a 429, Retry-After is when the next join is allowed, which can be sooner than t. Not sent when a 429 comes from the API-wide limit"
+                            },
+                            "RateLimit-Policy": {
+                                "type": "string",
+                                "description": "The join limit reported, as join_queue_ip;q=20;w=60 with the name in double quotes: q joins at once, refilled over w seconds. Names are join_queue or join_total followed by _ip or _user. Not sent when a 429 comes from the API-wide limit"
+                            },
                             "Retry-After": {
                                 "type": "integer",
                                 "description": "Seconds to wait before retrying"

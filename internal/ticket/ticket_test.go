@@ -654,10 +654,12 @@ func TestJoinSendsRateLimitHeaders(t *testing.T) {
 	})
 
 	t.Run("every answer after the check", func(t *testing.T) {
-		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		rules := ratelimiter.Defaults()
+		rules[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}] = ratelimiter.Rule{Limit: 20, Window: time.Hour, Mode: ratelimiter.Enforce}
+		e := newEnvWithLimits(t, testLimiter(t, nil, rules))
 		q := e.queue(1)
 		key := uuid.NewString()
-		const policy = `"join_queue_ip";q=20;w=60`
+		const policy = `"join_queue_ip";q=20;w=3600`
 		for _, want := range []struct {
 			key    string
 			status int
