@@ -66,6 +66,8 @@ To read the numbers correctly:
 - A pool wait is a wait for a connection to be released or opened. The two wait counters cover only requests that got a connection in the end, so watch `in_use` against the maximum as well.
 - The pool numbers leave out one extra connection, the one that listens for queue changes. Add it when you compare them with the database's connection limit.
 - `process_network_*` counts the traffic of the whole machine or container, not only this process.
+- `rate_limit_refusals_total` counts refusals, not clients. A page that keeps retrying adds one each time, and no label tells one busy client from many.
+- With Redis off, a restart clears the rate limit counts, so `sign_up` can read slightly low after a deploy.
 - `route` holds route patterns such as `/api/v1/queues/{queueId}`, never real ids or tokens. Requests that reach no route are `unmatched`, and unknown HTTP methods are `OTHER`. A known path with the wrong method gets the pattern of its group, such as `/api/v1/*`.
 
 To send the metrics on with Grafana Alloy, add this to the Alloy config that already has a `prometheus.remote_write "cloud"` component:
@@ -144,7 +146,7 @@ Joins also have their own limits, per queue (`join_queue`) and across all queues
 
 The `sign_up` limit caps how many new accounts one IP address can create: 5 an hour, in `report` mode by default. People who already have an account never count. In `enforce` mode a sign-up over the limit creates no account, and the browser goes back to the sign-in page with `error=rate_limited` instead of getting a `429`.
 
-The `streams` limit caps how many live streams are open at once: 300 per IP and 20 per account, both in `report` mode by default. A stream counts like a request: against the account when it has a valid access token, and against the IP otherwise. In `enforce` mode a stream over the limit gets `429` with a wait of 30 seconds. Lowering the limit closes no open stream. After a crash, the streams that were open stop counting within 45 seconds.
+The `streams` limit caps how many live streams are open at once: 300 per IP and 20 per account, both in `report` mode by default. A stream counts like a request: against the account when it has a valid access token, and against the IP otherwise. In `enforce` mode a stream over the limit gets `429` with a wait of 30 seconds. In `report` mode a stream over the limit opens but takes no place, so it doesn't push others over the limit. Lowering the limit closes no open stream. After a crash, the streams that were open stop counting within 45 seconds.
 
 Wherever a limit counts by IP, IPv6 addresses count per /64, because one connection usually has a whole /64 and could otherwise use a new address for every request. The request log keeps the full address.
 
