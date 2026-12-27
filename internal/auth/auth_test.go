@@ -1170,3 +1170,63 @@ func TestTokenUser(t *testing.T) {
 		})
 	}
 }
+
+func paddedToken(t *testing.T, e *testEnv, access string, pad int) string {
+	t.Helper()
+	claims := jwt.MapClaims{}
+	if _, _, err := jwt.NewParser().ParseUnverified(access, claims); err != nil {
+		t.Fatal(err)
+	}
+	claims["pad"] = strings.Repeat("a", pad)
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
+	token.Header["kid"] = testKeyID
+	signed, err := token.SignedString(e.signer.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
+}
+
+func TestOversizedAccessTokenIsRefused(t *testing.T) {
+	e := newTestEnv(t)
+	access := e.signIn().access.Value
+	short := paddedToken(t, e, access, 100)
+	long := paddedToken(t, e, access, maxAccessTokenLen)
+	if len(short) > maxAccessTokenLen || len(long) <= maxAccessTokenLen {
+		t.Fatalf("token lengths = %d, %d, want one each side of %d", len(short), len(long), maxAccessTokenLen)
+	}
+	protected := e.h.RequireUser(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+
+	for _, tt := range []struct {
+		name     string
+		token    string
+		accepted bool
+	}{
+		{"within the limit", short, true},
+		{"over the limit", long, false},
+	} {
+		for carrier, set := range map[string]func(*http.Request, string){
+			"header": func(r *http.Request, token string) { r.Header.Set("Authorization", "Bearer "+token) },
+			"cookie": func(r *http.Request, token string) { r.AddCookie(&http.Cookie{Name: accessCookie, Value: token}) },
+		} {
+			t.Run(tt.name+" in the "+carrier, func(t *testing.T) {
+				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				set(r, tt.token)
+				if _, ok := e.h.TokenUser(r); ok != tt.accepted {
+					t.Errorf("TokenUser ok = %v, want %v", ok, tt.accepted)
+				}
+				rec := httptest.NewRecorder()
+				protected.ServeHTTP(rec, r)
+				if tt.accepted {
+					if rec.Code != http.StatusOK {
+						t.Errorf("RequireUser = %d %s, want 200", rec.Code, rec.Body)
+					}
+					return
+				}
+				if rec.Code != http.StatusUnauthorized || problemCode(t, rec) != "unauthenticated" {
+					t.Errorf("RequireUser = %d %s, want 401 unauthenticated", rec.Code, rec.Body)
+				}
+			})
+		}
+	}
+}
