@@ -464,7 +464,14 @@ func TestRateLimitRoutesKeepTheProtectedLimit(t *testing.T) {
 		{http.MethodGet, ""},
 		{http.MethodPatch, `{"limits": [{"name": "requests", "scope": "ip", "limit": 7}]}`},
 	} {
-		for limiter.Allow(context.Background(), check).Allowed {
+		drained := false
+		for range 2 * ratelimiter.ProtectedRule.Limit {
+			if drained = !limiter.Allow(context.Background(), check).Allowed; drained {
+				break
+			}
+		}
+		if !drained {
+			t.Fatal("the protected limit never refused, is Check.Fixed still honoured?")
 		}
 		rec := send(request.method, request.body)
 		wantProblem(t, rec, http.StatusTooManyRequests, "rate_limited")

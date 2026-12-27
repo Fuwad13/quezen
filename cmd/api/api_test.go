@@ -209,6 +209,8 @@ var protectedRequests = []string{
 	"GET /auth/handoff",
 	"GET /admin/rate-limits",
 	"PATCH /admin/rate-limits",
+	"GET /admin/users",
+	"GET /admin/limits",
 }
 
 func limitedApp(t *testing.T, limiter *ratelimiter.Limiter) *application {
