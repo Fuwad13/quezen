@@ -20,7 +20,7 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
-REPLACE THIS LINE WITH THE VIDEO
+https://github.com/user-attachments/assets/14b379f8-b490-4006-931d-b35d774310ea
 
 <p align="center"><sub>Meet Quezen. The video uses sample data.</sub></p>
 
