@@ -492,3 +492,24 @@ func TestProtectedRoutesCountASignedInUserByAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestTheAPIWideLimitSendsNoJoinHeaders(t *testing.T) {
+	app := limitedApp(t, limitRequests(t, 1))
+	wantNotRefused(t, app, "GET /meta")
+
+	req := httptest.NewRequest(http.MethodPost, apiBasePath+"/public/queues/tq0000000001/tickets", nil)
+	if !app.mux.(*chi.Mux).Match(chi.NewRouteContext(), req.Method, req.URL.Path) {
+		t.Fatal("the join route does not resolve")
+	}
+	rec := httptest.NewRecorder()
+	app.mux.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("join = %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	for _, name := range []string{"RateLimit", "RateLimit-Policy"} {
+		if got := rec.Header().Get(name); got != "" {
+			t.Errorf("%s = %s, want none", name, got)
+		}
+	}
+}

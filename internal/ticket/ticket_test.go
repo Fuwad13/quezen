@@ -682,18 +682,34 @@ func TestJoinSendsRateLimitHeaders(t *testing.T) {
 		}
 	})
 
+	t.Run("deleted queue", func(t *testing.T) {
+		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
+		q := e.queue(0)
+		if _, err := repo.New(e.pool).SoftDeleteQueue(context.Background(), q.ID); err != nil {
+			t.Fatal(err)
+		}
+		res := e.join(q.Slug, uuid.NewString(), guest)
+		if res.status != http.StatusGone {
+			t.Fatalf("status %d body %s", res.status, res.body)
+		}
+		wantRateLimitHeaders(t, res, `"join_queue_ip";q=20;w=60`, `"join_queue_ip";r=19;t=3`)
+	})
+
 	t.Run("answers before the check", func(t *testing.T) {
 		e := newEnvWithLimits(t, testLimiter(t, nil, ratelimiter.Defaults()))
 		q := e.queue(0)
-		for _, res := range []result{
-			e.join(q.Slug, "", guest),
-			e.join(q.Slug, uuid.NewString(), map[string]any{"display_name": " "}),
-			e.join("short", uuid.NewString(), guest),
+		for _, tt := range []struct {
+			res    result
+			status int
+		}{
+			{e.join(q.Slug, "", guest), http.StatusBadRequest},
+			{e.join(q.Slug, uuid.NewString(), map[string]any{"display_name": " "}), http.StatusUnprocessableEntity},
+			{e.join("short", uuid.NewString(), guest), http.StatusNotFound},
 		} {
-			if res.status < http.StatusBadRequest {
-				t.Fatalf("status %d body %s, want a refusal", res.status, res.body)
+			if tt.res.status != tt.status {
+				t.Fatalf("status %d body %s, want %d", tt.res.status, tt.res.body, tt.status)
 			}
-			wantRateLimitHeaders(t, res, "", "")
+			wantRateLimitHeaders(t, tt.res, "", "")
 		}
 	})
 
