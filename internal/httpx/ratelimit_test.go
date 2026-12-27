@@ -14,7 +14,7 @@ func TestRateLimitRefuses(t *testing.T) {
 	rules := ratelimiter.Settings{
 		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}: {Limit: 1, Window: time.Minute, Mode: ratelimiter.Enforce},
 	}
-	limiter := ratelimiter.New(t.Context(), rules, nil, zap.NewNop().Sugar())
+	limiter := ratelimiter.New(rules, nil, zap.NewNop().Sugar())
 	served := 0
 	h := RateLimit(limiter)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served++ }))
 

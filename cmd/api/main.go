@@ -147,7 +147,7 @@ func main() {
 			Window: cfg.RateLimiter.TimeFrame,
 			Mode:   ratelimiter.Enforce,
 		}
-		limiter = ratelimiter.New(ctx, settings, limitStore, logger)
+		limiter = ratelimiter.New(settings, limitStore, logger)
 	}
 
 	validate := httpx.NewValidator()

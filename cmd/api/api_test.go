@@ -29,7 +29,7 @@ func limitRequests(t *testing.T, limit int) *ratelimiter.Limiter {
 	rules := ratelimiter.Settings{
 		{Name: ratelimiter.Requests, Scope: ratelimiter.IP}: {Limit: limit, Window: time.Minute, Mode: ratelimiter.Enforce},
 	}
-	return ratelimiter.New(t.Context(), rules, nil, zap.NewNop().Sugar())
+	return ratelimiter.New(rules, nil, zap.NewNop().Sugar())
 }
 
 func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {

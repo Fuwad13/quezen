@@ -19,6 +19,7 @@ func TestMalformedDSNErrorHidesThePassword(t *testing.T) {
 		"redis://default:" + testPassword + "%zz@localhost:6379/0",
 		"redis://default:12/" + testPassword + "@localhost:6379",
 		"http://default:" + testPassword + "@localhost:6379",
+		"rediss://default:" + testPassword + "@localhost:6379/0?" + testPassword + "=1",
 	} {
 		_, err := NewRedisClient(dsn)
 		if err == nil {
@@ -27,6 +28,11 @@ func TestMalformedDSNErrorHidesThePassword(t *testing.T) {
 		}
 		if strings.Contains(err.Error(), testPassword) {
 			t.Errorf("error holds the password: %v", err)
+		}
+		for _, cause := range []string{"redis://", "rediss://", "query parameters"} {
+			if !strings.Contains(err.Error(), cause) {
+				t.Errorf("error %q does not name %s", err, cause)
+			}
 		}
 	}
 }
@@ -54,6 +60,9 @@ func TestRedisClientDialsOnceAndLogsThroughZap(t *testing.T) {
 		t.Fatal("go-redis logged nothing through zap")
 	}
 	for _, entry := range logs.All() {
+		if entry.Level != zap.DebugLevel {
+			t.Errorf("logged at %v, want debug: %s", entry.Level, entry.Message)
+		}
 		if line := entry.Message + fmt.Sprint(entry.ContextMap()); strings.Contains(line, testPassword) {
 			t.Errorf("log line holds the password: %s", line)
 		}

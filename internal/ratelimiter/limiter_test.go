@@ -56,7 +56,7 @@ func fail(context.Context, []Take) ([]Result, error) {
 }
 
 func newTestLimiter(source Source, primary Store) *Limiter {
-	return New(context.Background(), source, primary, zap.NewNop().Sugar())
+	return New(source, primary, zap.NewNop().Sugar())
 }
 
 func requestsRule(limit int) Settings {
@@ -296,7 +296,7 @@ func TestFallbackIsLoggedOnce(t *testing.T) {
 	core, logs := observer.New(zap.DebugLevel)
 	now := time.Unix(1_000, 0)
 	store := newFakeStore()
-	l := New(t.Context(), requestsRule(requests), store, zap.New(core).Sugar())
+	l := New(requestsRule(requests), store, zap.New(core).Sugar())
 	l.now = func() time.Time { return now }
 	l.timeout = 10 * time.Second
 	allowTogether := func() {
@@ -494,7 +494,7 @@ func TestMemoryOnlyLimits(t *testing.T) {
 func TestMemoryFailureAllows(t *testing.T) {
 	t.Parallel()
 	core, logs := observer.New(zap.DebugLevel)
-	l := New(t.Context(), requestsRule(1), nil, zap.New(core).Sugar())
+	l := New(requestsRule(1), nil, zap.New(core).Sugar())
 	l.memory = &fakeStore{take: fail}
 
 	got := allow(t, l)

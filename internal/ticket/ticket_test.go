@@ -505,7 +505,7 @@ func testLimiter(t *testing.T, store ratelimiter.Store, rules ...ratelimiter.Set
 	for _, r := range rules {
 		maps.Copy(all, r)
 	}
-	return ratelimiter.New(t.Context(), all, store, zap.NewNop().Sugar())
+	return ratelimiter.New(all, store, zap.NewNop().Sugar())
 }
 
 type countingStore struct {
@@ -522,8 +522,9 @@ func TestJoinRateLimits(t *testing.T) {
 	rules := ratelimiter.Defaults()
 	total := ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP}
 	rules[total] = ratelimiter.Rule{Limit: 6, Window: time.Hour, Mode: ratelimiter.Enforce}
-	perQueue := rules[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}].Limit
-	e := newEnvWithLimits(t, testLimiter(t, nil, rules))
+	joinQueue := ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}
+	perQueue := rules[joinQueue].Limit
+	e := newEnvWithLimits(t, testLimiter(t, nil, rules, joinRule(joinQueue.Name, joinQueue.Scope, perQueue)))
 	a, b := e.queue(0), e.queue(0)
 
 	for i := range perQueue {
@@ -533,7 +534,7 @@ func TestJoinRateLimits(t *testing.T) {
 	}
 	sixth := e.join(a.Slug, uuid.NewString(), map[string]any{"display_name": "Guest"})
 	if sixth.status != http.StatusTooManyRequests || sixth.problem(t).Code != "rate_limited" || sixth.header.Get("Retry-After") == "" {
-		t.Fatalf("6th join in a minute: status %d retry-after %q body %s", sixth.status, sixth.header.Get("Retry-After"), sixth.body)
+		t.Fatalf("6th join to one queue: status %d retry-after %q body %s", sixth.status, sixth.header.Get("Retry-After"), sixth.body)
 	}
 
 	if res := e.join(b.Slug, uuid.NewString(), map[string]any{"display_name": "Guest"}); res.status != http.StatusCreated {
@@ -567,12 +568,34 @@ func TestRefusedJoinUsesNoOtherQuota(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.Take(t.Context(), []ratelimiter.Take{{Key: "join_queue:ip:" + ip + "|" + b.Slug, Limit: 2, Window: time.Hour, Enforce: true}})
-	if err != nil {
-		t.Fatal(err)
+	takeOne := func(slug string) ratelimiter.Result {
+		t.Helper()
+		got, err := store.Take(t.Context(), []ratelimiter.Take{{Key: "join_queue:ip:" + ip + "|" + slug, Limit: 2, Window: time.Hour, Enforce: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got[0]
 	}
-	if !got[0].OK || got[0].Remaining != 1 {
-		t.Errorf("join_queue quota of the refused queue = %+v, want it unused", got[0])
+	if got := takeOne(a.Slug); !got.OK || got.Remaining != 0 {
+		t.Fatalf("join_queue quota of the joined queue = %+v, want one join used", got)
+	}
+	if got := takeOne(b.Slug); !got.OK || got.Remaining != 1 {
+		t.Errorf("join_queue quota of the refused queue = %+v, want it unused", got)
+	}
+}
+
+func TestRetriedJoinCountsAgainstTheLimit(t *testing.T) {
+	e := newEnvWithLimits(t, testLimiter(t, nil, joinRule(ratelimiter.JoinQueue, ratelimiter.IP, 2)))
+	q := e.queue(0)
+	key, body := uuid.NewString(), map[string]any{"display_name": "Guest"}
+
+	for i, want := range []int{http.StatusCreated, http.StatusOK, http.StatusTooManyRequests} {
+		if res := e.join(q.Slug, key, body); res.status != want {
+			t.Fatalf("attempt %d with one key: status %d body %s, want %d", i+1, res.status, res.body, want)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM ticket`); n != 1 {
+		t.Errorf("tickets = %d, want 1", n)
 	}
 }
 

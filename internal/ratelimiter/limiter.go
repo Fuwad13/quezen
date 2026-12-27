@@ -50,7 +50,7 @@ type Limiter struct {
 	retryAt  time.Time
 }
 
-func New(_ context.Context, source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
+func New(source Source, primary Store, logger *zap.SugaredLogger) *Limiter {
 	return &Limiter{
 		source:  source,
 		primary: primary,

@@ -9,14 +9,14 @@ import (
 	"go.uber.org/zap"
 )
 
-var errInvalidDSN = errors.New("invalid redis dsn, want redis://user:password@host:port/database")
+var errInvalidDSN = errors.New("invalid redis dsn, want redis:// or rediss://user:password@host:port/database and no unsupported query parameters")
 
 type redisLogger struct {
 	logger *zap.SugaredLogger
 }
 
 func (l redisLogger) Printf(_ context.Context, format string, v ...any) {
-	l.logger.Warnf(format, v...)
+	l.logger.Debugf(format, v...)
 }
 
 func SetLogger(logger *zap.SugaredLogger) {
