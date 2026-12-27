@@ -66,6 +66,8 @@ func (s *LiveSettings) Current() Settings {
 func (s *LiveSettings) Refresh(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
 	rows, err := s.reader.ListRateLimits(ctx)
 	if err != nil {
 		return fmt.Errorf("list rate limits: %w", err)
@@ -80,9 +82,7 @@ func (s *LiveSettings) Run(ctx context.Context) {
 	defer ticker.Stop()
 	failing := false
 	for {
-		readCtx, cancel := context.WithTimeout(ctx, readTimeout)
-		err := s.Refresh(readCtx)
-		cancel()
+		err := s.Refresh(ctx)
 		if ctx.Err() != nil {
 			return
 		}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -160,6 +161,67 @@ func TestLiveSettingsKeepTheLastGoodRead(t *testing.T) {
 	}
 	if got := s.Current()[id].Limit; got != 7 {
 		t.Fatalf("limit after a failed read = %d, want 7", got)
+	}
+}
+
+func TestLiveSettingsBoundADirectRead(t *testing.T) {
+	reader := &fakeReader{}
+	if err := NewLiveSettings(reader, zap.NewNop().Sugar()).Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, hasDeadline := reader.state(); !hasDeadline {
+		t.Fatal("a read made by Refresh has no deadline")
+	}
+}
+
+type heldReader struct {
+	calls   atomic.Int32
+	reading chan struct{}
+	release chan struct{}
+	old     []repo.RateLimit
+	updated []repo.RateLimit
+}
+
+func (r *heldReader) ListRateLimits(context.Context) ([]repo.RateLimit, error) {
+	if r.calls.Add(1) > 1 {
+		return r.updated, nil
+	}
+	close(r.reading)
+	<-r.release
+	return r.old, nil
+}
+
+func TestLiveSettingsKeepTheNewestOfOverlappingReads(t *testing.T) {
+	id := ID{Requests, IP}
+	reader := &heldReader{
+		reading: make(chan struct{}),
+		release: make(chan struct{}),
+		old:     []repo.RateLimit{row(id, maxCount(7), pgtype.Text{})},
+		updated: []repo.RateLimit{row(id, maxCount(9), pgtype.Text{})},
+	}
+	s := NewLiveSettings(reader, zap.NewNop().Sugar())
+	refresh := func() <-chan struct{} {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if err := s.Refresh(context.Background()); err != nil {
+				t.Error(err)
+			}
+		}()
+		return done
+	}
+	first := refresh()
+	<-reader.reading
+	second := refresh()
+	select {
+	case <-second:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(reader.release)
+	<-first
+	<-second
+	if got := s.Current()[id].Limit; got != 9 {
+		t.Fatalf("limit = %d, want 9 from the later read", got)
 	}
 }
 
