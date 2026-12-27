@@ -223,6 +223,7 @@ Run the checks before you open a pull request:
 
 ```sh
 export TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable'
+export TEST_REDIS_URL='redis://default:pass@localhost:6379/15?protocol=3'
 go mod verify
 go build ./...
 go vet ./...
@@ -231,7 +232,7 @@ make gen-sql gen-docs && git diff --exit-code
 make test
 ```
 
-The race detector in `make test` needs a C compiler. Each database test creates its own database and drops it afterwards.
+The race detector in `make test` needs a C compiler. Each database test creates its own database and drops it afterwards, and each Redis test deletes the keys it wrote.
 
 ## License
 

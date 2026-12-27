@@ -35,6 +35,8 @@ go install github.com/air-verse/air@latest
 
 Set `TEST_DATABASE_URL` to run the database tests, as the [README](README.md#development-and-contributing) shows. Each test creates its own database there and drops it afterwards. The tests never use `DATABASE_URL`. Without the variable, database tests are skipped on your machine and fail in CI.
 
+Set `TEST_REDIS_URL` to run the Redis tests, also shown there. Each test writes under its own random key prefix and deletes those keys afterwards. Without the variable, Redis tests are skipped on your machine and fail in CI.
+
 Test rules that live in SQL, such as locks and constraints, against a real database with `pgtest.New(t)`. Test other logic with a small fake, as `internal/auth` does.
 
 ## Code layout
