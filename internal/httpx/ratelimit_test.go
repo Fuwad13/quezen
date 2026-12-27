@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -101,5 +102,44 @@ func TestProtectedRoutesCountByUserWhenSignedIn(t *testing.T) {
 	drain("")
 	if got := statusFor(h, uuid.NewString()); got != http.StatusOK {
 		t.Errorf("a user beside a drained IP = %d, want 200", got)
+	}
+}
+
+func TestClientKey(t *testing.T) {
+	for addr, want := range map[string]string{
+		"203.0.113.7":          "203.0.113.7",
+		"::ffff:203.0.113.7":   "203.0.113.7",
+		"2001:db8:1:2:aaaa::1": "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb::9": "2001:db8:1:2::/64",
+		"2001:db8:1:3::1":      "2001:db8:1:3::/64",
+		"fe80::1%eth0":         "fe80::/64",
+		"not-an-ip":            "not-an-ip",
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = net.JoinHostPort(addr, "1234")
+		if got := ClientKey(req); got != want {
+			t.Errorf("ClientKey(%q) = %q, want %q", addr, got, want)
+		}
+	}
+}
+
+func TestSetRateLimitHeaders(t *testing.T) {
+	h := http.Header{}
+	SetRateLimitHeaders(h, nil)
+	if len(h) != 0 {
+		t.Fatalf("headers without a policy = %v", h)
+	}
+	SetRateLimitHeaders(h, &ratelimiter.PolicyState{
+		ID:        ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.User},
+		Limit:     30,
+		Window:    time.Hour,
+		Remaining: 7,
+		Reset:     2*time.Second + time.Millisecond,
+	})
+	if got, want := h.Get("RateLimit-Policy"), `"join_total_user";q=30;w=3600`; got != want {
+		t.Errorf("RateLimit-Policy = %s, want %s", got, want)
+	}
+	if got, want := h.Get("RateLimit"), `"join_total_user";r=7;t=3`; got != want {
+		t.Errorf("RateLimit = %s, want %s", got, want)
 	}
 }

@@ -3,7 +3,9 @@ package httpx
 import (
 	"math"
 	"net/http"
+	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/google/uuid"
@@ -16,7 +18,7 @@ func RateLimit(l *ratelimiter.Limiter, user UserFunc, protected func(*http.Reque
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			check := ratelimiter.Check{
 				ID:  ratelimiter.ID{Name: ratelimiter.Requests, Scope: ratelimiter.IP},
-				Key: RemoteClientIP(r),
+				Key: ClientKey(r),
 			}
 			if user != nil {
 				if id, ok := user(r); ok {
@@ -36,7 +38,33 @@ func RateLimit(l *ratelimiter.Limiter, user UserFunc, protected func(*http.Reque
 	}
 }
 
+func ClientKey(r *http.Request) string {
+	raw := RemoteClientIP(r)
+	ip, err := netip.ParseAddr(raw)
+	if err != nil {
+		return raw
+	}
+	ip = ip.Unmap().WithZone("")
+	if ip.Is4() {
+		return ip.String()
+	}
+	return netip.PrefixFrom(ip, 64).Masked().String()
+}
+
+func SetRateLimitHeaders(h http.Header, p *ratelimiter.PolicyState) {
+	if p == nil {
+		return
+	}
+	policy := `"` + string(p.ID.Name) + "_" + string(p.ID.Scope) + `"`
+	h.Set("RateLimit-Policy", policy+";q="+strconv.Itoa(p.Limit)+";w="+strconv.Itoa(wholeSeconds(p.Window)))
+	h.Set("RateLimit", policy+";r="+strconv.Itoa(p.Remaining)+";t="+strconv.Itoa(wholeSeconds(p.Reset)))
+}
+
+func wholeSeconds(d time.Duration) int {
+	return int(math.Ceil(d.Seconds()))
+}
+
 func WriteRateLimited(w http.ResponseWriter, r *http.Request, d ratelimiter.Decision) {
-	w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(d.RetryAfter.Seconds())))))
+	w.Header().Set("Retry-After", strconv.Itoa(max(1, wholeSeconds(d.RetryAfter))))
 	_ = WriteProblem(w, r, http.StatusTooManyRequests, "rate_limited", "Too many requests")
 }

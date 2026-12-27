@@ -35,10 +35,10 @@ func (h *Handler) Routes(r chi.Router) {
 	h.meRoutes(r)
 }
 
-func joinChecks(ip, slug string, acct *account) []ratelimiter.Check {
+func joinChecks(client, slug string, acct *account) []ratelimiter.Check {
 	checks := []ratelimiter.Check{
-		{ID: ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}, Key: ip + "|" + slug},
-		{ID: ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP}, Key: ip},
+		{ID: ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}, Key: client + "|" + slug},
+		{ID: ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.IP}, Key: client},
 	}
 	if acct != nil {
 		id := acct.ID.String()
@@ -82,28 +82,31 @@ func (h *Handler) publicQueue(w http.ResponseWriter, r *http.Request) {
 // @Description	`display_name` is trimmed and must be 1 to 40 characters. Leave `phone` out, null or empty: text messages are not available yet, so any phone answers 422 `sms_not_enabled`.
 // @Description	Sign-in is optional. Guests send no access token and must send `display_name`. A signed-in caller (Authorization header or `__Host-qa_at` cookie; cookie requests must send an `Origin` the API allows, else 403 `origin_mismatch`) joins with their account: the ticket belongs to the account and shows up in `GET /me/tickets` on any device, and a missing or blank `display_name` becomes the account's display name cut to 40 characters. No queue role is needed and joining grants none. An account holds one active ticket per queue: another join answers 409 `already_in_queue` with `ticket_ref`, the ticket to open with `GET /me/tickets/{ticketRef}`. A key used by one caller answers 422 `idempotency_key_reused` for any other caller.
 // @Description	An access token that is sent but expired answers 401 `token_expired`: refresh and retry with the same key, and if the refresh fails, join as a guest. A disabled account answers 401 `account_disabled`, and a token that is invalid or a malformed Authorization header 401 `unauthenticated`.
-// @Description	Limited to 5 joins a minute per client per queue and 30 an hour per client, and the same again per account when signed in, on top of the API-wide limit. Each limit allows its full number at once, then refills evenly over its window. A request whose key, body or fields are refused (400, or 422 `validation_failed` or `sms_not_enabled`), or whose slug is not 12 letters or digits, does not count against these; a retry with the same key does count.
+// @Description	Joins are limited per client (an IP address; an IPv6 address counts as its /64) and, when signed in, per account, both per queue and in total, on top of the API-wide limit. An admin can change the numbers. Each limit allows its full number at once, then refills evenly over its window. A join refused with 429 uses none of the join quota, and neither does a request refused before the limit check: 400, 401, 403, 422 `validation_failed` or `sms_not_enabled`, or a slug that is not 12 letters or digits. Every other join counts, a retry with the same key included.
+// @Description	Every answer after the limit check, errors such as 409 and 410 included, carries `RateLimit-Policy` and `RateLimit` for the join limit with the least left, or on a 429 the one that refused. Neither is sent while no join limit is enforced (all off or report only).
 // @Tags			public
 // @Accept			json
 // @Produce		json,application/problem+json
-// @Param			slug			path		string			true	"The queue's public slug"
-// @Param			Idempotency-Key	header		string			true	"UUID made by the client for this join"	format(uuid)
-// @Param			body			body		joinRequest		true	"Who is joining; display_name may be left out when signed in"
-// @Success		200				{object}	joinResponse	"A retry of an earlier join: the same ticket as it is now"
-// @Success		201				{object}	joinResponse	"Joined"
-// @Header			200,201			{string}	Location		"/api/v1/tickets/{token}, the ticket in the API"
-// @Failure		400				{object}	httpx.Problem	"idempotency_key_required, malformed_request"
-// @Failure		401				{object}	httpx.Problem	"unauthenticated, token_expired or account_disabled, only when an access token is sent"
-// @Failure		403				{object}	httpx.Problem	"origin_mismatch"
-// @Failure		404				{object}	httpx.Problem	"not_found"
-// @Failure		409				{object}	httpx.Problem	"queue_paused, queue_closed, queue_full, already_in_queue (with ticket_ref)"
-// @Failure		410				{object}	httpx.Problem	"queue_deleted"
-// @Failure		422				{object}	httpx.Problem	"validation_failed, sms_not_enabled, idempotency_key_reused"
-// @Failure		429				{object}	httpx.Problem	"rate_limited"
-// @Header			429				{integer}	Retry-After		"Seconds to wait before retrying"
-// @Failure		500				{object}	httpx.Problem	"internal_error"
-// @Failure		503				{object}	httpx.Problem	"queue_busy (retry with the same Idempotency-Key), timeout"
-// @Header			503				{integer}	Retry-After		"Seconds to wait before retrying, sent with queue_busy"
+// @Param			slug			path		string				true	"The queue's public slug"
+// @Param			Idempotency-Key	header		string				true	"UUID made by the client for this join"	format(uuid)
+// @Param			body			body		joinRequest			true	"Who is joining; display_name may be left out when signed in"
+// @Success		200				{object}	joinResponse		"A retry of an earlier join: the same ticket as it is now"
+// @Success		201				{object}	joinResponse		"Joined"
+// @Header			200,201			{string}	Location			"/api/v1/tickets/{token}, the ticket in the API"
+// @Header			200,201,429		{string}	RateLimit-Policy	"The join limit reported, as join_queue_ip;q=20;w=60 with the name in double quotes: q joins at once, refilled over w seconds. Names are join_queue or join_total followed by _ip or _user. Not sent when a 429 comes from the API-wide limit"
+// @Header			200,201,429		{string}	RateLimit			"What is left of that limit, as join_queue_ip;r=19;t=3 with the name in double quotes: r joins left now, t seconds until the whole quota is back. On a 429, Retry-After is when the next join is allowed, which can be sooner than t. Not sent when a 429 comes from the API-wide limit"
+// @Failure		400				{object}	httpx.Problem		"idempotency_key_required, malformed_request"
+// @Failure		401				{object}	httpx.Problem		"unauthenticated, token_expired or account_disabled, only when an access token is sent"
+// @Failure		403				{object}	httpx.Problem		"origin_mismatch"
+// @Failure		404				{object}	httpx.Problem		"not_found"
+// @Failure		409				{object}	httpx.Problem		"queue_paused, queue_closed, queue_full, already_in_queue (with ticket_ref)"
+// @Failure		410				{object}	httpx.Problem		"queue_deleted"
+// @Failure		422				{object}	httpx.Problem		"validation_failed, sms_not_enabled, idempotency_key_reused"
+// @Failure		429				{object}	httpx.Problem		"rate_limited"
+// @Header			429				{integer}	Retry-After			"Seconds to wait before retrying"
+// @Failure		500				{object}	httpx.Problem		"internal_error"
+// @Failure		503				{object}	httpx.Problem		"queue_busy (retry with the same Idempotency-Key), timeout"
+// @Header			503				{integer}	Retry-After			"Seconds to wait before retrying, sent with queue_busy"
 // @Router			/public/queues/{slug}/tickets [post]
 func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 	idem, ok := queuecmd.ReadIdempotency(w, r)
@@ -125,7 +128,9 @@ func (h *Handler) join(w http.ResponseWriter, r *http.Request) {
 		queuecmd.WriteError(w, r, h.logger, queuecmd.ErrNotFound)
 		return
 	}
-	if d := h.limiter.Allow(r.Context(), joinChecks(httpx.RemoteClientIP(r), slug, acct)...); !d.Allowed {
+	d := h.limiter.Allow(r.Context(), joinChecks(httpx.ClientKey(r), slug, acct)...)
+	httpx.SetRateLimitHeaders(w.Header(), d.Policy)
+	if !d.Allowed {
 		httpx.WriteRateLimited(w, r, d)
 		return
 	}

@@ -583,3 +583,16 @@ func TestRequestDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinDefaults(t *testing.T) {
+	for id, want := range map[ID]Rule{
+		{JoinQueue, IP}:   {Limit: 20, Window: time.Minute, Mode: Enforce},
+		{JoinQueue, User}: {Limit: 5, Window: time.Minute, Mode: Enforce},
+		{JoinTotal, IP}:   {Limit: 200, Window: time.Hour, Mode: Enforce},
+		{JoinTotal, User}: {Limit: 30, Window: time.Hour, Mode: Enforce},
+	} {
+		if got := Defaults()[id]; got != want {
+			t.Errorf("%s per %s = %+v, want %+v", id.Name, id.Scope, got, want)
+		}
+	}
+}

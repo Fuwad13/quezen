@@ -106,12 +106,12 @@ func TestRateLimitsSayWhereTheyAreCounted(t *testing.T) {
 
 func TestUpdateRateLimits(t *testing.T) {
 	e := newEnv(t)
-	got := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20}, {"name": "join_total", "scope": "user", "mode": "report"}]}`)
+	got := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50}, {"name": "join_total", "scope": "user", "mode": "report"}]}`)
 	if !slices.Equal(keys(got), listedRateLimits) {
 		t.Fatalf("items = %v", keys(got))
 	}
 	raised, reported := item(t, got, "join_queue", "ip"), item(t, got, "join_total", "user")
-	if raised.Limit != 20 || raised.DefaultLimit != 5 || raised.Mode != "enforce" || raised.UpdatedAt == nil || raised.UpdatedBy == nil || *raised.UpdatedBy != e.admin {
+	if raised.Limit != 50 || raised.DefaultLimit != 20 || raised.Mode != "enforce" || raised.UpdatedAt == nil || raised.UpdatedBy == nil || *raised.UpdatedBy != e.admin {
 		t.Fatalf("raised = %+v", raised)
 	}
 	if reported.Mode != "report" || reported.DefaultMode != "enforce" || reported.Limit != 30 || reported.UpdatedBy == nil {
@@ -124,7 +124,7 @@ func TestUpdateRateLimits(t *testing.T) {
 		}
 	}
 	current := e.settings.Current()
-	if current[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}].Limit != 20 || current[ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.User}].Mode != ratelimiter.Report {
+	if current[ratelimiter.ID{Name: ratelimiter.JoinQueue, Scope: ratelimiter.IP}].Limit != 50 || current[ratelimiter.ID{Name: ratelimiter.JoinTotal, Scope: ratelimiter.User}].Mode != ratelimiter.Report {
 		t.Fatalf("settings were not read again: %v", current)
 	}
 	var nulls bool
@@ -134,20 +134,20 @@ func TestUpdateRateLimits(t *testing.T) {
 	}
 
 	both := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "mode": "off"}]}`), "join_queue", "ip")
-	if both.Limit != 20 || both.Mode != "off" {
+	if both.Limit != 50 || both.Mode != "off" {
 		t.Fatalf("changing the mode lost the limit: %+v", both)
 	}
 	read := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip")
-	if read.Limit != 20 || read.Mode != "off" || read.UpdatedAt == nil || !read.UpdatedAt.Equal(*both.UpdatedAt) {
+	if read.Limit != 50 || read.Mode != "off" || read.UpdatedAt == nil || !read.UpdatedAt.Equal(*both.UpdatedAt) {
 		t.Fatalf("get = %+v", read)
 	}
 }
 
 func TestRateLimitNullRestoresTheDefault(t *testing.T) {
 	e := newEnv(t)
-	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20, "mode": "report"}]}`)
+	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50, "mode": "report"}]}`)
 	got := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": null}]}`), "join_queue", "ip")
-	if got.Limit != 5 || got.Mode != "report" || got.UpdatedAt == nil || e.rateLimitRows() != 1 {
+	if got.Limit != 20 || got.Mode != "report" || got.UpdatedAt == nil || e.rateLimitRows() != 1 {
 		t.Fatalf("null limit = %+v, %d rows", got, e.rateLimitRows())
 	}
 	got = item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "mode": null}]}`), "join_queue", "ip")
@@ -155,9 +155,9 @@ func TestRateLimitNullRestoresTheDefault(t *testing.T) {
 		t.Fatalf("null mode = %+v, %d rows", got, e.rateLimitRows())
 	}
 
-	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20, "mode": "off"}]}`)
-	got = item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 5, "mode": "enforce"}]}`), "join_queue", "ip")
-	if got.Limit != 5 || got.Mode != "enforce" || got.UpdatedAt != nil || e.rateLimitRows() != 0 {
+	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50, "mode": "off"}]}`)
+	got = item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20, "mode": "enforce"}]}`), "join_queue", "ip")
+	if got.Limit != 20 || got.Mode != "enforce" || got.UpdatedAt != nil || e.rateLimitRows() != 0 {
 		t.Fatalf("defaults sent as values = %+v, %d rows", got, e.rateLimitRows())
 	}
 	if current := e.settings.Current(); !maps.Equal(current, ratelimiter.Defaults()) {
@@ -167,11 +167,11 @@ func TestRateLimitNullRestoresTheDefault(t *testing.T) {
 
 func TestUpdateRateLimitsDropsRowsThatNowMatchTheDefault(t *testing.T) {
 	e := newEnv(t)
-	e.exec(`INSERT INTO rate_limit (name, scope, max_count, updated_by) VALUES ('join_queue', 'ip', 5, $1)`, e.admin)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count, updated_by) VALUES ('join_queue', 'ip', 20, $1)`, e.admin)
 	if read := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip"); read.UpdatedAt != nil || read.UpdatedBy != nil {
 		t.Fatalf("leftover row = %+v", read)
 	}
-	got := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 5}]}`), "join_queue", "ip")
+	got := item(t, e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20}]}`), "join_queue", "ip")
 	if got.UpdatedAt != nil || got.UpdatedBy != nil || e.rateLimitRows() != 0 {
 		t.Fatalf("stale row = %+v, %d rows", got, e.rateLimitRows())
 	}
@@ -179,7 +179,7 @@ func TestUpdateRateLimitsDropsRowsThatNowMatchTheDefault(t *testing.T) {
 		t.Fatalf("actions = %v", actions)
 	}
 
-	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('join_queue', 'ip', 5)`)
+	e.exec(`INSERT INTO rate_limit (name, scope, max_count) VALUES ('join_queue', 'ip', 20)`)
 	mixed := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "mode": null}, {"name": "requests", "scope": "ip", "limit": 7}]}`)
 	if it := item(t, mixed, "join_queue", "ip"); it.UpdatedAt != nil || e.rateLimitRows() != 1 {
 		t.Fatalf("stale row beside a change = %+v, %d rows", it, e.rateLimitRows())
@@ -204,11 +204,11 @@ func TestUpdateRateLimitsIsLogged(t *testing.T) {
 	if _, err := e.svc.GrantAdmin(context.Background(), "second@example.test"); err != nil {
 		t.Fatal(err)
 	}
-	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20}]}`)
+	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50}]}`)
 	if got := e.actions(); !slices.Equal(got, []string{"admin_granted", "admin_granted", "rate_limits_changed"}) {
 		t.Fatalf("actions = %v", got)
 	}
-	e.lastRateLimitChange(`{"join_queue:ip": {"limit": {"from": 5, "to": 20}}}`)
+	e.lastRateLimitChange(`{"join_queue:ip": {"limit": {"from": 20, "to": 50}}}`)
 	var byAdmin bool
 	e.scan(`SELECT actor_user_id = $1 FROM admin_action ORDER BY id DESC LIMIT 1`, &byAdmin, e.admin)
 	if !byAdmin {
@@ -216,7 +216,7 @@ func TestUpdateRateLimitsIsLogged(t *testing.T) {
 	}
 
 	before := item(t, e.rateLimits(http.MethodGet, ""), "join_queue", "ip")
-	same := decode[rateLimits](t, e.do(http.MethodPatch, "/rate-limits", other, "", `{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20, "mode": "enforce"}, {"name": "requests", "scope": "ip", "limit": null}]}`), http.StatusOK)
+	same := decode[rateLimits](t, e.do(http.MethodPatch, "/rate-limits", other, "", `{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50, "mode": "enforce"}, {"name": "requests", "scope": "ip", "limit": null}]}`), http.StatusOK)
 	after := item(t, same, "join_queue", "ip")
 	if !after.UpdatedAt.Equal(*before.UpdatedAt) || *after.UpdatedBy != e.admin || e.rateLimitRows() != 1 {
 		t.Fatalf("no change wrote the row: %+v, was %+v", after, before)
@@ -225,13 +225,13 @@ func TestUpdateRateLimitsIsLogged(t *testing.T) {
 		t.Fatalf("no change was logged: %v", got)
 	}
 
-	mixed := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 20}, {"name": "requests", "scope": "ip", "mode": "report"}]}`)
+	mixed := e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": 50}, {"name": "requests", "scope": "ip", "mode": "report"}]}`)
 	e.lastRateLimitChange(`{"requests:ip": {"mode": {"from": "enforce", "to": "report"}}}`)
 	if kept := item(t, mixed, "join_queue", "ip"); !kept.UpdatedAt.Equal(*before.UpdatedAt) {
 		t.Fatalf("an unchanged item was written: %+v", kept)
 	}
 	e.patchRateLimits(`{"limits": [{"name": "join_queue", "scope": "ip", "limit": null}]}`)
-	e.lastRateLimitChange(`{"join_queue:ip": {"limit": {"from": 20, "to": 5}}}`)
+	e.lastRateLimitChange(`{"join_queue:ip": {"limit": {"from": 50, "to": 20}}}`)
 }
 
 func TestRateLimitsValidation(t *testing.T) {
@@ -488,7 +488,7 @@ func TestRateLimitRoutesKeepTheProtectedLimit(t *testing.T) {
 	}
 	check := ratelimiter.Check{
 		ID:    ratelimiter.ID{Name: ratelimiter.RequestsProtected, Scope: ratelimiter.IP},
-		Key:   httpx.RemoteClientIP(httptest.NewRequest(http.MethodGet, "/", nil)),
+		Key:   httpx.ClientKey(httptest.NewRequest(http.MethodGet, "/", nil)),
 		Fixed: &ratelimiter.ProtectedRule,
 	}
 	for _, request := range []struct{ method, body string }{

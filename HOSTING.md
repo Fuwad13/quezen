@@ -140,6 +140,10 @@ The `requests` limit counts a request against the account when it has a valid ac
 
 Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute, counted the same way. Settings can't change it, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
 
+Joins also have their own limits, per queue (`join_queue`) and across all queues (`join_total`). By default an IP address gets 20 a minute to one queue and 200 an hour in total, so a venue's customers can join over one Wi-Fi, and a signed-in account gets 5 and 30. A signed-in join counts against both.
+
+Wherever a limit counts by IP, IPv6 addresses count per /64, because one connection usually has a whole /64 and could otherwise use a new address for every request. The request log keeps the full address.
+
 `api admin reset-rate-limits` puts every limit back to its default, for when the admin page can't be used. `RATELIMITER_ENABLED=false` turns all of them off.
 
 ## Redis

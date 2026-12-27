@@ -120,7 +120,7 @@ func (app *application) mount() {
 		AllowedOrigins:   app.cfg.App.CORSAllowedOrigins,
 		AllowedMethods:   []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type", "Idempotency-Key", "X-CSRF-Token"},
-		ExposedHeaders:   []string{"Link", "Location", "Retry-After"},
+		ExposedHeaders:   []string{"Link", "Location", "RateLimit", "RateLimit-Policy", "Retry-After"},
 		AllowCredentials: false,
 		MaxAge:           300,
 	}))

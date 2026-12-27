@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 func TestRequestTimeoutBelowWriteTimeout(t *testing.T) {
@@ -58,6 +61,45 @@ func TestRateLimitedResponseKeepsCORSHeaders(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://example.com" {
 		t.Fatalf("Access-Control-Allow-Origin = %q, want http://example.com", got)
+	}
+	exposed := strings.Split(strings.ToLower(rec.Header().Get("Access-Control-Expose-Headers")), ", ")
+	for _, name := range []string{"retry-after", "ratelimit", "ratelimit-policy"} {
+		if !slices.Contains(exposed, name) {
+			t.Errorf("Access-Control-Expose-Headers = %q, want %s in it", exposed, name)
+		}
+	}
+}
+
+func TestIPv6ClientsAreLimitedPerSubnetAndLoggedInFull(t *testing.T) {
+	core, logs := observer.New(zap.InfoLevel)
+	app := newApplication(&config.Config{}, zap.New(core).Sugar(), nil, &cache.NoOpCacheClient{}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, limitRequests(t, 1))
+	app.mount()
+
+	requests := []struct {
+		ip     string
+		status int
+	}{
+		{"2001:db8:1:2:aaaa::1", http.StatusOK},
+		{"2001:db8:1:2:bbbb::9", http.StatusTooManyRequests},
+		{"2001:db8:1:3::1", http.StatusOK},
+	}
+	for _, request := range requests {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/docs/doc.json", nil)
+		req.RemoteAddr = net.JoinHostPort(request.ip, "1234")
+		rec := httptest.NewRecorder()
+		app.mux.ServeHTTP(rec, req)
+		if rec.Code != request.status {
+			t.Errorf("%s = %d, want %d", request.ip, rec.Code, request.status)
+		}
+	}
+
+	var logged []string
+	for _, entry := range logs.FilterMessage("request").All() {
+		logged = append(logged, fmt.Sprint(entry.ContextMap()["remote_ip"]))
+	}
+	want := []string{requests[0].ip, requests[1].ip, requests[2].ip}
+	if !slices.Equal(logged, want) {
+		t.Errorf("logged remote_ip = %q, want %q", logged, want)
 	}
 }
 
