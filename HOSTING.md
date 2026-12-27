@@ -134,13 +134,15 @@ Each limit has one of three modes:
 
 - `off`: requests are not counted.
 - `report`: requests over the limit are counted in `rate_limit_refusals_total` as `would_block`, and still answered.
-- `enforce`: requests over the limit get `429`.
+- `enforce`: requests over the limit get `429`, except sign-ups.
 
 The `requests` limit counts a request against the account when it has a valid access token, so people on one network don't use up each other's quota, and against the IP otherwise. Both start at 300 per minute.
 
 Admin, sign-in, token refresh and `GET /me` have a fixed limit of 300 requests per minute, counted the same way. Settings can't change it, so a limit set too low doesn't lock you out. Their refusals show in that metric with `limit="requests_protected"`.
 
 Joins also have their own limits, per queue (`join_queue`) and across all queues (`join_total`). By default an IP address gets 20 a minute to one queue and 200 an hour in total, so a venue's customers can join over one Wi-Fi, and a signed-in account gets 5 and 30. A signed-in join counts against both.
+
+The `sign_up` limit caps how many new accounts one IP address can create: 5 an hour, in `report` mode by default. People who already have an account never count. In `enforce` mode a sign-up over the limit creates no account, and the browser goes back to the sign-in page with `error=rate_limited` instead of getting a `429`.
 
 The `streams` limit caps how many live streams are open at once: 300 per IP and 20 per account, both in `report` mode by default. A stream counts like a request: against the account when it has a valid access token, and against the IP otherwise. In `enforce` mode a stream over the limit gets `429` with a wait of 30 seconds. Lowering the limit closes no open stream. After a crash, the streams that were open stop counting within 45 seconds.
 

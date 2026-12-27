@@ -599,6 +599,13 @@ func TestJoinDefaults(t *testing.T) {
 	}
 }
 
+func TestSignUpDefaults(t *testing.T) {
+	want := Rule{Limit: 5, Window: time.Hour, Mode: Report}
+	if got := Defaults()[ID{SignUp, IP}]; got != want {
+		t.Errorf("sign-ups per ip = %+v, want %+v", got, want)
+	}
+}
+
 func TestStreamDefaults(t *testing.T) {
 	for scope, want := range map[Scope]Rule{
 		IP:   {Limit: 300, Mode: Report},

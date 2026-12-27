@@ -583,3 +583,20 @@ func TestOpenStreamsAreCapped(t *testing.T) {
 		}
 	}
 }
+
+func TestSignUpsAreCountedPerClient(t *testing.T) {
+	id := ratelimiter.ID{Name: ratelimiter.SignUp, Scope: ratelimiter.IP}
+	limiter := ratelimiter.New(ratelimiter.Settings{id: {Limit: 1, Window: time.Hour, Mode: ratelimiter.Enforce}}, nil, zap.NewNop().Sugar())
+	allow := signUpLimit(limiter)
+	for i, want := range []struct {
+		client  string
+		allowed bool
+	}{{"192.0.2.1", true}, {"192.0.2.1", false}, {"192.0.2.2", true}} {
+		if got := allow(t.Context(), want.client); got != want.allowed {
+			t.Errorf("sign-up %d from %s allowed = %v, want %v", i, want.client, got, want.allowed)
+		}
+	}
+	if !signUpLimit(nil)(t.Context(), "192.0.2.1") {
+		t.Error("a sign-up was refused with rate limiting off")
+	}
+}

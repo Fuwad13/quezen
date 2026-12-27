@@ -12,6 +12,7 @@ const (
 	Requests  Name = "requests"
 	JoinQueue Name = "join_queue"
 	JoinTotal Name = "join_total"
+	SignUp    Name = "sign_up"
 	Streams   Name = "streams"
 
 	RequestsProtected Name = "requests_protected"
@@ -47,6 +48,7 @@ func Defaults() Settings {
 		{JoinQueue, User}: {Limit: 5, Window: time.Minute, Mode: Enforce},
 		{JoinTotal, IP}:   {Limit: 200, Window: time.Hour, Mode: Enforce},
 		{JoinTotal, User}: {Limit: 30, Window: time.Hour, Mode: Enforce},
+		{SignUp, IP}:      {Limit: 5, Window: time.Hour, Mode: Report},
 		{Streams, IP}:     {Limit: 300, Mode: Report},
 		{Streams, User}:   {Limit: 20, Mode: Report},
 	}

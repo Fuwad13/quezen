@@ -147,6 +147,7 @@ func main() {
 	if cfg.RateLimiter.Enabled {
 		limiter = ratelimiter.New(settings, limitStore, logger)
 	}
+	authService.WithSignUpLimit(signUpLimit(limiter))
 
 	validate := httpx.NewValidator()
 	queueHandler := queue.NewHandler(queue.NewService(store, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
@@ -194,6 +195,13 @@ func main() {
 		pool.Close()
 		_ = logger.Sync()
 		os.Exit(1)
+	}
+}
+
+func signUpLimit(limiter *ratelimiter.Limiter) func(ctx context.Context, client string) bool {
+	id := ratelimiter.ID{Name: ratelimiter.SignUp, Scope: ratelimiter.IP}
+	return func(ctx context.Context, client string) bool {
+		return limiter.Allow(ctx, ratelimiter.Check{ID: id, Key: client}).Allowed
 	}
 }
 

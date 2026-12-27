@@ -129,7 +129,7 @@ func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Google sign-in callback
-// @Description	Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. When sign-in started on another allowed origin, it sets no cookies and instead redirects to `{origin}/api/v1/auth/handoff?code={code}`. On failure it redirects to `{origin}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict`, `invalid_handoff` or `internal_error`. The sign-in page should handle all of them.
+// @Description	Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. When sign-in started on another allowed origin, it sets no cookies and instead redirects to `{origin}/api/v1/auth/handoff?code={code}`. New accounts are limited per IP address: a sign-in that would create one over the limit creates nothing and fails with `rate_limited` in the redirect, not with a 429. On failure it redirects to `{origin}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict`, `rate_limited`, `invalid_handoff` or `internal_error`. The sign-in page should handle all of them.
 // @Tags			auth
 // @Produce		json,application/problem+json
 // @Param			code	query	string	false	"Authorization code"
@@ -150,7 +150,7 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
-	res, err := h.svc.CompleteGoogle(r.Context(), sealed, r.URL.Query(), r.UserAgent())
+	res, err := h.svc.CompleteGoogle(r.Context(), sealed, r.URL.Query(), r.UserAgent(), httpx.ClientKey(r))
 	origin := cmp.Or(res.Origin, h.origins.Home())
 	if err != nil {
 		h.logSignInError("google sign-in", r, err)

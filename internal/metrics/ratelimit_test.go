@@ -21,6 +21,7 @@ func TestRateLimitSeriesStartAtZero(t *testing.T) {
 		{"join_queue", "user"},
 		{"join_total", "ip"},
 		{"join_total", "user"},
+		{"sign_up", "ip"},
 		{"streams", "ip"},
 		{"streams", "user"},
 	} {
