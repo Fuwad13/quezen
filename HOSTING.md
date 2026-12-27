@@ -130,7 +130,15 @@ If neither matches, the API uses the address of the connection. Rate limits for 
 
 Redis is optional. It holds the rate limit counts, so that several instances share them and they survive an API restart. Without it, each instance counts in memory on its own.
 
-To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service or a server next to the API. Keep it in the API's region, as each limited request waits for it, and use a `rediss://` URL when it isn't local.
+To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service or a server next to the API. Keep it in the API's region, as each limited request waits for it, and use a `rediss://` URL when it isn't local. `REDIS_DSN` must point to the primary, through an endpoint without cluster mode: the API writes to Redis and doesn't follow cluster redirects.
+
+If the API signs in as an ACL user, allow it:
+
+- `EVALSHA`, `EVAL`, `TIME`, `GET` and `SET`, on keys starting with `{quezen:rl}:`
+- `PING`
+- the connection commands `HELLO`, `AUTH`, `SELECT` and `CLIENT`
+
+`PING` can work while the script is refused. `/api/v1/ready` then shows Redis as `ok`, but the API counts in memory and `rate_limit_fallback_active` is `1`.
 
 A `REDIS_DSN` that can't be parsed stops the API at startup. A Redis that can't be reached doesn't: the API logs a warning and counts in memory. A check that fails or takes longer than 50 ms does the same for five seconds, then Redis is tried again. `rate_limit_redis_errors_total` and `rate_limit_fallback_active` in [Metrics](#metrics) show this.
 

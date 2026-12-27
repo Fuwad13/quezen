@@ -188,6 +188,8 @@ The API reads environment variables, and `.env` if it exists. Variables already 
 | `REDIS_ENABLED`                       | `false`                 | Count rate limits in Redis. The API starts without it and counts in memory until it answers. |
 | `REDIS_DSN`                           | matches Docker Compose  | Redis URL.                                                                                   |
 
+Each rate limit allows its full number at once, then refills evenly over its window.
+
 The goose command also reads `GOOSE_DRIVER` and `GOOSE_MIGRATION_DIR` from `.env`. Keep the values from `.env.example`.
 
 [HOSTING.md](HOSTING.md) covers production: Web Push keys, client IPs behind a proxy, several web app origins, metrics and migrations.
@@ -200,6 +202,8 @@ internal/<feature>/       one package per feature, such as queue, ticket and his
 internal/live/            live updates
 internal/notify/          notifications and the Web Push worker
 internal/queuecmd/        the transaction that every queue change runs in
+internal/limits/          what a host or a queue may have
+internal/ratelimiter/     rate limits, counted in Redis or in memory
 internal/httpx/           middleware, requests and responses
 internal/metrics/         Prometheus metrics
 internal/config/          settings from the environment
