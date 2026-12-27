@@ -15,7 +15,6 @@ import (
 
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/metrics"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 )
@@ -113,7 +112,7 @@ func newHarness(t *testing.T, timeouts time.Duration) *harness {
 	r.Use(httpx.NoStore)
 	r.Use(httpx.RequestLogger(logger))
 	r.Use(httpx.Recoverer(logger))
-	r.Use(httpx.RateLimiterMiddleware(ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1000, time.Minute), logger))
+	r.Use(httpx.RateLimit(nil))
 	r.Get("/stream", func(w http.ResponseWriter, r *http.Request) {
 		h.st.ServeUntil(w, r, h.sub, h.done, Session{Until: h.until, Ended: h.ended}, h.first, func(n int64) (Frame, error) { return h.reload(n) }, func(m Message) any {
 			out := map[string]any{"type": m.Type, "version": m.Version}

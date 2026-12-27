@@ -7,12 +7,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Fuwad13/quezen/internal/db/postgresql"
 	"github.com/Fuwad13/quezen/internal/db/postgresql/pgtest"
 	"github.com/Fuwad13/quezen/internal/httpx"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
@@ -24,9 +22,7 @@ func newPushEnv(t *testing.T, webPush bool) *env {
 	core, logs := observer.New(zap.DebugLevel)
 	logger := zap.New(core).Sugar()
 	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush)
-	h := NewHandler(svc, logger,
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour)).
+	h := NewHandler(svc, logger, nil).
 		WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	r := chi.NewRouter()
 	r.Use(httpx.RequestLogger(logger, ticketPath))

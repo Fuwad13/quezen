@@ -20,6 +20,7 @@ internal/queuecmd/       shared queue command transaction: idempotency, queue lo
 internal/config/         typed config from the environment, validated at startup
 internal/metrics/        Prometheus registry and the functions that record metrics
 internal/limits/         what a host or a queue may have
+internal/ratelimiter/    rate limit rules, the Redis and memory stores and the limiter
 internal/db/postgresql/  pool, Store, WithTx, migrations/, queries/, sqlc/ (generated), pgtest/
 docs/                    generated Swagger spec
 ```
@@ -91,6 +92,7 @@ Use `internal/queuecmd` (`Run`, `LockQueue`, `InsertEvent`), as `internal/queue/
 ## Tests
 
 - Run `make test` (`go test -race ./...`). Set `TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable` to run the database tests; `pgtest.New(t)` gives each test a fresh migrated database and drops it afterwards, so tests never touch the dev `quezen` database. CI runs them against Postgres 17 and fails if the variable is missing.
+- Set `TEST_REDIS_URL=redis://default:pass@localhost:6379/15?protocol=3` to run the Redis tests. Each test writes under its own key prefix and deletes those keys; never flush the database. CI fails if the variable is missing.
 - Test logic that lives in SQL (locks, constraints, idempotency, versions) against a real database through the HTTP router. Test other logic with a small fake of the service's query interface, as in `internal/auth`.
 - Cover every status a route documents. After writing a test for a rule, break the rule on purpose once and check the test fails.
 

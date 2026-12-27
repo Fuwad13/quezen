@@ -51,7 +51,8 @@ func TestReady(t *testing.T) {
 		{"redis disabled", fakePinger{}, nil, http.StatusOK, map[string]string{"postgres": "ok"}},
 		{"all up", fakePinger{}, fakePinger{}, http.StatusOK, map[string]string{"postgres": "ok", "redis": "ok"}},
 		{"postgres down", fakePinger{down}, fakePinger{}, http.StatusServiceUnavailable, map[string]string{"postgres": "unavailable", "redis": "ok"}},
-		{"redis down", fakePinger{}, fakePinger{down}, http.StatusServiceUnavailable, map[string]string{"postgres": "ok", "redis": "unavailable"}},
+		{"redis down", fakePinger{}, fakePinger{down}, http.StatusOK, map[string]string{"postgres": "ok", "redis": "degraded"}},
+		{"both down", fakePinger{down}, fakePinger{down}, http.StatusServiceUnavailable, map[string]string{"postgres": "unavailable", "redis": "degraded"}},
 	}
 
 	for _, tt := range tests {
@@ -59,6 +60,13 @@ func TestReady(t *testing.T) {
 			code, body := serve(t, NewHandler(tt.postgres, tt.redis, zap.NewNop().Sugar()), "/ready")
 			if code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", code, tt.wantStatus)
+			}
+			wantText := "ok"
+			if tt.wantStatus != http.StatusOK {
+				wantText = "unavailable"
+			}
+			if body.Status != wantText {
+				t.Fatalf("body status = %q, want %q", body.Status, wantText)
 			}
 			if len(body.Checks) != len(tt.wantChecks) {
 				t.Fatalf("checks = %v, want %v", body.Checks, tt.wantChecks)

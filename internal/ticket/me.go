@@ -13,16 +13,14 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
 
 const (
-	refLen         = 22
-	refBytes       = 16
-	accountLimitBy = "user:"
+	refLen   = 22
+	refBytes = 16
 )
 
 type account struct {
@@ -77,21 +75,6 @@ func (a *account) requestHash(hash []byte) []byte {
 	sum.Write(hash)
 	sum.Write(a.ID[:])
 	return sum.Sum(nil)
-}
-
-func (h *Handler) perAccount(rl ratelimiter.RateLimiter, suffix func(r *http.Request) string) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		limited := httpx.RateLimitBy(rl, h.logger, func(r *http.Request) string {
-			return accountLimitBy + accountFrom(r).ID.String() + suffix(r)
-		})(next)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if accountFrom(r) == nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-			limited.ServeHTTP(w, r)
-		})
-	}
 }
 
 func checkNoActiveTicket(ctx context.Context, q repo.Querier, queueID int64, acct *account) error {

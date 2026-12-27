@@ -299,10 +299,10 @@ func TestSignedInJoinsRace(t *testing.T) {
 }
 
 func TestSignedInJoinLimitsPerAccount(t *testing.T) {
-	e := newEnvWithLimits(t, envLimits{
-		perQueue: ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute),
-		perIP:    ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour),
-	})
+	e := newEnvWithLimits(t, testLimiter(t, nil,
+		joinRule(ratelimiter.JoinQueue, ratelimiter.IP, 1),
+		joinRule(ratelimiter.JoinQueue, ratelimiter.User, 1),
+	))
 	q := e.queue(0)
 	u := e.user("Rahim Mia")
 	path := "/public/queues/" + q.Slug + "/tickets"
@@ -315,6 +315,20 @@ func TestSignedInJoinLimitsPerAccount(t *testing.T) {
 	}
 	if res := e.doAs(caller{ip: "198.51.100.3"}, http.MethodPost, path, uuid.NewString(), map[string]any{"display_name": "Guest"}); res.status != http.StatusCreated {
 		t.Errorf("guest from a third IP: status %d body %s", res.status, res.body)
+	}
+}
+
+func TestSignedInJoinTotalPerAccount(t *testing.T) {
+	e := newEnvWithLimits(t, testLimiter(t, nil, joinRule(ratelimiter.JoinTotal, ratelimiter.User, 1)))
+	a, b := e.queue(0), e.queue(0)
+	u := e.user("Rahim Mia")
+	first := e.doAs(caller{user: u, ip: "198.51.100.1"}, http.MethodPost, "/public/queues/"+a.Slug+"/tickets", uuid.NewString(), map[string]any{})
+	if first.status != http.StatusCreated {
+		t.Fatalf("first join: status %d body %s", first.status, first.body)
+	}
+	second := e.doAs(caller{user: u, ip: "198.51.100.2"}, http.MethodPost, "/public/queues/"+b.Slug+"/tickets", uuid.NewString(), map[string]any{})
+	if second.status != http.StatusTooManyRequests || second.problem(t).Code != "rate_limited" {
+		t.Errorf("same account, other queue and IP: status %d body %s", second.status, second.body)
 	}
 }
 

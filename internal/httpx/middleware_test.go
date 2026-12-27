@@ -1,42 +1,17 @@
 package httpx
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 )
-
-func TestRateLimiterMiddlewareRetryAfter(t *testing.T) {
-	rl := ratelimiter.NewFixedWindowRateLimiter(t.Context(), 1, time.Minute)
-	h := RateLimiterMiddleware(rl, zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	h.ServeHTTP(httptest.NewRecorder(), req)
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want 429", rec.Code)
-	}
-	secs, err := strconv.Atoi(rec.Header().Get("Retry-After"))
-	if err != nil || secs < 1 || secs > 60 {
-		t.Fatalf("Retry-After = %q, want whole seconds in [1, 60]", rec.Header().Get("Retry-After"))
-	}
-	if p := decodeProblem(t, rec); p.Code != "rate_limited" || p.Status != http.StatusTooManyRequests {
-		t.Fatalf("problem = %+v, want rate_limited 429", p)
-	}
-}
 
 func TestTimeoutWritesProblemWhenHandlerWroteNothing(t *testing.T) {
 	h := Timeout(time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -225,25 +200,5 @@ func TestNoStore(t *testing.T) {
 		if got := rec.Header().Get("Cache-Control"); got != want {
 			t.Errorf("%s Cache-Control = %q, want %q", path, got, want)
 		}
-	}
-}
-
-type failingLimiter struct{}
-
-func (failingLimiter) Allow(context.Context, string) (bool, time.Duration, error) {
-	return true, 0, errors.New("limiter down")
-}
-
-func TestRateLimiterMiddlewareFailsOpen(t *testing.T) {
-	called := false
-	h := RateLimiterMiddleware(failingLimiter{}, zap.NewNop().Sugar())(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		called = true
-	}))
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-
-	if !called || rec.Code != http.StatusOK {
-		t.Fatalf("called = %v, status = %d; want request allowed", called, rec.Code)
 	}
 }

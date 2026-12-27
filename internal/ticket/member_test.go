@@ -24,7 +24,6 @@ import (
 	"github.com/Fuwad13/quezen/internal/member"
 	"github.com/Fuwad13/quezen/internal/notify"
 	"github.com/Fuwad13/quezen/internal/queue"
-	"github.com/Fuwad13/quezen/internal/ratelimiter"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
@@ -77,9 +76,7 @@ func newOffCounterEnv(t *testing.T, webPush bool) *memberEnv {
 	planner := notify.NewPlanner(webPush)
 	svc := NewService(postgresql.NewStore(pool), testAppURL+"/", testSecret()).WithWebPush(webPush).WithPlanner(planner)
 	queues := queue.NewHandler(queue.NewService(postgresql.NewStore(pool), testAppURL).WithPlanner(planner), requireUser, httpx.NewValidator(), logger)
-	tickets := NewHandler(svc, logger,
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Minute),
-		ratelimiter.NewFixedWindowRateLimiter(t.Context(), 10_000, time.Hour)).
+	tickets := NewHandler(svc, logger, nil).
 		WithAuth(fakeAuth(pool, false), fakeAuth(pool, true))
 	members := NewMemberHandler(svc, requireUser, logger)
 	counters := counter.NewHandler(counter.NewService(postgresql.NewStore(pool)), requireUser, logger)

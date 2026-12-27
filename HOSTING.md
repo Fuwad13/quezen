@@ -11,7 +11,7 @@ Notes for running the API in production. The [README](README.md#configuration) l
 Two routes help with monitoring, and neither is rate limited:
 
 - `/api/v1/health` answers when the process is up.
-- `/api/v1/ready` also checks PostgreSQL, and Redis when it is enabled. It answers `503` if one is unavailable.
+- `/api/v1/ready` also checks PostgreSQL, and Redis when it is enabled. It answers `503` if PostgreSQL is unavailable. A Redis that does not answer shows as `degraded` and the answer stays `200`.
 
 ## Metrics
 
@@ -113,7 +113,7 @@ Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` together. The AP
 
 ## Client IPs
 
-The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all users would share one rate limit.
+The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all users would share the same rate limits.
 
 **With `PROXY_SECRETS`.** Use this when the web app's addresses aren't fixed, as on Vercel. The web app sends two headers from its server code:
 
@@ -124,7 +124,15 @@ To change the secret, list the new and old ones, move the web app to the new one
 
 **With `TRUSTED_PROXIES`.** Use this when a proxy with a fixed address adds the client's IP to `X-Forwarded-For`. List only proxies you control.
 
-If neither matches, the API uses the address of the connection. The rate limiter keeps its counts in memory, so each instance counts on its own.
+If neither matches, the API uses the address of the connection. Rate limits for requests and joins count against this IP, and joins by signed-in users also count against their account.
+
+## Redis
+
+Redis is optional. It holds the rate limit counts, so that several instances share them and they survive an API restart. Without it, each instance counts in memory on its own.
+
+To use it, set `REDIS_ENABLED=true` and `REDIS_DSN`. It may be a hosted service or a server next to the API. Keep it in the API's region, as each limited request waits for it, and use a `rediss://` URL when it isn't local.
+
+A `REDIS_DSN` that can't be parsed stops the API at startup. A Redis that can't be reached doesn't: the API logs a warning and counts in memory. A check that fails or takes longer than 50 ms does the same for five seconds, then Redis is tried again. `rate_limit_redis_errors_total` and `rate_limit_fallback_active` in [Metrics](#metrics) show this.
 
 ## Several web app origins
 

@@ -51,7 +51,7 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Readiness check
-// @Description	Pings PostgreSQL, and Redis when enabled. Each check is `ok` or `unavailable`; any `unavailable` check makes the status `unavailable` with a 503.
+// @Description	Pings PostgreSQL, and Redis when enabled. The `postgres` check is `ok` or `unavailable`; `unavailable` makes the status `unavailable` with a 503. The `redis` check is `ok` or `degraded`; `degraded` leaves the status alone, as the API keeps serving without Redis.
 // @Tags			health
 // @Produce		json
 // @Success		200	{object}	readyResponse
@@ -64,23 +64,23 @@ func (h *Handler) ready(w http.ResponseWriter, r *http.Request) {
 	resp := readyResponse{Status: "ok", Checks: map[string]string{}}
 	status := http.StatusOK
 
-	check := func(name string, p Pinger) {
+	check := func(name string, p Pinger, failed string) bool {
 		if err := p.Ping(ctx); err != nil {
 			h.logger.Warnw("readiness check failed", "dependency", name, "error", err)
-			resp.Checks[name] = "unavailable"
-			status = http.StatusServiceUnavailable
-			return
+			resp.Checks[name] = failed
+			return false
 		}
 		resp.Checks[name] = "ok"
+		return true
 	}
 
-	check("postgres", h.postgres)
-	if h.redis != nil {
-		check("redis", h.redis)
-	}
-
-	if status != http.StatusOK {
+	if !check("postgres", h.postgres, "unavailable") {
 		resp.Status = "unavailable"
+		status = http.StatusServiceUnavailable
 	}
+	if h.redis != nil {
+		check("redis", h.redis, "degraded")
+	}
+
 	_ = httpx.Write(w, status, resp)
 }

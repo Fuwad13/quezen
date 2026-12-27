@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 	_ "time/tzdata"
 
 	"github.com/Fuwad13/quezen/internal/account"
@@ -32,6 +33,8 @@ import (
 	"github.com/joho/godotenv"
 	"go.uber.org/zap"
 )
+
+const redisPingTimeout = 2 * time.Second
 
 var schemaVersion string
 
@@ -97,13 +100,23 @@ func main() {
 	metrics.RegisterPool(pool.Stat)
 
 	var cacheClient cache.CacheClient = &cache.NoOpCacheClient{}
+	var limitStore ratelimiter.Store
 	if cfg.Redis.Enabled {
-		cacheClient, err = cache.NewRedisClient(cfg.Redis.DSN)
+		cache.SetLogger(logger.Named("redis"))
+		redisClient, err := cache.NewRedisClient(cfg.Redis.DSN)
 		if err != nil {
 			pool.Close()
-			logger.Fatalw("unable to connect to redis", "error", err)
+			logger.Fatalw("invalid redis configuration", "error", err)
 		}
-		logger.Infow("connected to redis")
+		pingCtx, cancel := context.WithTimeout(ctx, redisPingTimeout)
+		if err := redisClient.Ping(pingCtx); err != nil {
+			logger.Warnw("redis is unreachable, starting without it", "error", err)
+		} else {
+			logger.Infow("connected to redis")
+		}
+		cancel()
+		cacheClient = redisClient
+		limitStore = ratelimiter.NewRedisStore(redisClient.Redis(), ratelimiter.KeyPrefix)
 	}
 	defer func() { _ = cacheClient.Close() }()
 
@@ -126,20 +139,21 @@ func main() {
 	}
 	authHandler := auth.NewHandler(authService, origins, logger)
 
-	var rateLimiter ratelimiter.RateLimiter
+	var limiter *ratelimiter.Limiter
 	if cfg.RateLimiter.Enabled {
-		rateLimiter = ratelimiter.NewFixedWindowRateLimiter(ctx, cfg.RateLimiter.RequestPerTimeFrame, cfg.RateLimiter.TimeFrame)
+		settings := ratelimiter.Defaults()
+		settings[ratelimiter.ID{Name: ratelimiter.Requests, Scope: ratelimiter.IP}] = ratelimiter.Rule{
+			Limit:  cfg.RateLimiter.RequestPerTimeFrame,
+			Window: cfg.RateLimiter.TimeFrame,
+			Mode:   ratelimiter.Enforce,
+		}
+		limiter = ratelimiter.New(ctx, settings, limitStore, logger)
 	}
 
 	validate := httpx.NewValidator()
 	queueHandler := queue.NewHandler(queue.NewService(store, origins.Home()).WithPlanner(planner), authHandler.RequireUser, validate, logger)
 	ticketService := ticket.NewService(store, origins.Home(), cfg.Ticket.TokenSecret).WithWebPush(cfg.VAPID.Enabled()).WithPlanner(planner)
-	ticketHandler := ticket.NewHandler(
-		ticketService,
-		logger,
-		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerQueueLimit, ticket.JoinsPerQueueWindow),
-		ratelimiter.NewFixedWindowRateLimiter(ctx, ticket.JoinsPerIPLimit, ticket.JoinsPerIPWindow),
-	).WithAuth(authHandler.OptionalUser, authHandler.RequireUser)
+	ticketHandler := ticket.NewHandler(ticketService, logger, limiter).WithAuth(authHandler.OptionalUser, authHandler.RequireUser)
 	memberHandler := member.NewHandler(member.NewService(store), authHandler.RequireUser, validate, logger)
 
 	invitationHandler := invitation.NewHandler(invitation.NewService(store), authHandler.RequireUser, validate, logger)
@@ -163,7 +177,7 @@ func main() {
 	go live.NewListener(pool.Config().ConnConfig, broadcaster, logger).Run(ctx)
 	streamHandler := ticket.NewStreamHandler(ticketService, hub, authHandler.RequireUser, logger)
 
-	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, store.Queries(), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, rateLimiter)
+	app := newApplication(cfg, logger, pool, cacheClient, validate, authHandler, queueHandler, ticketHandler, meta.NewHandler(cfg.App.APIVersion, cfg.VAPID.PublicKey, store.Queries(), logger), memberHandler, invitationHandler, ticket.NewMemberHandler(ticketService, authHandler.RequireUser, logger), channelHandler, streamHandler, limiter)
 	app.counters = counter.NewHandler(counter.NewService(store), authHandler.RequireUser, logger)
 	app.history = history.NewHandler(history.NewService(store), authHandler.RequireUser, logger)
 	app.admin = admin.NewHandler(adminService, authHandler.RequireUser, logger)
