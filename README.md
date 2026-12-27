@@ -20,6 +20,10 @@
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
 
+https://github.com/user-attachments/assets/14b379f8-b490-4006-931d-b35d774310ea
+
+<p align="center"><sub>Meet Quezen. The video uses sample data.</sub></p>
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/line-dark.png">
   <img src=".github/assets/line-light.png" alt="A host's live line in the web app, with the ticket at the counter and the people waiting">
