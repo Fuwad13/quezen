@@ -11,6 +11,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -208,16 +209,33 @@ func TestTakeSkipsClosedConnections(t *testing.T) {
 
 func TestTakeGivesUpWhenEveryConnectionCloses(t *testing.T) {
 	t.Parallel()
-	addr := serve(t, func(conn net.Conn) {
-		conn.Read(make([]byte, 4096))
-		conn.Close()
-	})
-	store, counter := newCountedStore(t, &redis.Options{Addr: addr}, KeyPrefix)
-
-	if _, err := store.Take(t.Context(), []Take{enforced("a", 1, time.Minute)}); !errors.Is(err, io.EOF) {
-		t.Fatalf("Take() error = %v, want EOF", err)
+	tests := map[string]struct {
+		linger int
+		closed func(error) bool
+	}{
+		"closed during setup": {linger: -1, closed: func(err error) bool { return errors.Is(err, io.EOF) }},
+		"reset during setup": {linger: 0, closed: func(err error) bool {
+			var sysErr *os.SyscallError
+			return errors.As(err, &sysErr)
+		}},
 	}
-	wantAttempts(t, counter, testPoolSize+1)
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			addr := serve(t, func(conn net.Conn) {
+				conn.Read(make([]byte, 4096))
+				conn.(*net.TCPConn).SetLinger(tt.linger)
+				conn.Close()
+			})
+			store, counter := newCountedStore(t, &redis.Options{Addr: addr}, KeyPrefix)
+
+			if _, err := store.Take(t.Context(), []Take{enforced("a", 1, time.Minute)}); !tt.closed(err) {
+				t.Fatalf("Take() error = %v, want a closed connection", err)
+			}
+			wantAttempts(t, counter, testPoolSize+1)
+		})
+	}
 }
 
 func TestTakeRunsOnceAfterOtherFailures(t *testing.T) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -81,6 +82,10 @@ func connectionClosed(err error) bool {
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
 		return opErr.Op != "dial" && !opErr.Timeout()
+	}
+	var sysErr *os.SyscallError
+	if errors.As(err, &sysErr) {
+		return !sysErr.Timeout()
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }
