@@ -113,7 +113,7 @@ Set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` together. The AP
 
 ## Client IPs
 
-The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all signed-out users would share the same rate limits.
+The web app forwards `/api` to this API, so requests arrive from the web app's servers, not from browsers. Without more settings, all signed-out requests and everyone's joins would share the same per-IP limits.
 
 **With `PROXY_SECRETS`.** Use this when the web app's addresses aren't fixed, as on Vercel. The web app sends two headers from its server code:
 
