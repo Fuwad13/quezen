@@ -233,6 +233,58 @@ func TestEstimate(t *testing.T) {
 	}
 }
 
+func TestEstimateRange(t *testing.T) {
+	calls := func(last float64, gaps ...float64) []estimatorEvent {
+		at := last
+		events := []estimatorEvent{call(at)}
+		for i := len(gaps) - 1; i >= 0; i-- {
+			at -= gaps[i]
+			events = append([]estimatorEvent{call(at)}, events...)
+		}
+		return events
+	}
+	steady := []float64{5, 5, 5, 5, 5, 5, 5, 5, 5, 5}
+	varied := []float64{1, 9, 1, 9, 1, 9, 1, 9, 1, 9}
+	tests := []struct {
+		name           string
+		events         []estimatorEvent
+		staffed        int32
+		ahead          int32
+		min, mid, high int32
+	}{
+		{"default pace", nil, 1, 3, 8, 15, 22},
+		{"default pace, one ahead", nil, 1, 1, 2, 5, 8},
+		{"waiting for the next call widens it", calls(0), 1, 1, 6, 10, 14},
+		{"steady pace just after a call", calls(0, steady...), 1, 5, 26, 30, 34},
+		{"steady pace when the next call is due", calls(-5, steady...), 1, 5, 21, 25, 29},
+		{"varied pace is wider", calls(-9, varied...), 1, 5, 15, 27, 38},
+		{"longer lines are wider", calls(-5, steady...), 1, 20, 90, 100, 110},
+		{"more counters are narrower", calls(-5, steady...), 2, 10, 22, 25, 28},
+		{"three gaps are less certain than ten", calls(-5, 5, 5, 5), 1, 5, 18, 25, 32},
+		{"a late call widens it", calls(-60, steady...), 1, 5, 43, 50, 57},
+		{"never under a minute", calls(-1, 1, 1, 1), 1, 1, 1, 1, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := estimate(false, tt.ahead+1, tt.ahead, paceOf(tt.events, estimatorNow, 5, tt.staffed, tt.staffed, atMin(-10000)))
+			if got.Status != ewtEstimate || num(got.MinMinutes) != tt.min || num(got.Minutes) != tt.mid || num(got.MaxMinutes) != tt.high {
+				t.Fatalf("estimate() = %s %d to %d around %d, want %d to %d around %d",
+					got.Status, num(got.MinMinutes), num(got.MaxMinutes), num(got.Minutes), tt.min, tt.high, tt.mid)
+			}
+		})
+	}
+	open := pace{expected: 5 * time.Minute, open: 1}
+	for name, got := range map[string]ewt{
+		"paused":          estimate(true, 3, 2, open),
+		"next":            estimate(false, 1, 0, open),
+		"no open counter": estimate(false, 3, 2, pace{}),
+	} {
+		if got.Minutes != nil || got.MinMinutes != nil || got.MaxMinutes != nil {
+			t.Errorf("%s: %+v has minutes", name, got)
+		}
+	}
+}
+
 func deref(p *int32) any {
 	if p == nil {
 		return nil
