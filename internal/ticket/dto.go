@@ -28,8 +28,10 @@ type joinRequest struct {
 } //@name JoinRequest
 
 type ewt struct {
-	Status  string `json:"status" enums:"estimate,next,paused,none"`
-	Minutes *int32 `json:"minutes" minimum:"1" extensions:"x-nullable"`
+	Status     string `json:"status" enums:"estimate,next,paused,none"`
+	Minutes    *int32 `json:"minutes" minimum:"1" extensions:"x-nullable"`
+	MinMinutes *int32 `json:"min_minutes" minimum:"1" extensions:"x-nullable"`
+	MaxMinutes *int32 `json:"max_minutes" minimum:"1" extensions:"x-nullable"`
 } //@name Ewt
 
 type channels struct {

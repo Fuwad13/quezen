@@ -15,6 +15,7 @@ const (
 	estimatorGaps    = 10
 	estimatorMinGaps = 3
 	estimatorMaxGap  = 4 * time.Hour
+	estimatorSpread  = 0.5
 )
 
 const (
@@ -39,6 +40,8 @@ type pace struct {
 	interval time.Duration
 	expected time.Duration
 	next     time.Duration
+	spread   float64
+	weight   int
 	measured bool
 	open     int32
 }
@@ -46,12 +49,13 @@ type pace struct {
 func paceOf(events []estimatorEvent, now time.Time, defaultMin, open, staffed int32, waitingSince time.Time) pace {
 	pauses := pauseSpans(events, now)
 	gaps, lastCall := serviceGaps(events, pauses)
-	service, weight, measured := time.Duration(defaultMin)*time.Minute, estimatorMinGaps, false
+	service, spread, weight, measured := time.Duration(defaultMin)*time.Minute, estimatorSpread, estimatorMinGaps, false
 	if len(gaps) >= estimatorMinGaps {
 		service, weight, measured = mean(gaps), len(gaps), true
+		spread = spreadOf(gaps, service)
 	}
 	counters := time.Duration(max(staffed, 1))
-	p := pace{interval: service / counters, measured: measured, open: open}
+	p := pace{interval: service / counters, spread: spread, weight: weight, measured: measured, open: open}
 	p.expected = p.interval
 	if lastCall.IsZero() {
 		return p
@@ -115,6 +119,27 @@ func mean(gaps []time.Duration) time.Duration {
 	return total / time.Duration(len(gaps))
 }
 
+func spreadOf(gaps []time.Duration, service time.Duration) float64 {
+	if service <= 0 {
+		return estimatorSpread
+	}
+	total := estimatorMinGaps * estimatorSpread * estimatorSpread
+	for _, g := range gaps {
+		off := float64(g-service) / float64(service)
+		total += off * off
+	}
+	return math.Sqrt(total / float64(len(gaps)+estimatorMinGaps))
+}
+
+func (p pace) deviation(ahead int32) time.Duration {
+	if p.expected <= 0 || p.weight == 0 {
+		return 0
+	}
+	people := float64(ahead)
+	services := people + float64(p.next)/float64(p.expected) + people*people/float64(p.weight)
+	return time.Duration(float64(p.expected) * p.spread * math.Sqrt(services))
+}
+
 func pauseSpans(events []estimatorEvent, now time.Time) []pauseSpan {
 	var pauses []pauseSpan
 	var pausedAt *time.Time
@@ -166,7 +191,17 @@ func estimate(paused bool, waiting, ahead int32, p pace) ewt {
 	case ahead <= 0:
 		return ewt{Status: ewtNext}
 	}
-	minutes := int32(math.Ceil((time.Duration(ahead)*p.expected + p.next).Minutes()))
-	minutes = max(minutes, 1)
-	return ewt{Status: ewtEstimate, Minutes: &minutes}
+	wait := time.Duration(ahead)*p.expected + p.next
+	off := p.deviation(ahead)
+	return ewt{
+		Status:     ewtEstimate,
+		Minutes:    atLeastOne(math.Ceil(wait.Minutes())),
+		MinMinutes: atLeastOne(math.Floor((wait - off).Minutes())),
+		MaxMinutes: atLeastOne(math.Ceil((wait + off).Minutes())),
+	}
+}
+
+func atLeastOne(minutes float64) *int32 {
+	n := max(int32(minutes), 1)
+	return &n
 }

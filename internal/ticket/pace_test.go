@@ -2,6 +2,7 @@ package ticket
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"testing"
@@ -138,7 +139,8 @@ func TestNoWaitWithoutOpenCounter(t *testing.T) {
 	}
 	check := func(want string, got ewt, where string) {
 		t.Helper()
-		if got.Status != want || (got.Minutes != nil) != (want == ewtEstimate) {
+		estimated := want == ewtEstimate
+		if got.Status != want || (got.Minutes != nil) != estimated || (got.MinMinutes != nil) != estimated || (got.MaxMinutes != nil) != estimated {
 			t.Fatalf("%s ewt = %s %d, want %s", where, got.Status, num(got.Minutes), want)
 		}
 	}
@@ -215,6 +217,9 @@ func TestWaitMovesWithoutAChange(t *testing.T) {
 			{"public", pub.EWT, step.joining},
 			{"dashboard", dash.EWT, step.joining},
 		} {
+			if low, high := num(c.got.MinMinutes), num(c.got.MaxMinutes); low < 1 || low >= c.want || high <= c.want {
+				t.Errorf("%s after %v: range %d to %d around %d", c.name, step.after, low, high, c.want)
+			}
 			if c.got.Status != ewtEstimate || num(c.got.Minutes) != c.want {
 				t.Errorf("%s after %v: ewt %s %d, want estimate %d", c.name, step.after, c.got.Status, num(c.got.Minutes), c.want)
 			}
@@ -236,4 +241,23 @@ func TestIdleTimeIsNotLate(t *testing.T) {
 		e.pastCall(base, at, float64(90-5*i), 600)
 	}
 	e.checkWait(2, 10)
+}
+
+func TestRangeIsNullWithoutEstimate(t *testing.T) {
+	e := newMemberEnv(t)
+	tokens := e.waiting(2)
+	for _, c := range []struct{ token, want string }{
+		{tokens[0], `{"status":"next","minutes":null,"min_minutes":null,"max_minutes":null}`},
+		{tokens[1], `{"status":"estimate","minutes":5,"min_minutes":2,"max_minutes":8}`},
+	} {
+		var body struct {
+			Ticket struct {
+				EWT json.RawMessage `json:"ewt"`
+			} `json:"ticket"`
+		}
+		e.ticket(c.token).json(t, &body)
+		if string(body.Ticket.EWT) != c.want {
+			t.Errorf("ewt = %s, want %s", body.Ticket.EWT, c.want)
+		}
+	}
 }

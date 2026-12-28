@@ -129,12 +129,17 @@ The answer, shortened, when one person is already waiting:
     "state": "waiting",
     "position": 2,
     "people_ahead": 1,
-    "ewt": { "status": "estimate", "minutes": 5 }
+    "ewt": {
+      "status": "estimate",
+      "minutes": 5,
+      "min_minutes": 2,
+      "max_minutes": 8
+    }
   }
 }
 ```
 
-`ewt` is the expected wait. The `token` is the joiner's private key to the ticket. Use it to follow the ticket live:
+`ewt` is the expected wait, with the range it is likely to fall in. The `token` is the joiner's private key to the ticket. Use it to follow the ticket live:
 
 ```sh
 curl -N "localhost:8080/api/v1/tickets/1wDMu3dgJOZZTGp9KKFx8x/stream"
