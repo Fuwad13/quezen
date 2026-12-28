@@ -137,6 +137,15 @@ WHERE
 ORDER BY
     e.version;
 
+-- name: OldestWaitingJoin :one
+SELECT
+    COALESCE(min(joined_at), 'epoch'::timestamptz)::timestamptz
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state = 'waiting';
+
 -- name: GetQueue :one
 SELECT
     *

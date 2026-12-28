@@ -37,20 +37,39 @@ type pauseSpan struct {
 
 type pace struct {
 	interval time.Duration
+	expected time.Duration
+	next     time.Duration
 	measured bool
 	open     int32
 }
 
-func paceOf(events []estimatorEvent, now time.Time, defaultMin, open, staffed int32) pace {
-	service, measured := serviceTime(events, now)
-	if !measured {
-		service = time.Duration(defaultMin) * time.Minute
+func paceOf(events []estimatorEvent, now time.Time, defaultMin, open, staffed int32, waitingSince time.Time) pace {
+	pauses := pauseSpans(events, now)
+	gaps, lastCall := serviceGaps(events, pauses)
+	service, weight, measured := time.Duration(defaultMin)*time.Minute, estimatorMinGaps, false
+	if len(gaps) >= estimatorMinGaps {
+		service, weight, measured = mean(gaps), len(gaps), true
 	}
-	return pace{interval: service / time.Duration(max(staffed, 1)), measured: measured, open: open}
+	counters := time.Duration(max(staffed, 1))
+	p := pace{interval: service / counters, measured: measured, open: open}
+	p.expected = p.interval
+	if lastCall.IsZero() {
+		return p
+	}
+	sinceCall := workingTime(lastCall, now, pauses)
+	p.next = max(p.interval-sinceCall, 0)
+	late := sinceCall
+	if waitingSince.After(lastCall) {
+		late = workingTime(waitingSince, now, pauses)
+	}
+	if late > service && sinceCall <= estimatorMaxGap {
+		w := time.Duration(weight)
+		p.expected = (service*w + late*counters) / (w + counters) / counters
+	}
+	return p
 }
 
-func serviceTime(events []estimatorEvent, now time.Time) (time.Duration, bool) {
-	pauses := pauseSpans(events, now)
+func serviceGaps(events []estimatorEvent, pauses []pauseSpan) ([]time.Duration, time.Time) {
 	var gaps []time.Duration
 	var previous time.Time
 	last := map[int64]time.Time{}
@@ -63,27 +82,37 @@ func serviceTime(events []estimatorEvent, now time.Time) (time.Duration, bool) {
 				clear(last)
 			}
 			if from, ok := last[e.Counter]; ok {
-				gap := e.At.Sub(from)
-				for _, p := range pauses {
-					gap -= overlap(from, e.At, p.from, p.to)
-				}
-				if gap <= estimatorMaxGap {
-					gaps = append(gaps, max(gap, 0))
+				if gap := workingTime(from, e.At, pauses); gap <= estimatorMaxGap {
+					gaps = append(gaps, gap)
 				}
 			}
 			last[e.Counter] = e.At
 			previous = e.At
 		}
 	}
-	if len(gaps) < estimatorMinGaps {
-		return 0, false
+	var lastCall time.Time
+	for _, at := range last {
+		if at.After(lastCall) {
+			lastCall = at
+		}
 	}
-	gaps = gaps[max(len(gaps)-estimatorGaps, 0):]
+	return gaps[max(len(gaps)-estimatorGaps, 0):], lastCall
+}
+
+func workingTime(from, to time.Time, pauses []pauseSpan) time.Duration {
+	worked := to.Sub(from)
+	for _, p := range pauses {
+		worked -= overlap(from, to, p.from, p.to)
+	}
+	return max(worked, 0)
+}
+
+func mean(gaps []time.Duration) time.Duration {
 	var total time.Duration
 	for _, g := range gaps {
 		total += g
 	}
-	return total / time.Duration(len(gaps)), true
+	return total / time.Duration(len(gaps))
 }
 
 func pauseSpans(events []estimatorEvent, now time.Time) []pauseSpan {
@@ -137,7 +166,7 @@ func estimate(paused bool, waiting, ahead int32, p pace) ewt {
 	case ahead <= 0:
 		return ewt{Status: ewtNext}
 	}
-	minutes := int32(math.Ceil((time.Duration(ahead) * p.interval).Minutes()))
+	minutes := int32(math.Ceil((time.Duration(ahead)*p.expected + p.next).Minutes()))
 	minutes = max(minutes, 1)
 	return ewt{Status: ewtEstimate, Minutes: &minutes}
 }

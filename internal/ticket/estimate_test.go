@@ -130,9 +130,66 @@ func TestPace(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := paceOf(tt.events, estimatorNow, 5, tt.open, tt.staffed)
-			if want := (pace{interval: tt.want, measured: tt.measured, open: tt.open}); got != want {
-				t.Fatalf("paceOf() = %+v, want %+v", got, want)
+			got := paceOf(tt.events, estimatorNow, 5, tt.open, tt.staffed, time.Time{})
+			if got.interval != tt.want || got.measured != tt.measured || got.open != tt.open {
+				t.Fatalf("paceOf() = %+v, want interval %v, measured %v, open %d", got, tt.want, tt.measured, tt.open)
+			}
+		})
+	}
+}
+
+func TestWaitSinceLastCall(t *testing.T) {
+	history := func(last float64, more ...estimatorEvent) []estimatorEvent {
+		var events []estimatorEvent
+		for i := range 11 {
+			events = append(events, call(last-5*float64(10-i)))
+		}
+		return append(events, more...)
+	}
+	twoCounters := func(last float64) []estimatorEvent {
+		var events []estimatorEvent
+		for i := range 12 {
+			events = append(events, callAt(int64(1+i%2), last-3*float64(11-i), -10000))
+		}
+		return events
+	}
+	tests := []struct {
+		name         string
+		events       []estimatorEvent
+		staffed      int32
+		waitingSince float64
+		ahead        int32
+		want         int32
+	}{
+		{"one ahead just after a call", history(0), 1, -90, 1, 10},
+		{"five ahead just after a call", history(0), 1, -90, 5, 30},
+		{"counts down until the next call", history(-3), 1, -90, 5, 27},
+		{"the next call is due", history(-5), 1, -90, 5, 25},
+		{"starts to grow once late", history(-11), 1, -90, 5, 28},
+		{"an hour without calls", history(-60), 1, -90, 5, 50},
+		{"idle time before people joined is not late", history(-40), 1, -1, 2, 10},
+		{"late only since people wait", history(-60), 1, -20, 2, 13},
+		{"a pause stops the countdown", history(-30, pause(-28), resume(-1)), 1, -90, 2, 12},
+		{"a pause is not late", history(-60, pause(-50), resume(-30)), 1, -90, 2, 17},
+		{"a counter that closed is not late", history(-60, closeCounter(1, -55)), 1, -90, 2, 10},
+		{"another counter closing changes nothing", history(-60, closeCounter(2, -55)), 1, -90, 5, 50},
+		{"two counters just after a call", twoCounters(0), 2, -90, 2, 9},
+		{"two counters are not late within one service", twoCounters(-5), 2, -90, 40, 120},
+		{"two counters an hour late", twoCounters(-60), 2, -90, 2, 15},
+		{"default just after the first call", []estimatorEvent{call(0)}, 1, -90, 1, 10},
+		{"default when late", []estimatorEvent{call(-45)}, 1, -90, 1, 15},
+		{"no calls yet", nil, 1, -90, 2, 10},
+		{"a call slightly in the future", history(0.5), 1, -90, 1, 10},
+		{"almost four hours without calls", history(-230), 1, -300, 2, 51},
+		{"over four hours without calls", history(-250), 1, -300, 2, 10},
+		{"people who joined long after the last call", history(-900), 1, -30, 2, 10},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := paceOf(tt.events, estimatorNow, 5, tt.staffed, tt.staffed, atMin(tt.waitingSince))
+			got := estimate(false, tt.ahead+1, tt.ahead, p)
+			if got.Status != ewtEstimate || *got.Minutes != tt.want {
+				t.Fatalf("wait = %s %v, want %d minutes (pace %+v)", got.Status, deref(got.Minutes), tt.want, p)
 			}
 		})
 	}
@@ -140,8 +197,8 @@ func TestPace(t *testing.T) {
 
 func TestEstimate(t *testing.T) {
 	minutes := func(n int32) *int32 { return &n }
-	each := func(d time.Duration) pace { return pace{interval: d, open: 1} }
-	closed := pace{interval: 5 * time.Minute}
+	each := func(d time.Duration) pace { return pace{expected: d, open: 1} }
+	closed := pace{expected: 5 * time.Minute}
 	tests := []struct {
 		name    string
 		paused  bool
@@ -157,6 +214,9 @@ func TestEstimate(t *testing.T) {
 		{"whole minutes", false, 3, 3, each(2 * time.Minute), ewt{Status: ewtEstimate, Minutes: minutes(6)}},
 		{"rounds up", false, 2, 2, each(91 * time.Second), ewt{Status: ewtEstimate, Minutes: minutes(4)}},
 		{"rounds only the total", false, 20, 20, each(75 * time.Second), ewt{Status: ewtEstimate, Minutes: minutes(25)}},
+		{"adds the time until the next call", false, 3, 2, pace{expected: 5 * time.Minute, next: 3 * time.Minute, open: 1}, ewt{Status: ewtEstimate, Minutes: minutes(13)}},
+		{"rounds after adding the next call", false, 2, 1, pace{expected: 90 * time.Second, next: 30 * time.Second, open: 1}, ewt{Status: ewtEstimate, Minutes: minutes(2)}},
+		{"at the front ignores the next call", false, 1, 0, pace{expected: time.Minute, next: time.Minute, open: 1}, ewt{Status: ewtNext}},
 		{"at least one minute", false, 1, 1, each(0), ewt{Status: ewtEstimate, Minutes: minutes(1)}},
 		{"people waiting and no open counter", false, 4, 4, closed, ewt{Status: ewtNone}},
 		{"at the front and no open counter", false, 1, 0, closed, ewt{Status: ewtNone}},

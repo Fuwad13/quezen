@@ -6,6 +6,7 @@ package repo
 
 import (
 	"context"
+	"time"
 
 	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/google/uuid"
@@ -156,6 +157,7 @@ type Querier interface {
 	NeighbourOrderKeys(ctx context.Context, arg NeighbourOrderKeysParams) ([]int64, error)
 	NextEventBlockingUndo(ctx context.Context, arg NextEventBlockingUndoParams) (string, error)
 	NotifyQueueChanged(ctx context.Context, arg NotifyQueueChangedParams) error
+	OldestWaitingJoin(ctx context.Context, queueID int64) (time.Time, error)
 	OtherServingAtCounter(ctx context.Context, arg OtherServingAtCounterParams) (bool, error)
 	PurgeQueue(ctx context.Context, arg PurgeQueueParams) (int64, error)
 	PushSubscriptionExists(ctx context.Context, arg PushSubscriptionExistsParams) (bool, error)
