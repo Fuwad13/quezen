@@ -120,25 +120,40 @@ SELECT
     (
         count(*) FILTER (
             WHERE
-                state = 'open'
+                c.state = 'open'
         )
-    )::integer AS open
+    )::integer AS open,
+    (
+        count(*) FILTER (
+            WHERE
+                c.state = 'open'
+                AND EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        counter_member m
+                    WHERE
+                        m.counter_id = c.id
+                )
+        )
+    )::integer AS staffed
 FROM
-    counter
+    counter c
 WHERE
-    queue_id = $1
-    AND removed_at IS NULL
+    c.queue_id = $1
+    AND c.removed_at IS NULL
 `
 
 type CountCountersRow struct {
-	Active int32 `json:"active"`
-	Open   int32 `json:"open"`
+	Active  int32 `json:"active"`
+	Open    int32 `json:"open"`
+	Staffed int32 `json:"staffed"`
 }
 
 func (q *Queries) CountCounters(ctx context.Context, queueID int64) (CountCountersRow, error) {
 	row := q.db.QueryRow(ctx, countCounters, queueID)
 	var i CountCountersRow
-	err := row.Scan(&i.Active, &i.Open)
+	err := row.Scan(&i.Active, &i.Open, &i.Staffed)
 	return i, err
 }
 

@@ -54,7 +54,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		if err != nil {
 			return err
 		}
-		interval, _, err := s.interval(ctx, q, row)
+		p, err := s.pace(ctx, q, row)
 		if err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 		view.AcceptsJoins = view.BlockedReason == nil
 		view.EWT = ewt{Status: ewtNone}
 		if row.State != access.QueueClosed {
-			view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, interval)
+			view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, counts.Waiting, p)
 		}
 		return nil
 	})
@@ -268,20 +268,20 @@ func (s *Service) addTicket(ctx context.Context, q repo.Querier, row repo.Queue,
 
 func (s *Service) ticketInfo(ctx context.Context, q repo.Querier, row repo.Queue, t repo.Ticket) (joinerTicketInfo, error) {
 	if t.State != stateWaiting {
-		return infoOf(row, t, 0, 0), nil
+		return infoOf(row, t, 0, pace{}), nil
 	}
 	ahead, err := q.CountWaitingAhead(ctx, repo.CountWaitingAheadParams{QueueID: t.QueueID, OrderKey: t.OrderKey})
 	if err != nil {
 		return joinerTicketInfo{}, fmt.Errorf("count people ahead: %w", err)
 	}
-	interval, _, err := s.interval(ctx, q, row)
+	p, err := s.pace(ctx, q, row)
 	if err != nil {
 		return joinerTicketInfo{}, err
 	}
-	return infoOf(row, t, ahead, interval), nil
+	return infoOf(row, t, ahead, p), nil
 }
 
-func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) joinerTicketInfo {
+func infoOf(row repo.Queue, t repo.Ticket, ahead int32, p pace) joinerTicketInfo {
 	info := joinerTicketInfo{
 		Ref:             ticketRef(t.TokenHash),
 		Number:          t.Number,
@@ -301,32 +301,28 @@ func infoOf(row repo.Queue, t repo.Ticket, ahead int32, interval time.Duration) 
 	case stateWaiting:
 		position := ahead + 1
 		info.PeopleAhead, info.Position = &ahead, &position
-		info.EWT = estimate(row.State == access.QueuePaused, ahead, interval)
+		info.EWT = estimate(row.State == access.QueuePaused, position, ahead, p)
 	}
 	return info
 }
 
-func (s *Service) interval(ctx context.Context, q repo.Querier, row repo.Queue) (time.Duration, bool, error) {
-	now := s.now()
-	rows, err := q.ListEstimatorEvents(ctx, repo.ListEstimatorEventsParams{QueueID: row.ID, Since: now.Add(-estimatorWindow)})
+func (s *Service) pace(ctx context.Context, q repo.Querier, row repo.Queue) (pace, error) {
+	rows, err := q.ListEstimatorEvents(ctx, repo.ListEstimatorEventsParams{QueueID: row.ID, Calls: estimatorCalls})
 	if err != nil {
-		return 0, false, fmt.Errorf("list estimator events: %w", err)
+		return pace{}, fmt.Errorf("list estimator events: %w", err)
 	}
 	events := make([]estimatorEvent, len(rows))
 	for i, r := range rows {
-		events[i] = estimatorEvent{Type: r.Type, At: r.At}
+		events[i] = estimatorEvent{Type: r.Type, At: r.At, Counter: r.CounterID}
+		if r.JoinedAt != nil {
+			events[i].JoinedAt = *r.JoinedAt
+		}
 	}
 	counts, err := q.CountCounters(ctx, row.ID)
 	if err != nil {
-		return 0, false, fmt.Errorf("count counters: %w", err)
+		return pace{}, fmt.Errorf("count counters: %w", err)
 	}
-	interval, history := serviceInterval(events, now, defaultMinutes(row.DefaultServiceMin, counts.Open))
-	return interval, history, nil
-}
-
-func defaultMinutes(serviceMin, openCounters int32) int32 {
-	open := max(openCounters, 1)
-	return (serviceMin + open - 1) / open
+	return paceOf(events, s.now(), row.DefaultServiceMin, counts.Open, counts.Staffed), nil
 }
 
 func (s *Service) queueBySlug(ctx context.Context, q repo.Querier, slug string) (repo.Queue, error) {

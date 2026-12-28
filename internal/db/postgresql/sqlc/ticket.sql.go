@@ -326,31 +326,57 @@ func (q *Queries) InsertTicket(ctx context.Context, arg InsertTicketParams) (Tic
 
 const listEstimatorEvents = `-- name: ListEstimatorEvents :many
 SELECT
-    type,
-    at
+    e.type,
+    e.at,
+    COALESCE((e.payload ->> 'counter_id')::bigint, 0)::bigint AS counter_id,
+    t.joined_at
 FROM
-    queue_event
+    queue_event e
+    LEFT JOIN ticket t ON t.id = e.ticket_id
 WHERE
-    queue_id = $1
-    AND type IN ('ticket_called', 'queue_paused', 'queue_resumed')
-    AND at >= $2
+    e.queue_id = $1
+    AND e.type IN (
+        'ticket_called',
+        'queue_paused',
+        'queue_resumed',
+        'counter_closed'
+    )
+    AND e.version >= (
+        SELECT
+            min(recent.version)
+        FROM
+            (
+                SELECT
+                    c.version
+                FROM
+                    queue_event c
+                WHERE
+                    c.queue_id = $1
+                    AND c.type = 'ticket_called'
+                ORDER BY
+                    c.at DESC
+                LIMIT
+                    $2::integer
+            ) AS recent
+    )
 ORDER BY
-    at,
-    version
+    e.version
 `
 
 type ListEstimatorEventsParams struct {
-	QueueID int64     `json:"queue_id"`
-	Since   time.Time `json:"since"`
+	QueueID int64 `json:"queue_id"`
+	Calls   int32 `json:"calls"`
 }
 
 type ListEstimatorEventsRow struct {
-	Type string    `json:"type"`
-	At   time.Time `json:"at"`
+	Type      string     `json:"type"`
+	At        time.Time  `json:"at"`
+	CounterID int64      `json:"counter_id"`
+	JoinedAt  *time.Time `json:"joined_at"`
 }
 
 func (q *Queries) ListEstimatorEvents(ctx context.Context, arg ListEstimatorEventsParams) ([]ListEstimatorEventsRow, error) {
-	rows, err := q.db.Query(ctx, listEstimatorEvents, arg.QueueID, arg.Since)
+	rows, err := q.db.Query(ctx, listEstimatorEvents, arg.QueueID, arg.Calls)
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +384,12 @@ func (q *Queries) ListEstimatorEvents(ctx context.Context, arg ListEstimatorEven
 	var items []ListEstimatorEventsRow
 	for rows.Next() {
 		var i ListEstimatorEventsRow
-		if err := rows.Scan(&i.Type, &i.At); err != nil {
+		if err := rows.Scan(
+			&i.Type,
+			&i.At,
+			&i.CounterID,
+			&i.JoinedAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

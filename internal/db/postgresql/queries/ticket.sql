@@ -101,17 +101,41 @@ WHERE
 
 -- name: ListEstimatorEvents :many
 SELECT
-    type,
-    at
+    e.type,
+    e.at,
+    COALESCE((e.payload ->> 'counter_id')::bigint, 0)::bigint AS counter_id,
+    t.joined_at
 FROM
-    queue_event
+    queue_event e
+    LEFT JOIN ticket t ON t.id = e.ticket_id
 WHERE
-    queue_id = $1
-    AND type IN ('ticket_called', 'queue_paused', 'queue_resumed')
-    AND at >= sqlc.arg (since)
+    e.queue_id = $1
+    AND e.type IN (
+        'ticket_called',
+        'queue_paused',
+        'queue_resumed',
+        'counter_closed'
+    )
+    AND e.version >= (
+        SELECT
+            min(recent.version)
+        FROM
+            (
+                SELECT
+                    c.version
+                FROM
+                    queue_event c
+                WHERE
+                    c.queue_id = $1
+                    AND c.type = 'ticket_called'
+                ORDER BY
+                    c.at DESC
+                LIMIT
+                    sqlc.arg (calls)::integer
+            ) AS recent
+    )
 ORDER BY
-    at,
-    version;
+    e.version;
 
 -- name: GetQueue :one
 SELECT
