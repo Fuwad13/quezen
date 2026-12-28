@@ -322,7 +322,11 @@ func (s *Service) pace(ctx context.Context, q repo.Querier, row repo.Queue) (pac
 	if err != nil {
 		return pace{}, fmt.Errorf("count counters: %w", err)
 	}
-	return paceOf(events, s.now(), row.DefaultServiceMin, counts.Open, counts.Staffed), nil
+	waitingSince, err := q.OldestWaitingJoin(ctx, row.ID)
+	if err != nil {
+		return pace{}, fmt.Errorf("get oldest waiting join: %w", err)
+	}
+	return paceOf(events, s.now(), row.DefaultServiceMin, counts.Open, counts.Staffed, waitingSince), nil
 }
 
 func (s *Service) queueBySlug(ctx context.Context, q repo.Querier, slug string) (repo.Queue, error) {

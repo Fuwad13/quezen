@@ -71,8 +71,8 @@ func TestDashboard(t *testing.T) {
 	if num(d.Tickets[1].Position) != 1 || num(d.Tickets[2].Position) != 2 || num(d.Tickets[2].PeopleAhead) != 1 {
 		t.Fatalf("waiting positions = %+v, %+v", d.Tickets[1], d.Tickets[2])
 	}
-	if d.EWT.Status != ewtEstimate || num(d.EWT.Minutes) != 10 {
-		t.Fatalf("ewt = %+v, want estimate 10", d.EWT)
+	if d.EWT.Status != ewtEstimate || num(d.EWT.Minutes) != 15 {
+		t.Fatalf("ewt = %+v, want estimate 15", d.EWT)
 	}
 	if d.ServiceInterval != (serviceIntervalView{Seconds: 300, Basis: basisDefault}) {
 		t.Fatalf("service interval = %+v", d.ServiceInterval)

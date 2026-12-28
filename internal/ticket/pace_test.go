@@ -29,6 +29,12 @@ func (e *memberEnv) pastCall(base time.Time, counterID int64, minutesAgo, joined
 		e.q.ID, counterID, minutesAgo, joinedMinutesAgo, hashToken(uuid.NewString()), base)
 }
 
+func (e *memberEnv) stopClock() time.Time {
+	now := time.Now().UTC().Truncate(time.Second)
+	e.svc.now = func() time.Time { return now }
+	return now
+}
+
 func (e *memberEnv) checkWait(ahead int, want int32) {
 	e.t.Helper()
 	tokens := e.waiting(ahead + 1)
@@ -39,32 +45,32 @@ func (e *memberEnv) checkWait(ahead int, want int32) {
 }
 
 func TestWaitAfterQuietSpell(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second)
 	e := newMemberEnv(t)
+	base := e.stopClock()
 	at := e.counterID(1)
 	for _, ago := range []float64{60, 55, 50, 45, 40} {
 		e.pastCall(base, at, ago, 90)
 	}
-	e.pastCall(base, at, 0.01, 0.02)
-	e.checkWait(8, 40)
+	e.pastCall(base, at, 0, 0.01)
+	e.checkWait(8, 45)
 }
 
 func TestWaitWithSlowService(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second)
 	e := newMemberEnv(t)
+	base := e.stopClock()
 	at := e.counterID(1)
 	for _, ago := range []float64{76, 51, 26, 1} {
 		e.pastCall(base, at, ago, 200)
 	}
-	e.checkWait(3, 75)
+	e.checkWait(3, 99)
 	if d := e.dashboard(e.host); d.ServiceInterval != (serviceIntervalView{Seconds: 1500, Basis: basisHistory}) {
 		t.Fatalf("service interval = %+v", d.ServiceInterval)
 	}
 }
 
 func TestWaitAfterOpeningCounters(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second)
 	e := newOffCounterEnv(t, false)
+	base := e.stopClock()
 	at := e.onCounter(e.host, 1)
 	for _, ago := range []float64{31, 25, 19, 13, 7, 1} {
 		e.pastCall(base, at, ago, 200)
@@ -82,7 +88,7 @@ func TestWaitAfterOpeningCounters(t *testing.T) {
 	seconds(180)
 	e.onCounter(e.staff, 3)
 	seconds(120)
-	e.checkWait(12, 24)
+	e.checkWait(12, 25)
 }
 
 func TestWaitOnDefaultWithFourCounters(t *testing.T) {
@@ -96,8 +102,8 @@ func TestWaitOnDefaultWithFourCounters(t *testing.T) {
 }
 
 func TestWaitIgnoresCounterClosedInBetween(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second)
 	e := newOffCounterEnv(t, false)
+	base := e.stopClock()
 	e.withCounters(2)
 	first, second := e.onCounter(e.host, 1), e.onCounter(e.staff, 2)
 	for _, ago := range []float64{95, 90, 85, 80} {
@@ -114,8 +120,8 @@ func TestWaitIgnoresCounterClosedInBetween(t *testing.T) {
 }
 
 func TestPaceReadsCallsWithoutCounter(t *testing.T) {
-	base := time.Now().UTC().Truncate(time.Second)
 	e := newMemberEnv(t)
+	base := e.stopClock()
 	for _, ago := range []float64{40, 32, 24, 16} {
 		e.pastCall(base, 0, ago, 200)
 	}
@@ -169,4 +175,65 @@ func TestNoWaitWithoutOpenCounter(t *testing.T) {
 	check(ewtNext, e.view(tokens[0]).Ticket.EWT, "reopened front ticket")
 	check(ewtEstimate, e.view(tokens[3]).Ticket.EWT, "reopened ticket")
 	check(ewtEstimate, streamed(tokens[3]), "reopened ticket stream")
+}
+
+func TestWaitMovesWithoutAChange(t *testing.T) {
+	e := newMemberEnv(t)
+	base := e.stopClock()
+	at := e.counterID(1)
+	for i := range 11 {
+		e.pastCall(base, at, float64(50-5*i), 600)
+	}
+	tokens := e.waiting(6)
+	e.exec(`UPDATE ticket SET joined_at = $2::timestamptz - interval '1 hour' WHERE queue_id = $1 AND state = 'waiting'`, e.q.ID, base)
+	version := e.public(e.q.Slug).Version
+
+	for _, step := range []struct {
+		after                 time.Duration
+		second, last, joining int32
+	}{
+		{0, 10, 30, 35},
+		{3 * time.Minute, 7, 27, 32},
+		{5 * time.Minute, 5, 25, 30},
+		{time.Hour, 10, 50, 60},
+	} {
+		e.svc.now = func() time.Time { return base.Add(step.after) }
+		snap, err := e.svc.joinerSnapshot(context.Background(), e.q.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		streamed, _ := snap.view(e.ticketID(tokens[5]))
+		pub, dash := e.public(e.q.Slug), e.dashboard(e.host)
+		for _, c := range []struct {
+			name string
+			got  ewt
+			want int32
+		}{
+			{"second ticket", e.view(tokens[1]).Ticket.EWT, step.second},
+			{"last ticket", e.view(tokens[5]).Ticket.EWT, step.last},
+			{"last ticket stream", streamed.Ticket.EWT, step.last},
+			{"public", pub.EWT, step.joining},
+			{"dashboard", dash.EWT, step.joining},
+		} {
+			if c.got.Status != ewtEstimate || num(c.got.Minutes) != c.want {
+				t.Errorf("%s after %v: ewt %s %d, want estimate %d", c.name, step.after, c.got.Status, num(c.got.Minutes), c.want)
+			}
+		}
+		if front := e.view(tokens[0]).Ticket.EWT; front.Status != ewtNext {
+			t.Errorf("front ticket after %v: %+v", step.after, front)
+		}
+		if pub.Version != version || dash.ServiceInterval != (serviceIntervalView{Seconds: 300, Basis: basisHistory}) {
+			t.Errorf("after %v: version %d, want %d; service interval %+v", step.after, pub.Version, version, dash.ServiceInterval)
+		}
+	}
+}
+
+func TestIdleTimeIsNotLate(t *testing.T) {
+	e := newMemberEnv(t)
+	base := e.stopClock()
+	at := e.counterID(1)
+	for i := range 11 {
+		e.pastCall(base, at, float64(90-5*i), 600)
+	}
+	e.checkWait(2, 10)
 }

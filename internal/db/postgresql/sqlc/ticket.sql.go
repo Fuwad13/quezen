@@ -627,6 +627,23 @@ func (q *Queries) MaxWaitingOrderKey(ctx context.Context, queueID int64) (int64,
 	return column_1, err
 }
 
+const oldestWaitingJoin = `-- name: OldestWaitingJoin :one
+SELECT
+    COALESCE(min(joined_at), 'epoch'::timestamptz)::timestamptz
+FROM
+    ticket
+WHERE
+    queue_id = $1
+    AND state = 'waiting'
+`
+
+func (q *Queries) OldestWaitingJoin(ctx context.Context, queueID int64) (time.Time, error) {
+	row := q.db.QueryRow(ctx, oldestWaitingJoin, queueID)
+	var column_1 time.Time
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const setTicketNotifications = `-- name: SetTicketNotifications :one
 UPDATE ticket
 SET
