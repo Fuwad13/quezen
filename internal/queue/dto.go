@@ -72,6 +72,7 @@ type createQueueRequest struct {
 	CounterCount       *int32             `json:"counter_count,omitempty" validate:"omitempty,min=1" minimum:"1" maximum:"5" default:"1"`
 	PublicNames        *string            `json:"public_names,omitempty" validate:"omitempty,oneof=none first_name" enums:"none,first_name" default:"none"`
 	TVView             *string            `json:"tv_view,omitempty" validate:"omitempty,oneof=counters list" enums:"counters,list" default:"counters"`
+	WaitDisplay        *string            `json:"wait_display,omitempty" validate:"omitempty,oneof=range single" enums:"range,single" default:"range"`
 	PhoneCountry       *string            `json:"phone_country,omitempty" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueCreate
 
@@ -87,6 +88,7 @@ type updateQueueRequest struct {
 	CounterCount       Field[int32]      `json:"counter_count,omitempty" swaggertype:"integer" minimum:"1" maximum:"5"`
 	PublicNames        Field[string]     `json:"public_names,omitempty" swaggertype:"string" enums:"none,first_name"`
 	TVView             Field[string]     `json:"tv_view,omitempty" swaggertype:"string" enums:"counters,list"`
+	WaitDisplay        Field[string]     `json:"wait_display,omitempty" swaggertype:"string" enums:"range,single"`
 	PhoneCountry       Field[string]     `json:"phone_country,omitempty" swaggertype:"string" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueUpdate
 
@@ -115,6 +117,7 @@ type View struct {
 	CounterCount       int32             `json:"counter_count" minimum:"1" maximum:"5"`
 	PublicNames        string            `json:"public_names" enums:"none,first_name"`
 	TVView             string            `json:"tv_view" enums:"counters,list"`
+	WaitDisplay        string            `json:"wait_display" enums:"range,single"`
 	PhoneCountry       *string           `json:"phone_country" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
 	NextNumber         int32             `json:"next_number" minimum:"1"`

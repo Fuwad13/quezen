@@ -118,7 +118,7 @@ func (q *Queries) EndTicket(ctx context.Context, arg EndTicketParams) (Ticket, e
 
 const getQueue = `-- name: GetQueue :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 FROM
     queue
 WHERE
@@ -150,13 +150,14 @@ func (q *Queries) GetQueue(ctx context.Context, id int64) (Queue, error) {
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
 
 const getQueueBySlug = `-- name: GetQueueBySlug :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 FROM
     queue
 WHERE
@@ -188,6 +189,7 @@ func (q *Queries) GetQueueBySlug(ctx context.Context, slug string) (Queue, error
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -488,7 +490,7 @@ func (q *Queries) ListRailNumbers(ctx context.Context, arg ListRailNumbersParams
 
 const lockQueueByTokenHash = `-- name: LockQueueByTokenHash :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view, q.wait_display
 FROM
     queue q
     JOIN ticket t ON t.queue_id = q.id
@@ -523,13 +525,14 @@ func (q *Queries) LockQueueByTokenHash(ctx context.Context, tokenHash []byte) (Q
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
 
 const lockQueueForJoin = `-- name: LockQueueForJoin :one
 SELECT
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 FROM
     queue
 WHERE
@@ -562,6 +565,7 @@ func (q *Queries) LockQueueForJoin(ctx context.Context, id int64) (Queue, error)
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -703,7 +707,7 @@ WHERE
     id = $1
     AND deleted_at IS NULL
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 func (q *Queries) TakeTicketNumber(ctx context.Context, id int64) (Queue, error) {
@@ -731,6 +735,7 @@ func (q *Queries) TakeTicketNumber(ctx context.Context, id int64) (Queue, error)
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }

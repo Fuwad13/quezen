@@ -81,6 +81,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			Channels:        chans,
 			PhoneVisibility: phoneFull,
 			TVView:          row.TvView,
+			WaitDisplay:     row.WaitDisplay,
 		}
 		if row.Description.Valid {
 			view.Description = &row.Description.String

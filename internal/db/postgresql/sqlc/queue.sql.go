@@ -46,7 +46,7 @@ WHERE
     id = $1
     AND deleted_at IS NULL
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 func (q *Queries) BumpQueueVersion(ctx context.Context, id int64) (Queue, error) {
@@ -74,6 +74,7 @@ func (q *Queries) BumpQueueVersion(ctx context.Context, id int64) (Queue, error)
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -163,7 +164,8 @@ INSERT INTO
         version,
         created_by,
         phone_country,
-        tv_view
+        tv_view,
+        wait_display
     )
 VALUES
     (
@@ -180,10 +182,11 @@ VALUES
         1,
         $11,
         $12,
-        $13
+        $13,
+        $14
     )
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 type CreateQueueParams struct {
@@ -200,6 +203,7 @@ type CreateQueueParams struct {
 	CreatedBy          *uuid.UUID  `json:"created_by"`
 	PhoneCountry       pgtype.Text `json:"phone_country"`
 	TvView             string      `json:"tv_view"`
+	WaitDisplay        string      `json:"wait_display"`
 }
 
 func (q *Queries) CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue, error) {
@@ -217,6 +221,7 @@ func (q *Queries) CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue
 		arg.CreatedBy,
 		arg.PhoneCountry,
 		arg.TvView,
+		arg.WaitDisplay,
 	)
 	var i Queue
 	err := row.Scan(
@@ -241,6 +246,7 @@ func (q *Queries) CreateQueue(ctx context.Context, arg CreateQueueParams) (Queue
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -301,7 +307,7 @@ func (q *Queries) GetMemberRole(ctx context.Context, arg GetMemberRoleParams) (a
 
 const getQueueWithPermission = `-- name: GetQueueWithPermission :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view, q.wait_display
 FROM
     queue q
     JOIN queue_member m ON m.queue_id = q.id
@@ -344,6 +350,7 @@ func (q *Queries) GetQueueWithPermission(ctx context.Context, arg GetQueueWithPe
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -514,7 +521,7 @@ func (q *Queries) LockIdempotencyKey(ctx context.Context, lockKey string) error 
 
 const lockQueueWithPermission = `-- name: LockQueueWithPermission :one
 SELECT
-    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view
+    q.id, q.slug, q.name, q.description, q.state, q.cap, q.near_front_threshold, q.default_service_min, q.time_zone, q.number_epoch, q.next_number, q.version, q.created_by, q.created_at, q.updated_at, q.deleted_at, q.number_prefix, q.number_digits, q.public_names, q.phone_country, q.tv_view, q.wait_display
 FROM
     queue q
     JOIN queue_member m ON m.queue_id = q.id
@@ -559,6 +566,7 @@ func (q *Queries) LockQueueWithPermission(ctx context.Context, arg LockQueueWith
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -590,7 +598,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 func (q *Queries) ResetQueueNumbering(ctx context.Context, id int64) (Queue, error) {
@@ -618,6 +626,7 @@ func (q *Queries) ResetQueueNumbering(ctx context.Context, id int64) (Queue, err
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -641,7 +650,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 type SetQueueStateParams struct {
@@ -674,6 +683,7 @@ func (q *Queries) SetQueueState(ctx context.Context, arg SetQueueStateParams) (Q
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -688,7 +698,7 @@ SET
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 func (q *Queries) SoftDeleteQueue(ctx context.Context, id int64) (Queue, error) {
@@ -716,6 +726,7 @@ func (q *Queries) SoftDeleteQueue(ctx context.Context, id int64) (Queue, error) 
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }
@@ -734,12 +745,13 @@ SET
     public_names = $10,
     phone_country = $11,
     tv_view = $12,
+    wait_display = $13,
     version = version + 1,
     updated_at = now()
 WHERE
     id = $1
 RETURNING
-    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view
+    id, slug, name, description, state, cap, near_front_threshold, default_service_min, time_zone, number_epoch, next_number, version, created_by, created_at, updated_at, deleted_at, number_prefix, number_digits, public_names, phone_country, tv_view, wait_display
 `
 
 type UpdateQueueSettingsParams struct {
@@ -755,6 +767,7 @@ type UpdateQueueSettingsParams struct {
 	PublicNames        string      `json:"public_names"`
 	PhoneCountry       pgtype.Text `json:"phone_country"`
 	TvView             string      `json:"tv_view"`
+	WaitDisplay        string      `json:"wait_display"`
 }
 
 func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettingsParams) (Queue, error) {
@@ -771,6 +784,7 @@ func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettin
 		arg.PublicNames,
 		arg.PhoneCountry,
 		arg.TvView,
+		arg.WaitDisplay,
 	)
 	var i Queue
 	err := row.Scan(
@@ -795,6 +809,7 @@ func (q *Queries) UpdateQueueSettings(ctx context.Context, arg UpdateQueueSettin
 		&i.PublicNames,
 		&i.PhoneCountry,
 		&i.TvView,
+		&i.WaitDisplay,
 	)
 	return i, err
 }

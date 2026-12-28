@@ -12,11 +12,12 @@ import (
 )
 
 const (
-	beforeCounters = 20261221105234
-	beforeHistory  = 20261221111858
-	beforePhone    = 20261223064553
-	beforeTokenKey = 20261223135247
-	beforeTVView   = 20261224082051
+	beforeCounters    = 20261221105234
+	beforeHistory     = 20261221111858
+	beforePhone       = 20261223064553
+	beforeTokenKey    = 20261223135247
+	beforeTVView      = 20261224082051
+	beforeWaitDisplay = 20261227120204
 )
 
 func TestMain(m *testing.M) {
@@ -306,5 +307,46 @@ func TestTVViewMigration(t *testing.T) {
 	var queues int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM queue WHERE tv_view = 'counters'`).Scan(&queues); err != nil || queues != 2 {
 		t.Fatalf("queues on counters = %d, %v", queues, err)
+	}
+}
+
+func TestWaitDisplayMigration(t *testing.T) {
+	ctx := context.Background()
+	pool := pgtest.New(t)
+	db := stdlib.OpenDBFromPool(pool)
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	columns := func() int {
+		t.Helper()
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'queue' AND column_name = 'wait_display'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := columns(); n != 1 {
+		t.Fatalf("wait_display columns after up = %d", n)
+	}
+	if _, err := provider.DownTo(ctx, beforeWaitDisplay); err != nil {
+		t.Fatal(err)
+	}
+	if n := columns(); n != 0 {
+		t.Fatalf("wait_display columns after down = %d", n)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO queue (slug, name) VALUES ('waitdisplay1', 'Old')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO queue (slug, name) VALUES ('waitdisplay2', 'New')`); err != nil {
+		t.Fatal(err)
+	}
+	var queues int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM queue WHERE wait_display = 'range'`).Scan(&queues); err != nil || queues != 2 {
+		t.Fatalf("queues on range = %d, %v", queues, err)
 	}
 }

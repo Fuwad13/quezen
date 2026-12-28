@@ -49,6 +49,7 @@ func newFixture(t *testing.T) fixture {
 		NumberDigits:       1,
 		PublicNames:        "none",
 		TvView:             "counters",
+		WaitDisplay:        "range",
 		CreatedBy:          &user,
 	})
 	if err != nil {
