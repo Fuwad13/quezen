@@ -43,7 +43,7 @@ type joinerSnapshot struct {
 	row      repo.Queue
 	deleted  bool
 	at       time.Time
-	interval time.Duration
+	pace     pace
 	channels channels
 	rail     railNumbers
 	tickets  map[int64]repo.Ticket
@@ -146,7 +146,7 @@ func (s *Service) joinerSnapshot(ctx context.Context, queueID int64) (joinerSnap
 			}
 		}
 		if waiting > 0 {
-			if snap.interval, _, err = s.interval(ctx, q, row); err != nil {
+			if snap.pace, err = s.pace(ctx, q, row); err != nil {
 				return err
 			}
 		}
@@ -160,7 +160,7 @@ func (snap joinerSnapshot) view(ticketID int64) (joinerTicket, bool) {
 	if !ok {
 		return joinerTicket{}, false
 	}
-	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.interval), snap.channels, snap.rail, snap.at), true
+	return joinerViewOf(snap.row, infoOf(snap.row, t, snap.ahead[ticketID], snap.pace), snap.channels, snap.rail, snap.at), true
 }
 
 func (h *StreamHandler) session(r *http.Request) live.Session {

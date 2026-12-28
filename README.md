@@ -42,7 +42,7 @@ This repository is the backend: an open source REST API written in Go. The web a
 ## Features
 
 - **Join without an account.** Guests join with a name. People who sign in with Google see their tickets on any device.
-- **Live updates.** Places and expected waits update over server-sent events. The wait is based on how fast the queue has moved in the last hour.
+- **Live updates.** Places and expected waits update over server-sent events. The wait is based on how long recent people took and how many counters are open.
 - **Running the line.** Call the next ticket or a chosen one, serve, skip, move back, remove, add walk-ins, and undo an action within 10 seconds.
 - **Counters.** Several people can serve one queue, each at their own counter.
 - **Teams.** Add managers and staff, with different permissions. They accept the invitation in the app.

@@ -156,6 +156,7 @@ func TestDashboardServiceInterval(t *testing.T) {
 		UPDATE queue_event e SET at = $2::timestamptz - (s.rn * interval '10 minutes')
 		FROM (SELECT id, row_number() OVER (ORDER BY version DESC) AS rn FROM queue_event WHERE queue_id = $1 AND type = 'ticket_called') s
 		WHERE e.id = s.id`, e.q.ID, now)
+	e.exec(`UPDATE ticket SET joined_at = $2::timestamptz - interval '1 day' WHERE queue_id = $1`, e.q.ID, now)
 	d = e.dashboard(e.staff)
 	if d.ServiceInterval != (serviceIntervalView{Seconds: 600, Basis: basisHistory}) {
 		t.Fatalf("with 3 gaps: service interval = %+v", d.ServiceInterval)

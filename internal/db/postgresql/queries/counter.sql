@@ -36,14 +36,28 @@ SELECT
     (
         count(*) FILTER (
             WHERE
-                state = 'open'
+                c.state = 'open'
         )
-    )::integer AS open
+    )::integer AS open,
+    (
+        count(*) FILTER (
+            WHERE
+                c.state = 'open'
+                AND EXISTS (
+                    SELECT
+                        1
+                    FROM
+                        counter_member m
+                    WHERE
+                        m.counter_id = c.id
+                )
+        )
+    )::integer AS staffed
 FROM
-    counter
+    counter c
 WHERE
-    queue_id = $1
-    AND removed_at IS NULL;
+    c.queue_id = $1
+    AND c.removed_at IS NULL;
 
 -- name: GetCounter :one
 SELECT

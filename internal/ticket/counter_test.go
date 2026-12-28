@@ -642,23 +642,27 @@ func TestJoinerSeesCounters(t *testing.T) {
 	}
 }
 
-func TestDefaultIntervalSplitsAcrossOpenCounters(t *testing.T) {
+func TestDefaultIntervalSplitsAcrossStaffedCounters(t *testing.T) {
 	e := newOffCounterEnv(t, false)
-	if d := e.dashboard(e.host); d.ServiceInterval.Seconds != 300 {
-		t.Fatalf("one counter: %d", d.ServiceInterval.Seconds)
+	check := func(name string, want int32) {
+		t.Helper()
+		if d := e.dashboard(e.host); d.ServiceInterval != (serviceIntervalView{Seconds: want, Basis: basisDefault}) {
+			t.Fatalf("%s: %+v, want %d seconds", name, d.ServiceInterval, want)
+		}
 	}
+	check("one counter with nobody on it", 300)
 	e.withCounters(2)
-	if d := e.dashboard(e.host); d.ServiceInterval.Seconds != 180 {
-		t.Fatalf("two counters: %d", d.ServiceInterval.Seconds)
-	}
+	check("two counters with nobody on them", 300)
+	e.onCounter(e.host, 1)
+	check("one of two with a member", 300)
+	e.onCounter(e.staff, 2)
+	check("two with a member", 150)
+	e.onCounter(e.manager, 2)
+	check("two members on one", 150)
 	e.counterList(e.req(e.host, http.MethodPost, e.counterPath(fmt.Sprintf("/%d/close", e.counterID(2))), uuid.NewString(), nil))
-	if d := e.dashboard(e.host); d.ServiceInterval.Seconds != 300 {
-		t.Fatalf("one open counter: %d", d.ServiceInterval.Seconds)
-	}
+	check("one open counter", 300)
 	e.counterList(e.req(e.host, http.MethodPost, e.counterPath(fmt.Sprintf("/%d/close", e.counterID(1))), uuid.NewString(), nil))
-	if d := e.dashboard(e.host); d.ServiceInterval.Seconds != 300 {
-		t.Fatalf("no open counter: %d", d.ServiceInterval.Seconds)
-	}
+	check("no open counter", 300)
 }
 
 func TestCalledNotificationNamesTheCounter(t *testing.T) {
