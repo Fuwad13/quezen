@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/Fuwad13/quezen/internal/access"
 	"github.com/google/uuid"
 )
 
@@ -260,4 +262,55 @@ func TestRangeIsNullWithoutEstimate(t *testing.T) {
 			t.Errorf("ewt = %s, want %s", body.Ticket.EWT, c.want)
 		}
 	}
+}
+
+func TestDashboardTicketWaitMatchesTicketPage(t *testing.T) {
+	e := newMemberEnv(t)
+	base := e.stopClock()
+	at := e.counterID(1)
+	for i := range 11 {
+		e.pastCall(base, at, float64(50-5*i), 600)
+	}
+	tokens := e.waiting(5)
+	e.called(e.callNext(e.host))
+	e.done(e.act(e.host, "start-serving", e.ticketID(tokens[0]), nil))
+	e.called(e.callNext(e.host))
+	e.exec(`UPDATE ticket SET joined_at = $2::timestamptz - interval '1 hour' WHERE queue_id = $1 AND state = 'waiting'`, e.q.ID, base)
+
+	check := func(name string, want ...string) {
+		t.Helper()
+		dash := e.dashboard(e.host)
+		streamed, err := e.svc.streamDashboardBase(context.Background(), e.q.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(dash.Tickets) != len(want) || len(streamed.full) != len(want) || len(streamed.masked) != len(want) {
+			t.Fatalf("%s: %d tickets, %d streamed, want %d", name, len(dash.Tickets), len(streamed.full), len(want))
+		}
+		for i, tk := range dash.Tickets {
+			page := e.view(tokens[i]).Ticket.EWT
+			if tk.ID != e.ticketID(tokens[i]) || tk.EWT.Status != want[i] {
+				t.Errorf("%s: ticket %d ewt %s, want %s", name, i, tk.EWT.Status, want[i])
+			}
+			for where, got := range map[string]ewt{"dashboard": tk.EWT, "full stream": streamed.full[i].EWT, "masked stream": streamed.masked[i].EWT} {
+				if !reflect.DeepEqual(got, page) {
+					t.Errorf("%s: ticket %d %s ewt %s %d, ticket page %s %d", name, i, where, got.Status, num(got.Minutes), page.Status, num(page.Minutes))
+				}
+			}
+		}
+	}
+
+	check("just after a call", ewtNone, ewtNone, ewtNext, ewtEstimate, ewtEstimate)
+	e.svc.now = func() time.Time { return base.Add(time.Hour) }
+	check("an hour later", ewtNone, ewtNone, ewtNext, ewtEstimate, ewtEstimate)
+	if second, third := num(e.dashboard(e.host).Tickets[3].EWT.Minutes), num(e.dashboard(e.host).Tickets[4].EWT.Minutes); second <= 5 || third != 2*second {
+		t.Errorf("late waits = %d and %d, want more than 5 and twice that", second, third)
+	}
+	e.setState(e.q.ID, access.QueuePaused)
+	check("paused", ewtNone, ewtNone, ewtPaused, ewtPaused, ewtPaused)
+	e.setState(e.q.ID, access.QueueClosed)
+	check("queue closed", ewtNone, ewtNone, ewtNext, ewtEstimate, ewtEstimate)
+	e.setState(e.q.ID, access.QueueOpen)
+	e.exec(`UPDATE counter SET state = 'closed' WHERE queue_id = $1`, e.q.ID)
+	check("no open counter", ewtNone, ewtNone, ewtNone, ewtNone, ewtNone)
 }

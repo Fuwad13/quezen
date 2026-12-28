@@ -301,9 +301,13 @@ func infoOf(row repo.Queue, t repo.Ticket, ahead int32, p pace) joinerTicketInfo
 	case stateWaiting:
 		position := ahead + 1
 		info.PeopleAhead, info.Position = &ahead, &position
-		info.EWT = estimate(row.State == access.QueuePaused, position, ahead, p)
+		info.EWT = ticketWait(row, ahead, p)
 	}
 	return info
+}
+
+func ticketWait(row repo.Queue, ahead int32, p pace) ewt {
+	return estimate(row.State == access.QueuePaused, ahead+1, ahead, p)
 }
 
 func (s *Service) pace(ctx context.Context, q repo.Querier, row repo.Queue) (pace, error) {

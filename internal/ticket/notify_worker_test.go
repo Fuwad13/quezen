@@ -665,7 +665,7 @@ func TestMemberTicketShowsDeliveryStatus(t *testing.T) {
 			out[mt.ID] = append(out[mt.ID], mt)
 		}
 		for _, mt := range e.dashboard(e.staff).Tickets {
-			out[mt.ID] = append(out[mt.ID], mt)
+			out[mt.ID] = append(out[mt.ID], mt.memberTicket)
 		}
 		return out
 	}
