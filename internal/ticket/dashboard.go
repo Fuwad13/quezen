@@ -33,6 +33,11 @@ type serviceIntervalView struct {
 	Basis   string `json:"basis" enums:"history,default"`
 } //@name ServiceInterval
 
+type dashboardTicket struct {
+	memberTicket
+	EWT ewt `json:"ewt"`
+} //@name DashboardTicket
+
 type dashboard struct {
 	Version         int64               `json:"version" minimum:"1"`
 	ServerTime      time.Time           `json:"server_time" format:"date-time"`
@@ -40,7 +45,7 @@ type dashboard struct {
 	Counts          dashboardCounts     `json:"counts"`
 	EWT             ewt                 `json:"ewt"`
 	ServiceInterval serviceIntervalView `json:"service_interval"`
-	Tickets         []memberTicket      `json:"tickets"`
+	Tickets         []dashboardTicket   `json:"tickets"`
 	Counters        []counter.Counter   `json:"counters"`
 	MyCounterID     *int64              `json:"my_counter_id" minimum:"1" extensions:"x-nullable"`
 	Channels        channels            `json:"channels"`
@@ -51,7 +56,7 @@ type dashboard struct {
 // @Description	Everything the member dashboard shows, read in one consistent snapshot: the queue (as GET /queues/{queueId} returns it), counts, the estimated wait for someone joining now, the service interval behind the estimate, every active ticket and the queue's channels. Needs `queue.view` (every member), so this route never answers 403. A queue that does not exist, is deleted, or that the caller is not a member of answers 404 `not_found`.
 // @Description	`version` is the queue version the snapshot was read at. `counts.served_today` counts tickets served since midnight in the queue's `time_zone`. `ewt` follows the public page: `none` when the queue is closed or when people are waiting and no counter is open, `paused` when paused, `next` with nobody waiting, else an estimate: the people waiting x the service interval, plus the time left until the next call is due. When people have waited longer without a call than one person usually takes, that time counts as slower service and the estimate grows, unless there was no call in the last 4 hours. `min_minutes` and `max_minutes` are the range the wait is likely to fall in, about two times in three, wider when recent service times varied more and in longer lines. They are set with `minutes` and null otherwise. The wait moves with time while `version` stays the same, down until the next call is due and up once that call is late, so fetch this route again about every 30 seconds while the page is visible and use the answer even when its `version` is the one already shown.
 // @Description	`service_interval.seconds` is the usual time between two calls, and does not grow when a call is late: the time one counter takes per person, divided by the number of open counters with a member on them (at least 1). With `basis` `history`, the time per person is the mean of the last 10 usable gaps between calls at the same counter, however old they are, without paused time. A gap is not usable when the line ran empty or the counter closed during it, or when it is longer than 4 hours. With fewer than 3 usable gaps in the last 100 calls, `basis` is `default` and the time per person is `default_service_min`.
-// @Description	`tickets` lists every active ticket: serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. Each ticket has the `counter_id` it was called to, null while waiting. `counters` lists the queue's counters as GET /queues/{queueId}/counters does, and `my_counter_id` is the caller's counter, or null when on none. `undo` is the caller's own latest action that can still be undone, or null; another member's actions never appear there. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
+// @Description	`tickets` lists every active ticket: serving first, then called, each oldest call first, then waiting in line order, shaped as in the ticket list, with `phone.full` for every member. Each also has its own `ewt`, the same one the person sees on their ticket page: by place in line while waiting, and `none` once called. The ticket list and the answers to ticket commands leave `ewt` out. Each ticket has the `counter_id` it was called to, null while waiting. `counters` lists the queue's counters as GET /queues/{queueId}/counters does, and `my_counter_id` is the caller's counter, or null when on none. `undo` is the caller's own latest action that can still be undone, or null; another member's actions never appear there. `channels.web_push` is true when Web Push is configured on the server and on for the queue.
 // @Description	Authenticates with the `__Host-qa_at` cookie or a Bearer access token.
 // @Tags			tickets
 // @Produce		json,application/problem+json
@@ -82,8 +87,8 @@ type dashboardBase struct {
 	row     repo.Queue
 	deleted bool
 	view    dashboard
-	masked  []memberTicket
-	full    []memberTicket
+	masked  []dashboardTicket
+	full    []dashboardTicket
 	undos   map[uuid.UUID]*undoInfo
 }
 
@@ -159,7 +164,7 @@ func (s *Service) dashboardBase(ctx context.Context, q repo.Querier, row repo.Qu
 			Counters:        counters,
 			Channels:        chans,
 		},
-		masked: make([]memberTicket, 0, len(rows)),
+		masked: make([]dashboardTicket, 0, len(rows)),
 	}
 	if base.undos, err = latestUndos(ctx, q, row.ID, now); err != nil {
 		return dashboardBase{}, err
@@ -170,17 +175,19 @@ func (s *Service) dashboardBase(ctx context.Context, q repo.Querier, row repo.Qu
 	if row.State != access.QueueClosed {
 		base.view.EWT = estimate(row.State == access.QueuePaused, counts.Waiting, counts.Waiting, p)
 	}
-	base.full = make([]memberTicket, 0, len(rows))
+	base.full = make([]dashboardTicket, 0, len(rows))
 	var position int32
 	for _, t := range rows {
-		var p *int32
+		var place *int32
+		wait := ewt{Status: ewtNone}
 		if t.State == stateWaiting {
+			wait = ticketWait(row, position, p)
 			position++
 			n := position
-			p = &n
+			place = &n
 		}
-		base.masked = append(base.masked, newMemberTicket(t, p, false))
-		base.full = append(base.full, newMemberTicket(t, p, true))
+		base.masked = append(base.masked, dashboardTicket{newMemberTicket(t, place, false), wait})
+		base.full = append(base.full, dashboardTicket{newMemberTicket(t, place, true), wait})
 	}
 	return base, nil
 }
