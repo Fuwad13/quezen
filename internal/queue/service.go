@@ -41,6 +41,8 @@ const (
 	PublicNamesFirst     = "first_name"
 	TVViewCounters       = "counters"
 	TVViewList           = "list"
+	WaitDisplayRange     = "range"
+	WaitDisplaySingle    = "single"
 )
 
 type Service struct {
@@ -412,6 +414,7 @@ func NewView(ctx context.Context, q repo.Querier, appURL string, row repo.Queue,
 		CounterCount:       counters.Active,
 		PublicNames:        row.PublicNames,
 		TVView:             row.TvView,
+		WaitDisplay:        row.WaitDisplay,
 		NumberingEpoch:     row.NumberEpoch,
 		NextNumber:         row.NextNumber,
 		Version:            row.Version,
@@ -445,6 +448,7 @@ func normalizeCreate(req createQueueRequest) (createInput, error) {
 		NumberDigits:       ticketfmt.MinDigits,
 		PublicNames:        PublicNamesNone,
 		TvView:             TVViewCounters,
+		WaitDisplay:        WaitDisplayRange,
 	}
 	counters := int32(1)
 	if req.CounterCount != nil {
@@ -455,6 +459,9 @@ func normalizeCreate(req createQueueRequest) (createInput, error) {
 	}
 	if req.TVView != nil {
 		in.TvView = *req.TVView
+	}
+	if req.WaitDisplay != nil {
+		in.WaitDisplay = *req.WaitDisplay
 	}
 	var fields []httpx.FieldError
 	name, ok := cleanName(req.Name)
@@ -542,6 +549,7 @@ func checkPatch(req updateQueueRequest) error {
 	notNull("/counter_count", req.CounterCount.Set, req.CounterCount.Null)
 	notNull("/public_names", req.PublicNames.Set, req.PublicNames.Null)
 	notNull("/tv_view", req.TVView.Set, req.TVView.Null)
+	notNull("/wait_display", req.WaitDisplay.Set, req.WaitDisplay.Null)
 	if req.Description.Set {
 		set++
 	}
@@ -582,6 +590,9 @@ func checkPatch(req updateQueueRequest) error {
 	}
 	if req.TVView.Set && !req.TVView.Null && req.TVView.Value != TVViewCounters && req.TVView.Value != TVViewList {
 		fields = append(fields, httpx.FieldError{Pointer: "/tv_view", Code: "not_allowed", Message: "must be counters or list"})
+	}
+	if req.WaitDisplay.Set && !req.WaitDisplay.Null && req.WaitDisplay.Value != WaitDisplayRange && req.WaitDisplay.Value != WaitDisplaySingle {
+		fields = append(fields, httpx.FieldError{Pointer: "/wait_display", Code: "not_allowed", Message: "must be range or single"})
 	}
 	if req.TimeZone.Set && !req.TimeZone.Null && !validTimeZone(req.TimeZone.Value) {
 		fields = append(fields, timeZoneError())
@@ -642,7 +653,7 @@ func alphanumeric(s string) bool {
 }
 
 func changesSettings(req updateQueueRequest) bool {
-	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set || req.CounterCount.Set || req.PublicNames.Set || req.TVView.Set || req.PhoneCountry.Set
+	return req.Name.Set || req.Description.Set || req.Cap.Set || req.NearFrontThreshold.Set || req.DefaultServiceMin.Set || req.TimeZone.Set || req.NumberFormat.set || req.CounterCount.Set || req.PublicNames.Set || req.TVView.Set || req.WaitDisplay.Set || req.PhoneCountry.Set
 }
 
 func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSettingsParams, []string) {
@@ -658,6 +669,7 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 		NumberDigits:       row.NumberDigits,
 		PublicNames:        row.PublicNames,
 		TvView:             row.TvView,
+		WaitDisplay:        row.WaitDisplay,
 		PhoneCountry:       row.PhoneCountry,
 	}
 	changed := []string{}
@@ -702,6 +714,10 @@ func applyPatch(row repo.Queue, req updateQueueRequest) (repo.UpdateQueueSetting
 	if req.TVView.Set {
 		p.TvView = req.TVView.Value
 		changed = append(changed, "tv_view")
+	}
+	if req.WaitDisplay.Set {
+		p.WaitDisplay = req.WaitDisplay.Value
+		changed = append(changed, "wait_display")
 	}
 	if req.PhoneCountry.Set {
 		p.PhoneCountry = pgtype.Text{}
