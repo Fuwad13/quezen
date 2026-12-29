@@ -64,6 +64,8 @@ flowchart LR
 
 Each change to a queue locks the queue, saves the change and records an event in one transaction. When it commits, PostgreSQL notifies the API, which sends the new state to everyone watching that queue.
 
+For how the live API is measured and what its alerts watch, read [Monitoring a small Go API with Prometheus metrics and Grafana Cloud](https://www.fuwad.com/blog/go-api-prometheus-grafana).
+
 ## Quick start
 
 You need [Go](https://go.dev/dl/) 1.27.3 or later, Docker, `make`, `openssl` and [goose](https://github.com/pressly/goose), which runs the migrations:
