@@ -14,8 +14,8 @@
 </p>
 
 <p align="center">
-  <a href="https://quezen-app.vercel.app">Live app</a> ·
-  <a href="https://quezen-app.vercel.app/api/v1/docs/index.html">API docs</a> ·
+  <a href="https://quezen.fuwad.com">Live app</a> ·
+  <a href="https://quezen.fuwad.com/api/v1/docs/index.html">API docs</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
 </p>
@@ -147,7 +147,7 @@ The answer, shortened, when one person is already waiting:
 curl -N "localhost:8080/api/v1/tickets/1wDMu3dgJOZZTGp9KKFx8x/stream"
 ```
 
-Every route, with its permissions and error codes, is in the [API docs](https://quezen-app.vercel.app/api/v1/docs/index.html). The same spec is in [docs/swagger.json](docs/swagger.json).
+Every route, with its permissions and error codes, is in the [API docs](https://quezen.fuwad.com/api/v1/docs/index.html). The same spec is in [docs/swagger.json](docs/swagger.json).
 
 ## Configuration
 
