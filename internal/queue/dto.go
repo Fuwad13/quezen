@@ -73,6 +73,7 @@ type createQueueRequest struct {
 	PublicNames        *string            `json:"public_names,omitempty" validate:"omitempty,oneof=none first_name" enums:"none,first_name" default:"none"`
 	TVView             *string            `json:"tv_view,omitempty" validate:"omitempty,oneof=counters list" enums:"counters,list" default:"counters"`
 	WaitDisplay        *string            `json:"wait_display,omitempty" validate:"omitempty,oneof=range single" enums:"range,single" default:"range"`
+	JoinAccess         *string            `json:"join_access,omitempty" validate:"omitempty,oneof=anyone signed_in" enums:"anyone,signed_in" default:"anyone"`
 	PhoneCountry       *string            `json:"phone_country,omitempty" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueCreate
 
@@ -89,6 +90,7 @@ type updateQueueRequest struct {
 	PublicNames        Field[string]     `json:"public_names,omitempty" swaggertype:"string" enums:"none,first_name"`
 	TVView             Field[string]     `json:"tv_view,omitempty" swaggertype:"string" enums:"counters,list"`
 	WaitDisplay        Field[string]     `json:"wait_display,omitempty" swaggertype:"string" enums:"range,single"`
+	JoinAccess         Field[string]     `json:"join_access,omitempty" swaggertype:"string" enums:"anyone,signed_in"`
 	PhoneCountry       Field[string]     `json:"phone_country,omitempty" swaggertype:"string" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 } //@name QueueUpdate
 
@@ -118,6 +120,7 @@ type View struct {
 	PublicNames        string            `json:"public_names" enums:"none,first_name"`
 	TVView             string            `json:"tv_view" enums:"counters,list"`
 	WaitDisplay        string            `json:"wait_display" enums:"range,single"`
+	JoinAccess         string            `json:"join_access" enums:"anyone,signed_in"`
 	PhoneCountry       *string           `json:"phone_country" minLength:"2" maxLength:"2" extensions:"x-nullable" example:"BD"`
 	NumberingEpoch     int32             `json:"numbering_epoch" minimum:"1"`
 	NextNumber         int32             `json:"next_number" minimum:"1"`

@@ -39,7 +39,8 @@ INSERT INTO
         created_by,
         phone_country,
         tv_view,
-        wait_display
+        wait_display,
+        join_access
     )
 VALUES
     (
@@ -57,7 +58,8 @@ VALUES
         $11,
         $12,
         $13,
-        $14
+        $14,
+        $15
     )
 RETURNING
     *;
@@ -165,6 +167,7 @@ SET
     phone_country = $11,
     tv_view = $12,
     wait_display = $13,
+    join_access = $14,
     version = version + 1,
     updated_at = now()
 WHERE
