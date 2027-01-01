@@ -793,7 +793,7 @@ const docTemplate = `{
         },
         "/auth/google/callback": {
             "get": {
-                "description": "Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the ` + "`" + `__Host-qa_at` + "`" + ` access cookie and the ` + "`" + `__Secure-qa_rt` + "`" + ` refresh cookie and redirects to ` + "`" + `{APP_URL}{return_to}` + "`" + `. When sign-in started on another allowed origin, it sets no cookies and instead redirects to ` + "`" + `{origin}/api/v1/auth/handoff?code={code}` + "`" + `. New accounts are limited per IP address: a sign-in that would create one over the limit creates nothing and fails with ` + "`" + `rate_limited` + "`" + ` in the redirect, not with a 429. On failure it redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + `, where code is one of ` + "`" + `access_denied` + "`" + `, ` + "`" + `provider_error` + "`" + `, ` + "`" + `invalid_state` + "`" + `, ` + "`" + `invalid_request` + "`" + `, ` + "`" + `exchange_failed` + "`" + `, ` + "`" + `invalid_id_token` + "`" + `, ` + "`" + `email_not_verified` + "`" + `, ` + "`" + `account_disabled` + "`" + `, ` + "`" + `account_conflict` + "`" + `, ` + "`" + `rate_limited` + "`" + `, ` + "`" + `invalid_handoff` + "`" + ` or ` + "`" + `internal_error` + "`" + `. The sign-in page should handle all of them.",
+                "description": "Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the ` + "`" + `__Host-qa_at` + "`" + ` access cookie and the ` + "`" + `__Secure-qa_rt` + "`" + ` refresh cookie and redirects to ` + "`" + `{APP_URL}{return_to}` + "`" + `. When sign-in started on another allowed origin, it sets no cookies and instead redirects to ` + "`" + `{origin}/api/v1/auth/handoff?code={code}` + "`" + `. New accounts are limited per IP address: a sign-in that would create one over the limit creates nothing and fails with ` + "`" + `rate_limited` + "`" + ` in the redirect, not with a 429. On failure it redirects to the sign-in page with the path sign-in started with in ` + "`" + `return_to` + "`" + `, so the page can send it again; ` + "`" + `return_to` + "`" + ` is left out when that path is ` + "`" + `/` + "`" + ` or when the sign-in cookie is missing, invalid or expired. The redirect is ` + "`" + `{origin}/sign-in?error={code}\u0026return_to={path}` + "`" + `, where code is one of ` + "`" + `access_denied` + "`" + `, ` + "`" + `provider_error` + "`" + `, ` + "`" + `invalid_state` + "`" + `, ` + "`" + `invalid_request` + "`" + `, ` + "`" + `exchange_failed` + "`" + `, ` + "`" + `invalid_id_token` + "`" + `, ` + "`" + `email_not_verified` + "`" + `, ` + "`" + `account_disabled` + "`" + `, ` + "`" + `account_conflict` + "`" + `, ` + "`" + `rate_limited` + "`" + `, ` + "`" + `invalid_handoff` + "`" + ` or ` + "`" + `internal_error` + "`" + `. The sign-in page should handle all of them.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -828,7 +828,7 @@ const docTemplate = `{
                         "headers": {
                             "Location": {
                                 "type": "string",
-                                "description": "The app page to land on, /auth/handoff on the origin that started sign-in, or the sign-in page with ?error={code}"
+                                "description": "The app page to land on, /auth/handoff on the origin that started sign-in, or the sign-in page with ?error={code} and, when known, return_to"
                             },
                             "Set-Cookie": {
                                 "type": "string",
@@ -853,7 +853,7 @@ const docTemplate = `{
         },
         "/auth/google/start": {
             "get": {
-                "description": "Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a ` + "`" + `__Secure-qa_handoff` + "`" + ` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + ` instead.",
+                "description": "Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a ` + "`" + `__Secure-qa_handoff` + "`" + ` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + ` instead, with ` + "`" + `\u0026return_to={path}` + "`" + ` added when ` + "`" + `return_to` + "`" + ` is a safe path other than ` + "`" + `/` + "`" + `, so the sign-in page can send it again.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -882,7 +882,7 @@ const docTemplate = `{
                         "headers": {
                             "Location": {
                                 "type": "string",
-                                "description": "Google's authorization URL, or the app's sign-in page on error"
+                                "description": "Google's authorization URL, or the app's sign-in page with ?error={code} and, when known, return_to"
                             }
                         }
                     },
@@ -903,7 +903,7 @@ const docTemplate = `{
         },
         "/auth/handoff": {
             "get": {
-                "description": "Reached by redirect from the Google callback when sign-in started on an origin in APP_EXTRA_ORIGINS, not called by the app. Checks the one-minute code against the request's origin and the ` + "`" + `__Secure-qa_handoff` + "`" + ` cookie set when sign-in started, then sets the ` + "`" + `__Host-qa_at` + "`" + ` and ` + "`" + `__Secure-qa_rt` + "`" + ` cookies on this origin and redirects to ` + "`" + `{origin}{return_to}` + "`" + `. On failure it redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + `, with code ` + "`" + `invalid_handoff` + "`" + `, ` + "`" + `account_disabled` + "`" + ` or ` + "`" + `internal_error` + "`" + `.",
+                "description": "Reached by redirect from the Google callback when sign-in started on an origin in APP_EXTRA_ORIGINS, not called by the app. Checks the one-minute code against the request's origin and the ` + "`" + `__Secure-qa_handoff` + "`" + ` cookie set when sign-in started, then sets the ` + "`" + `__Host-qa_at` + "`" + ` and ` + "`" + `__Secure-qa_rt` + "`" + ` cookies on this origin and redirects to ` + "`" + `{origin}{return_to}` + "`" + `. On failure it redirects to ` + "`" + `{origin}/sign-in?error={code}` + "`" + `, with code ` + "`" + `invalid_handoff` + "`" + `, ` + "`" + `account_disabled` + "`" + ` or ` + "`" + `internal_error` + "`" + `. It adds ` + "`" + `\u0026return_to={path}` + "`" + ` with the path sign-in started with, so the sign-in page can send it again; it is left out when the path is ` + "`" + `/` + "`" + ` or when the code is missing, invalid, expired or does not match this origin and cookie.",
                 "produces": [
                     "application/json",
                     "application/problem+json"
@@ -927,7 +927,7 @@ const docTemplate = `{
                         "headers": {
                             "Location": {
                                 "type": "string",
-                                "description": "The app page to land on, or the sign-in page with ?error={code}"
+                                "description": "The app page to land on, or the sign-in page with ?error={code} and, when known, return_to"
                             },
                             "Set-Cookie": {
                                 "type": "string",

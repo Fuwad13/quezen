@@ -240,7 +240,7 @@ func (s *Service) CompleteHandoff(ctx context.Context, sealedCode, binding, orig
 		return err
 	})
 	if err != nil {
-		return Tokens{}, "", err
+		return Tokens{}, safeReturnTo(code.ReturnTo), err
 	}
 	tokens, err := s.tokens(session.UserID, session.ID, refresh, session.ExpiresAt, now)
 	return tokens, safeReturnTo(code.ReturnTo), err
