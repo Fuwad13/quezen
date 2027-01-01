@@ -88,13 +88,13 @@ type updateMeRequest struct {
 } //@name UserUpdate
 
 // @Summary		Start Google sign-in
-// @Description	Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a `__Secure-qa_handoff` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to `{origin}/sign-in?error={code}` instead.
+// @Description	Open as a browser navigation, not with fetch. On the main app origin (APP_URL), sets a short-lived encrypted sign-in cookie holding state, nonce and the PKCE verifier, then redirects to Google. On another allowed origin (APP_EXTRA_ORIGINS, such as a preview deployment), sets a `__Secure-qa_handoff` cookie and redirects to this route on APP_URL; after Google, /auth/handoff finishes sign-in back on the original origin. The origin is read from X-Forwarded-Host, else Host. If sign-in cannot start, redirects to `{origin}/sign-in?error={code}` instead, with `&return_to={path}` added when `return_to` is a safe path other than `/`, so the sign-in page can send it again.
 // @Tags			auth
 // @Produce		json,application/problem+json
 // @Param			return_to	query	string	false	"Same-origin path to land on after sign-in, such as /queues. Missing or unsafe values land on /"
 // @Param			handoff		query	string	false	"Set by the API when sign-in started on another allowed origin; clients don't send it"
 // @Success		302
-// @Header			302	{string}	Location		"Google's authorization URL, or the app's sign-in page on error"
+// @Header			302	{string}	Location		"Google's authorization URL, or the app's sign-in page with ?error={code} and, when known, return_to"
 // @Failure		429	{object}	httpx.Problem	"rate_limited"
 // @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
 // @Router			/auth/google/start [get]
@@ -107,7 +107,7 @@ func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 		sealed, err := h.svc.HandoffRequest(origin, binding, q.Get("return_to"))
 		if err != nil {
 			h.logger.Errorw("start handoff sign-in", "error", err, "request_id", middleware.GetReqID(r.Context()))
-			h.redirectSignInError(w, r, origin, errSignInInternal)
+			h.redirectSignInError(w, r, origin, errSignInInternal, q.Get("return_to"))
 			return
 		}
 		setCookie(w, handoffCookie, binding, handoffPath, http.SameSiteLaxMode, int(signInFlowTTL/time.Second))
@@ -121,7 +121,7 @@ func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 		if code == errSignInInternal {
 			h.logger.Errorw("start google sign-in", "error", err, "request_id", middleware.GetReqID(r.Context()))
 		}
-		h.redirectSignInError(w, r, origin, code)
+		h.redirectSignInError(w, r, origin, code, q.Get("return_to"))
 		return
 	}
 	setCookie(w, signInCookie, sealed, signInCookiePath, http.SameSiteLaxMode, int(signInFlowTTL/time.Second))
@@ -129,14 +129,14 @@ func (h *Handler) startGoogle(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Google sign-in callback
-// @Description	Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. When sign-in started on another allowed origin, it sets no cookies and instead redirects to `{origin}/api/v1/auth/handoff?code={code}`. New accounts are limited per IP address: a sign-in that would create one over the limit creates nothing and fails with `rate_limited` in the redirect, not with a 429. On failure it redirects to `{origin}/sign-in?error={code}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict`, `rate_limited`, `invalid_handoff` or `internal_error`. The sign-in page should handle all of them.
+// @Description	Google's redirect target on APP_URL, not called by the app. Checks state, exchanges the code with the PKCE verifier and verifies the ID token. On success it sets the `__Host-qa_at` access cookie and the `__Secure-qa_rt` refresh cookie and redirects to `{APP_URL}{return_to}`. When sign-in started on another allowed origin, it sets no cookies and instead redirects to `{origin}/api/v1/auth/handoff?code={code}`. New accounts are limited per IP address: a sign-in that would create one over the limit creates nothing and fails with `rate_limited` in the redirect, not with a 429. On failure it redirects to the sign-in page with the path sign-in started with in `return_to`, so the page can send it again; `return_to` is left out when that path is `/` or when the sign-in cookie is missing, invalid or expired. The redirect is `{origin}/sign-in?error={code}&return_to={path}`, where code is one of `access_denied`, `provider_error`, `invalid_state`, `invalid_request`, `exchange_failed`, `invalid_id_token`, `email_not_verified`, `account_disabled`, `account_conflict`, `rate_limited`, `invalid_handoff` or `internal_error`. The sign-in page should handle all of them.
 // @Tags			auth
 // @Produce		json,application/problem+json
 // @Param			code	query	string	false	"Authorization code"
 // @Param			state	query	string	false	"State"
 // @Param			error	query	string	false	"Error from Google"
 // @Success		302
-// @Header			302	{string}	Location		"The app page to land on, /auth/handoff on the origin that started sign-in, or the sign-in page with ?error={code}"
+// @Header			302	{string}	Location		"The app page to land on, /auth/handoff on the origin that started sign-in, or the sign-in page with ?error={code} and, when known, return_to"
 // @Header			302	{string}	Set-Cookie		"On success on APP_URL, __Host-qa_at and __Secure-qa_rt"
 // @Failure		429	{object}	httpx.Problem	"rate_limited"
 // @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
@@ -154,7 +154,7 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 	origin := cmp.Or(res.Origin, h.origins.Home())
 	if err != nil {
 		h.logSignInError("google sign-in", r, err)
-		h.redirectSignInError(w, r, origin, signInErrorCode(err))
+		h.redirectSignInError(w, r, origin, signInErrorCode(err), res.ReturnTo)
 		return
 	}
 	if res.HandoffCode != "" {
@@ -166,12 +166,12 @@ func (h *Handler) googleCallback(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary		Finish sign-in on another origin
-// @Description	Reached by redirect from the Google callback when sign-in started on an origin in APP_EXTRA_ORIGINS, not called by the app. Checks the one-minute code against the request's origin and the `__Secure-qa_handoff` cookie set when sign-in started, then sets the `__Host-qa_at` and `__Secure-qa_rt` cookies on this origin and redirects to `{origin}{return_to}`. On failure it redirects to `{origin}/sign-in?error={code}`, with code `invalid_handoff`, `account_disabled` or `internal_error`.
+// @Description	Reached by redirect from the Google callback when sign-in started on an origin in APP_EXTRA_ORIGINS, not called by the app. Checks the one-minute code against the request's origin and the `__Secure-qa_handoff` cookie set when sign-in started, then sets the `__Host-qa_at` and `__Secure-qa_rt` cookies on this origin and redirects to `{origin}{return_to}`. On failure it redirects to `{origin}/sign-in?error={code}`, with code `invalid_handoff`, `account_disabled` or `internal_error`. It adds `&return_to={path}` with the path sign-in started with, so the sign-in page can send it again; it is left out when the path is `/` or when the code is missing, invalid, expired or does not match this origin and cookie.
 // @Tags			auth
 // @Produce		json,application/problem+json
 // @Param			code	query	string	true	"Handoff code from the Google callback"
 // @Success		302
-// @Header			302	{string}	Location		"The app page to land on, or the sign-in page with ?error={code}"
+// @Header			302	{string}	Location		"The app page to land on, or the sign-in page with ?error={code} and, when known, return_to"
 // @Header			302	{string}	Set-Cookie		"On success, __Host-qa_at and __Secure-qa_rt; always clears __Secure-qa_handoff"
 // @Failure		429	{object}	httpx.Problem	"rate_limited"
 // @Header			429	{integer}	Retry-After		"Seconds until the rate limit resets"
@@ -189,7 +189,7 @@ func (h *Handler) completeHandoff(w http.ResponseWriter, r *http.Request) {
 	tokens, returnTo, err := h.svc.CompleteHandoff(r.Context(), r.URL.Query().Get("code"), binding, origin, r.UserAgent())
 	if err != nil {
 		h.logSignInError("handoff sign-in", r, err)
-		h.redirectSignInError(w, r, origin, signInErrorCode(err))
+		h.redirectSignInError(w, r, origin, signInErrorCode(err), returnTo)
 		return
 	}
 	h.setTokenCookies(w, tokens)
@@ -545,8 +545,12 @@ func (h *Handler) ClearTokenCookies(w http.ResponseWriter) {
 	clearCookie(w, refreshCookie, refreshCookiePath, http.SameSiteStrictMode)
 }
 
-func (h *Handler) redirectSignInError(w http.ResponseWriter, r *http.Request, origin string, code signInError) {
-	http.Redirect(w, r, origin+"/sign-in?error="+url.QueryEscape(string(code)), http.StatusFound)
+func (h *Handler) redirectSignInError(w http.ResponseWriter, r *http.Request, origin string, code signInError, returnTo string) {
+	target := origin + "/sign-in?error=" + url.QueryEscape(string(code))
+	if path := safeReturnTo(returnTo); path != defaultReturnTo {
+		target += "&return_to=" + url.QueryEscape(path)
+	}
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (h *Handler) internalError(w http.ResponseWriter, r *http.Request, op string, err error) {

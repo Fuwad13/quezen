@@ -345,18 +345,18 @@ func TestGoogleSignInFailures(t *testing.T) {
 		noCookie bool
 		want     string
 	}{
-		{"email not verified", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["email_verified"] = false } }, nil, false, "email_not_verified"},
-		{"wrong audience", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["aud"] = "someone-else" } }, nil, false, "invalid_id_token"},
-		{"wrong issuer", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["iss"] = "https://evil.example" } }, nil, false, "invalid_id_token"},
-		{"wrong nonce", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["nonce"] = "replayed" } }, nil, false, "invalid_id_token"},
+		{"email not verified", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["email_verified"] = false } }, nil, false, "email_not_verified&return_to=%2Fqueues%2F1"},
+		{"wrong audience", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["aud"] = "someone-else" } }, nil, false, "invalid_id_token&return_to=%2Fqueues%2F1"},
+		{"wrong issuer", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["iss"] = "https://evil.example" } }, nil, false, "invalid_id_token&return_to=%2Fqueues%2F1"},
+		{"wrong nonce", func(e *testEnv) { e.idp.edit = func(c jwt.MapClaims) { c["nonce"] = "replayed" } }, nil, false, "invalid_id_token&return_to=%2Fqueues%2F1"},
 		{"expired id token", func(e *testEnv) {
 			e.idp.edit = func(c jwt.MapClaims) { c["exp"] = time.Now().Add(-time.Hour).Unix() }
-		}, nil, false, "invalid_id_token"},
-		{"state mismatch", nil, func(q url.Values) { q.Set("state", "forged") }, false, "invalid_state"},
+		}, nil, false, "invalid_id_token&return_to=%2Fqueues%2F1"},
+		{"state mismatch", nil, func(q url.Values) { q.Set("state", "forged") }, false, "invalid_state&return_to=%2Fqueues%2F1"},
 		{"missing sign-in cookie", nil, nil, true, "invalid_state"},
 		{"expired sign-in flow", func(e *testEnv) { e.clock.advance(11 * time.Minute) }, nil, false, "invalid_state"},
-		{"user denied consent", nil, func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") }, false, "access_denied"},
-		{"missing code", nil, func(q url.Values) { q.Del("code") }, false, "invalid_request"},
+		{"user denied consent", nil, func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") }, false, "access_denied&return_to=%2Fqueues%2F1"},
+		{"missing code", nil, func(q url.Values) { q.Del("code") }, false, "invalid_request&return_to=%2Fqueues%2F1"},
 		{"pkce verifier mismatch", func(e *testEnv) {
 			e.idp.mu.Lock()
 			defer e.idp.mu.Unlock()
@@ -364,15 +364,15 @@ func TestGoogleSignInFailures(t *testing.T) {
 				g.challenge = "wrong"
 				e.idp.grants[code] = g
 			}
-		}, nil, false, "exchange_failed"},
+		}, nil, false, "exchange_failed&return_to=%2Fqueues%2F1"},
 		{"disabled account", func(e *testEnv) {
 			u, _ := e.store.CreateUser(e.t.Context(), userParams("jane@example.com"))
 			e.store.setStatus(u.ID, "disabled")
-		}, nil, false, "account_disabled"},
+		}, nil, false, "account_disabled&return_to=%2Fqueues%2F1"},
 		{"email owned by another google account", func(e *testEnv) {
 			u, _ := e.store.CreateUser(e.t.Context(), userParams("jane@example.com"))
 			_, _ = e.store.CreateIdentity(e.t.Context(), identityParams(u.ID, "other-sub"))
-		}, nil, false, "account_conflict"},
+		}, nil, false, "account_conflict&return_to=%2Fqueues%2F1"},
 	}
 
 	for _, tt := range tests {
@@ -1042,7 +1042,7 @@ func TestHandoffRejections(t *testing.T) {
 				e.store.setStatus(id, "disabled")
 			}
 			return e.handoff(p.code, p.binding, previewHeader())
-		}, testPreviewOrigin + "/sign-in?error=account_disabled"},
+		}, testPreviewOrigin + "/sign-in?error=account_disabled&return_to=%2Fqueues%2F7"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1071,6 +1071,42 @@ func TestPreviewSignInErrorsReturnToThePreview(t *testing.T) {
 	rec := e.callback(p.authURL, p.signIn, func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") })
 	if want := testPreviewOrigin + "/sign-in?error=access_denied"; rec.Header().Get("Location") != want {
 		t.Fatalf("callback error = %s, want %s", rec.Header().Get("Location"), want)
+	}
+}
+
+func TestFailedSignInKeepsTheReturnPath(t *testing.T) {
+	cancel := func(q url.Values) { q.Del("code"); q.Set("error", "access_denied") }
+	flows := map[string]struct {
+		run  func(e *testEnv, returnTo string) *httptest.ResponseRecorder
+		want string
+	}{
+		"cancelled": {func(e *testEnv, returnTo string) *httptest.ResponseRecorder {
+			authURL, signIn := e.startSignIn(returnTo)
+			return e.callback(authURL, signIn, cancel)
+		}, testAppURL + "/sign-in?error=access_denied"},
+		"cancelled from a preview": {func(e *testEnv, returnTo string) *httptest.ResponseRecorder {
+			p := e.startPreviewSignIn(returnTo)
+			return e.callback(p.authURL, p.signIn, cancel)
+		}, testPreviewOrigin + "/sign-in?error=access_denied"},
+		"refused at start": {func(e *testEnv, returnTo string) *httptest.ResponseRecorder {
+			return e.do(req{method: http.MethodGet, path: googleStartPath + "?handoff=bogus&return_to=" + url.QueryEscape(returnTo)})
+		}, testAppURL + "/sign-in?error=invalid_handoff"},
+	}
+	paths := map[string]string{
+		"/q/abc123def456":  "&return_to=%2Fq%2Fabc123def456",
+		"https://evil.com": "",
+		"//evil.com":       "",
+		"/\t/evil.com":     "",
+	}
+	for name, flow := range flows {
+		for returnTo, suffix := range paths {
+			t.Run(fmt.Sprintf("%s %q", name, returnTo), func(t *testing.T) {
+				rec := flow.run(newTestEnv(t), returnTo)
+				if got, want := rec.Header().Get("Location"), flow.want+suffix; rec.Code != http.StatusFound || got != want {
+					t.Errorf("sign-in error = %d %s, want %s", rec.Code, got, want)
+				}
+			})
+		}
 	}
 }
 
@@ -1254,9 +1290,13 @@ func (e *testEnv) limitSignUps(allowed bool) *signUps {
 	return s
 }
 
-func wantSignUpRefused(t *testing.T, e *testEnv, rec *httptest.ResponseRecorder, origin string) {
+func wantSignUpRefused(t *testing.T, e *testEnv, rec *httptest.ResponseRecorder, origin, returnTo string) {
 	t.Helper()
-	if want := origin + "/sign-in?error=rate_limited"; rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
+	want := origin + "/sign-in?error=rate_limited"
+	if returnTo != "" {
+		want += "&return_to=" + url.QueryEscape(returnTo)
+	}
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != want {
 		t.Errorf("callback = %d %s, want %s", rec.Code, rec.Header().Get("Location"), want)
 	}
 	if cookie(rec, accessCookie) != nil || cookie(rec, refreshCookie) != nil {
@@ -1274,7 +1314,7 @@ func TestSignUpLimit(t *testing.T) {
 	e.limitSignUps(false)
 
 	authURL, signIn := e.startSignIn("/queues/1")
-	wantSignUpRefused(t, e, e.callback(authURL, signIn, nil), testAppURL)
+	wantSignUpRefused(t, e, e.callback(authURL, signIn, nil), testAppURL, "/queues/1")
 	entries := logs.All()
 	if len(entries) != 1 || entries[0].Level != zap.InfoLevel || entries[0].ContextMap()["code"] != "rate_limited" {
 		t.Fatalf("log entries = %+v", entries)
@@ -1303,7 +1343,7 @@ func TestSignUpsCountPerIPv6Subnet(t *testing.T) {
 
 	rec := e.do(req{method: http.MethodGet, path: "/api/v1/auth/google/callback?" + q.Encode(), cookies: []*http.Cookie{signIn}, remoteAddr: "[2001:db8:1:2:aaaa::1]:1234"})
 
-	wantSignUpRefused(t, e, rec, testAppURL)
+	wantSignUpRefused(t, e, rec, testAppURL, "")
 	if want := []string{"2001:db8:1:2::/64"}; !slices.Equal(refused.clients, want) {
 		t.Errorf("sign-ups counted for %v, want %v", refused.clients, want)
 	}
@@ -1352,7 +1392,7 @@ func TestPreviewSignUpLimit(t *testing.T) {
 	e := newTestEnv(t)
 	e.limitSignUps(false)
 	p := e.startPreviewSignIn("/queues/7")
-	wantSignUpRefused(t, e, e.callback(p.authURL, p.signIn, nil), testPreviewOrigin)
+	wantSignUpRefused(t, e, e.callback(p.authURL, p.signIn, nil), testPreviewOrigin, "/queues/7")
 
 	allowed := e.limitSignUps(true)
 	p = e.startPreviewSignIn("/queues/7")
