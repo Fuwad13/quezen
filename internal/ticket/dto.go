@@ -59,6 +59,7 @@ type publicQueue struct {
 	PhoneVisibility string                  `json:"phone_visibility" enums:"masked,full"`
 	TVView          string                  `json:"tv_view" enums:"counters,list"`
 	WaitDisplay     string                  `json:"wait_display" enums:"range,single"`
+	JoinAccess      string                  `json:"join_access" enums:"anyone,signed_in"`
 } //@name PublicQueue
 
 type joinerTicketInfo struct {
@@ -87,6 +88,7 @@ type joinerQueue struct {
 	Counters       []counter.PublicCounter `json:"counters"`
 	NumberFormat   ticketfmt.Format        `json:"number_format"`
 	WaitDisplay    string                  `json:"wait_display" enums:"range,single"`
+	JoinAccess     string                  `json:"join_access" enums:"anyone,signed_in"`
 	Channels       channels                `json:"channels"`
 } //@name JoinerQueue
 

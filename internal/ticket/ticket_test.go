@@ -76,6 +76,7 @@ func (e *env) queue(cap int32) repo.Queue {
 		PublicNames:        "none",
 		TvView:             "counters",
 		WaitDisplay:        "range",
+		JoinAccess:         "anyone",
 	}
 	if cap > 0 {
 		params.Cap = pgtype.Int4{Int32: cap, Valid: true}

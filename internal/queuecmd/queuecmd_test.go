@@ -50,6 +50,7 @@ func newFixture(t *testing.T) fixture {
 		PublicNames:        "none",
 		TvView:             "counters",
 		WaitDisplay:        "range",
+		JoinAccess:         "anyone",
 		CreatedBy:          &user,
 	})
 	if err != nil {

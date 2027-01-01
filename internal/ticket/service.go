@@ -14,6 +14,7 @@ import (
 	repo "github.com/Fuwad13/quezen/internal/db/postgresql/sqlc"
 	"github.com/Fuwad13/quezen/internal/httpx"
 	"github.com/Fuwad13/quezen/internal/limits"
+	"github.com/Fuwad13/quezen/internal/queue"
 	"github.com/Fuwad13/quezen/internal/queuecmd"
 	"github.com/Fuwad13/quezen/internal/ticketfmt"
 	"github.com/google/uuid"
@@ -82,6 +83,7 @@ func (s *Service) PublicQueue(ctx context.Context, slug string) (publicQueue, er
 			PhoneVisibility: phoneFull,
 			TVView:          row.TvView,
 			WaitDisplay:     row.WaitDisplay,
+			JoinAccess:      row.JoinAccess,
 		}
 		if row.Description.Valid {
 			view.Description = &row.Description.String
@@ -143,6 +145,9 @@ func (s *Service) join(ctx context.Context, q repo.Querier, queueID int64, name 
 		return 0, nil, errQueuePaused
 	case access.QueueClosed:
 		return 0, nil, errQueueClosed
+	}
+	if acct == nil && row.JoinAccess == queue.JoinAccessSignedIn {
+		return 0, nil, errSignInRequired
 	}
 	updated, t, err := s.addTicket(ctx, q, row, newTicket{
 		Name:    name,
